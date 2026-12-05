@@ -1,0 +1,331 @@
+import React, { createContext, useContext, useEffect, useState, useCallback, useRef } from 'react';
+import {
+  FIREBASE_DATABASE_ID,
+  getFirebaseWebConfig,
+  getMissingFirebaseEnvKeys,
+  isFirebaseConfigured,
+} from '@/config/firebase.config';
+import { getFirebaseClient } from '@/services/firebase/client';
+import { firebaseAuthAdapter } from '@/services/auth/firebaseAuth';
+import type { AuthenticatedIdentity } from '@/services/auth/auth.interface';
+import { getMemberByUid, subscribeMemberByUid } from '@/services/db/members.repo';
+import { backendApi } from '@/services/functions/backendApi';
+import type { MemberProfile, UserRole } from '@/types/domain';
+
+export type AuthGateState =
+  | 'config_missing'
+  | 'loading'
+  | 'unauthenticated'
+  | 'suspended'
+  | 'error'
+  | 'authenticated';
+
+interface AuthContextValue {
+  gateState: AuthGateState;
+  missingEnvKeys: string[];
+  identity: AuthenticatedIdentity | null;
+  profile: MemberProfile | null;
+  effectiveRole: UserRole;
+  pendingVerifiedRole: UserRole | null;
+  authError: string | null;
+  signInWithEmail: (email: string, password: string) => Promise<void>;
+  signUpWithEmail: (name: string, email: string, password: string) => Promise<void>;
+  signInWithGoogle: () => Promise<void>;
+  sendVerificationEmail: () => Promise<void>;
+  sendPasswordReset: (email: string) => Promise<void>;
+  refreshSession: () => Promise<void>;
+  signOut: () => Promise<void>;
+}
+
+const AuthContext = createContext<AuthContextValue | null>(null);
+
+const BACKEND_TIMEOUT_MS = 15000;
+
+async function diagnoseFirestoreConnectivity(uid: string): Promise<string | null> {
+  try {
+    const { auth } = getFirebaseClient();
+    const token = await auth.currentUser?.getIdToken();
+    const { projectId } = getFirebaseWebConfig();
+    if (!token || !projectId) return null;
+
+    const dbId = FIREBASE_DATABASE_ID || '(default)';
+    const resp = await fetch(
+      `https://firestore.googleapis.com/v1/projects/${encodeURIComponent(projectId)}/databases/${encodeURIComponent(dbId)}/documents/members/${encodeURIComponent(uid)}`,
+      { headers: { Authorization: `Bearer ${token}` } },
+    );
+    const text = await resp.text();
+    if (resp.status === 404 && text.includes('does not exist')) {
+      return `Cloud Firestore database "${dbId}" does not exist in project "${projectId}". Verify you are viewing "${projectId}" in Firebase Console (and check the Database ID if not "(default)").`;
+    }
+    if (resp.status === 403 && text.includes('has not been used')) {
+      return `Cloud Firestore API is not enabled in project "${projectId}". Open Firebase Console → Build → Firestore Database → Create database.`;
+    }
+    if (resp.status === 403) {
+      return `Firestore Security Rules blocked access for UID ${uid} (${resp.status}). Publish firestore.rules in Firebase Console → Firestore Database → Rules.`;
+    }
+    if (resp.ok || resp.status === 404) {
+      return `Firestore REST API responded (${resp.status}), so the database exists, but the browser WebChannel/SDK timed out.`;
+    }
+    return `Firestore returned HTTP ${resp.status}: ${text.slice(0, 220)}`;
+  } catch (e) {
+    return e instanceof Error ? `Network error reaching firestore.googleapis.com: ${e.message}` : null;
+  }
+}
+
+function withTimeout<T>(promise: Promise<T>, label: string): Promise<T> {
+  return new Promise<T>((resolve, reject) => {
+    const timer = window.setTimeout(() => {
+      reject(
+        new Error(
+          `${label} timed out after ${BACKEND_TIMEOUT_MS / 1000}s. Verify Cloud Firestore and Cloud Functions are enabled and deployed on this Firebase project.`,
+        ),
+      );
+    }, BACKEND_TIMEOUT_MS);
+
+    promise
+      .then((val) => {
+        window.clearTimeout(timer);
+        resolve(val);
+      })
+      .catch((err) => {
+        window.clearTimeout(timer);
+        reject(err);
+      });
+  });
+}
+
+export const AuthProvider: React.FC<{ children: React.ReactNode }> = ({ children }) => {
+  const configured = isFirebaseConfigured();
+  const missingEnvKeys = getMissingFirebaseEnvKeys();
+
+  const [gateState, setGateState] = useState<AuthGateState>(
+    configured ? 'loading' : 'config_missing',
+  );
+  const [identity, setIdentity] = useState<AuthenticatedIdentity | null>(null);
+  const [profile, setProfile] = useState<MemberProfile | null>(null);
+  const [pendingVerifiedRole, setPendingVerifiedRole] = useState<UserRole | null>(null);
+  const [authError, setAuthError] = useState<string | null>(null);
+  const syncingUidRef = useRef<string | null>(null);
+
+  const runProfileSync = useCallback(async (uid: string, displayName?: string | null) => {
+    const res = await withTimeout(
+      backendApi.syncSelfMemberProfile(displayName ? { name: displayName } : {}),
+      'Cloud Function syncSelfMemberProfile',
+    );
+    setPendingVerifiedRole(res.pendingVerifiedRole || null);
+    const refreshed = await firebaseAuthAdapter.refreshIdentity();
+    if (refreshed) {
+      setIdentity(refreshed);
+    }
+    const memberDoc = await withTimeout(
+      getMemberByUid(uid),
+      'Firestore member profile read',
+    );
+    if (memberDoc) {
+      setProfile(memberDoc);
+      setGateState(memberDoc.status === 'suspended' ? 'suspended' : 'authenticated');
+    } else {
+      throw new Error('Member profile was not found in Firestore after syncSelfMemberProfile.');
+    }
+  }, []);
+
+  useEffect(() => {
+    if (!configured) {
+      setGateState('config_missing');
+      return;
+    }
+
+    let unsubProfile: (() => void) | null = null;
+    let loadTimer: number | null = null;
+
+    const clearLoadTimer = () => {
+      if (loadTimer !== null) {
+        window.clearTimeout(loadTimer);
+        loadTimer = null;
+      }
+    };
+
+    const unsubAuth = firebaseAuthAdapter.subscribe(async (nextIdentity) => {
+      if (unsubProfile) {
+        unsubProfile();
+        unsubProfile = null;
+      }
+      clearLoadTimer();
+
+      if (!nextIdentity) {
+        syncingUidRef.current = null;
+        setIdentity(null);
+        setProfile(null);
+        setPendingVerifiedRole(null);
+        setGateState('unauthenticated');
+        return;
+      }
+
+      setIdentity(nextIdentity);
+      setAuthError(null);
+      setGateState('loading');
+
+      // Safety guard: never allow Firestore WebChannel hangs to trap the UI on the spinner.
+      loadTimer = window.setTimeout(() => {
+        setAuthError(
+          'Timed out connecting to Cloud Firestore. Ensure Cloud Firestore is created in Firebase Console (Native mode, "(default)" database) and firestore.rules are published.',
+        );
+        setGateState('error');
+      }, BACKEND_TIMEOUT_MS);
+
+      let syncedOnce = false;
+
+      // Eagerly check/sync once via direct getDoc so we don't wait only on streaming WebChannel
+      try {
+        const initialDoc = await withTimeout(
+          getMemberByUid(nextIdentity.uid),
+          'Firestore member lookup',
+        );
+        clearLoadTimer();
+        if (!initialDoc) {
+          if (syncingUidRef.current !== nextIdentity.uid) {
+            syncingUidRef.current = nextIdentity.uid;
+            try {
+              await runProfileSync(nextIdentity.uid, nextIdentity.displayName);
+              syncedOnce = true;
+            } finally {
+              syncingUidRef.current = null;
+            }
+          }
+        } else {
+          setProfile(initialDoc);
+          setGateState(initialDoc.status === 'suspended' ? 'suspended' : 'authenticated');
+        }
+      } catch (err) {
+        clearLoadTimer();
+        const diag = await diagnoseFirestoreConnectivity(nextIdentity.uid);
+        setAuthError(
+          diag ||
+            (err instanceof Error
+              ? err.message
+              : 'Unable to initialize your SAMPRITI member profile.'),
+        );
+        setGateState('error');
+        return;
+      }
+
+      unsubProfile = subscribeMemberByUid(
+        nextIdentity.uid,
+        async (memberDoc) => {
+          clearLoadTimer();
+          if (!memberDoc) return;
+
+          setProfile(memberDoc);
+          setGateState(memberDoc.status === 'suspended' ? 'suspended' : 'authenticated');
+
+          if (!syncedOnce && nextIdentity.emailVerified) {
+            syncedOnce = true;
+            void runProfileSync(nextIdentity.uid, nextIdentity.displayName).catch(() => {});
+          }
+        },
+        (err) => {
+          clearLoadTimer();
+          setAuthError(err.message);
+          setGateState('error');
+        },
+      );
+    });
+
+    return () => {
+      clearLoadTimer();
+      unsubAuth();
+      if (unsubProfile) unsubProfile();
+    };
+  }, [configured, runProfileSync]);
+
+  const signInWithEmail = useCallback(async (email: string, password: string) => {
+    setAuthError(null);
+    await firebaseAuthAdapter.signInWithEmail({ email, password });
+  }, []);
+
+  const signUpWithEmail = useCallback(
+    async (name: string, email: string, password: string) => {
+      setAuthError(null);
+      await firebaseAuthAdapter.signUpWithEmail({ name, email, password });
+    },
+    [],
+  );
+
+  const signInWithGoogle = useCallback(async () => {
+    setAuthError(null);
+    await firebaseAuthAdapter.signInWithGoogle();
+  }, []);
+
+  const sendVerificationEmail = useCallback(async () => {
+    await firebaseAuthAdapter.sendVerificationEmail();
+  }, []);
+
+  const sendPasswordReset = useCallback(async (email: string) => {
+    await firebaseAuthAdapter.sendPasswordReset(email);
+  }, []);
+
+  const refreshSession = useCallback(async () => {
+    setAuthError(null);
+    setGateState('loading');
+    try {
+      const refreshed = await firebaseAuthAdapter.refreshIdentity();
+      if (!refreshed) {
+        setGateState('unauthenticated');
+        return;
+      }
+      setIdentity(refreshed);
+      await runProfileSync(refreshed.uid, refreshed.displayName);
+    } catch (err) {
+      const refreshed = firebaseAuthAdapter.refreshIdentity
+        ? await firebaseAuthAdapter.refreshIdentity().catch(() => null)
+        : null;
+      const diag = refreshed ? await diagnoseFirestoreConnectivity(refreshed.uid) : null;
+      setAuthError(diag || (err instanceof Error ? err.message : 'Unable to refresh session.'));
+      setGateState('error');
+    }
+  }, [runProfileSync]);
+
+  const signOut = useCallback(async () => {
+    syncingUidRef.current = null;
+    await firebaseAuthAdapter.signOut();
+    setIdentity(null);
+    setProfile(null);
+    setPendingVerifiedRole(null);
+    setAuthError(null);
+    setGateState('unauthenticated');
+  }, []);
+
+  const effectiveRole: UserRole =
+    identity?.claimRole || profile?.role || 'member';
+
+  return (
+    <AuthContext.Provider
+      value={{
+        gateState,
+        missingEnvKeys,
+        identity,
+        profile,
+        effectiveRole,
+        pendingVerifiedRole,
+        authError,
+        signInWithEmail,
+        signUpWithEmail,
+        signInWithGoogle,
+        sendVerificationEmail,
+        sendPasswordReset,
+        refreshSession,
+        signOut,
+      }}
+    >
+      {children}
+    </AuthContext.Provider>
+  );
+};
+
+export function useAuth(): AuthContextValue {
+  const ctx = useContext(AuthContext);
+  if (!ctx) {
+    throw new Error('useAuth must be used inside AuthProvider');
+  }
+  return ctx;
+}

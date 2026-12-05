@@ -1,0 +1,172 @@
+import { httpsCallable } from 'firebase/functions';
+import { USE_CLOUD_FUNCTIONS } from '@/config/firebase.config';
+import { getFirebaseClient } from '@/services/firebase/client';
+import { sparkBackendApi } from '@/services/functions/sparkFallback';
+import type {
+  AttachmentRef,
+  CreditPolicySettings,
+  EventScheduleItem,
+  EventStatus,
+  MemberStatus,
+  PortalConfigSettings,
+  SocietyAnnouncement,
+  SocietyEvent,
+  TaskPriority,
+  TaskWorkflowStatus,
+  UserRole,
+} from '@/types/domain';
+
+async function callBackend<TReq, TRes>(name: string, payload: TReq): Promise<TRes> {
+  const { functions } = getFirebaseClient();
+  const fn = httpsCallable<TReq, TRes>(functions, name);
+  const result = await fn(payload);
+  return result.data;
+}
+
+const cloudFunctionsApi = {
+  syncSelfMemberProfile: (payload: {
+    name?: string;
+    designation?: string;
+    batchOrDepartment?: string;
+    phone?: string;
+    bio?: string;
+    avatarUrl?: string;
+    avatarStoragePath?: string;
+  }) =>
+    callBackend<
+      typeof payload,
+      { created: boolean; role: UserRole; pendingVerifiedRole?: UserRole | null }
+    >('syncSelfMemberProfile', payload),
+
+  createMemberInvite: (payload: {
+    email: string;
+    name: string;
+    designation: string;
+    batchOrDepartment?: string;
+    role: UserRole;
+  }) => callBackend<typeof payload, { email: string; role: UserRole }>('createMemberInvite', payload),
+
+  deleteMemberInvite: (payload: { email: string }) =>
+    callBackend<typeof payload, { success: boolean }>('deleteMemberInvite', payload),
+
+  provisionOrUpdateMember: (payload: {
+    uid?: string;
+    email: string;
+    name: string;
+    designation: string;
+    batchOrDepartment?: string;
+    role: UserRole;
+    status?: MemberStatus;
+    temporaryPassword?: string;
+  }) => callBackend<typeof payload, { uid: string; role: UserRole }>('provisionOrUpdateMember', payload),
+
+  assignMemberRole: (payload: {
+    targetUid: string;
+    role: UserRole;
+    status?: MemberStatus;
+    designation?: string;
+  }) => callBackend<typeof payload, { success: boolean }>('assignMemberRole', payload),
+
+  createOrUpdateEvent: (payload: {
+    eventId?: string;
+    title: string;
+    description: string;
+    category: SocietyEvent['category'];
+    venue: string;
+    startAt: string;
+    endAt: string;
+    manualStatusOverride?: boolean;
+    status?: EventStatus;
+    schedule: EventScheduleItem[];
+    organizerUids: string[];
+    attachments?: AttachmentRef[];
+    photoUrls?: string[];
+  }) => callBackend<typeof payload, { eventId: string }>('createOrUpdateEvent', payload),
+
+  deleteEvent: (payload: { eventId: string }) =>
+    callBackend<typeof payload, { success: boolean }>('deleteEvent', payload),
+
+  createOrUpdateTeam: (payload: {
+    teamId?: string;
+    name: string;
+    description?: string;
+    leaderUid: string;
+    memberUids: string[];
+  }) => callBackend<typeof payload, { teamId: string }>('createOrUpdateTeam', payload),
+
+  deleteTeam: (payload: { teamId: string }) =>
+    callBackend<typeof payload, { success: boolean }>('deleteTeam', payload),
+
+  createOrUpdateTask: (payload: {
+    taskId?: string;
+    title: string;
+    description: string;
+    instructions?: string;
+    eventId?: string;
+    teamId?: string;
+    teamName?: string;
+    leaderUid?: string;
+    assignedTo: string[];
+    priority: TaskPriority;
+    deadline: string;
+    creditValue: number;
+    attachments?: AttachmentRef[];
+  }) => callBackend<typeof payload, { taskId: string }>('createOrUpdateTask', payload),
+
+  deleteTask: (payload: { taskId: string }) =>
+    callBackend<typeof payload, { success: boolean }>('deleteTask', payload),
+
+  updateOwnTaskStatus: (payload: {
+    taskId: string;
+    status: Extract<TaskWorkflowStatus, 'assigned' | 'in_progress'>;
+    note?: string;
+  }) => callBackend<typeof payload, { success: boolean }>('updateOwnTaskStatus', payload),
+
+  submitTaskWork: (payload: {
+    taskId: string;
+    summary: string;
+    externalLinks?: string[];
+    attachments: AttachmentRef[];
+  }) => callBackend<typeof payload, { submissionId: string }>('submitTaskWork', payload),
+
+  reviewTaskSubmission: (payload: {
+    submissionId: string;
+    decision: 'under_review' | 'approved' | 'revision_required' | 'rejected';
+    reviewNotes: string;
+    awardedCreditsOverride?: number;
+  }) =>
+    callBackend<
+      typeof payload,
+      { success: boolean; creditsAwarded: number; transactionId?: string }
+    >('reviewTaskSubmission', payload),
+
+  adjustMemberCredits: (payload: {
+    memberUid: string;
+    amount: number;
+    reason: string;
+    type: 'admin_bonus' | 'admin_deduction' | 'event_contribution';
+    eventId?: string;
+  }) => callBackend<typeof payload, { transactionId: string }>('adjustMemberCredits', payload),
+
+  publishAnnouncement: (payload: {
+    announcementId?: string;
+    title: string;
+    body: string;
+    category: SocietyAnnouncement['category'];
+    eventId?: string;
+    pinned: boolean;
+  }) => callBackend<typeof payload, { announcementId: string }>('publishAnnouncement', payload),
+
+  deleteAnnouncement: (payload: { announcementId: string }) =>
+    callBackend<typeof payload, { success: boolean }>('deleteAnnouncement', payload),
+
+  updateSystemSettings: (payload: {
+    creditPolicy?: Partial<CreditPolicySettings>;
+    portalConfig?: Partial<PortalConfigSettings>;
+  }) => callBackend<typeof payload, { success: boolean }>('updateSystemSettings', payload),
+
+  registerFcmToken: (payload: { token: string; userAgent: string }) =>
+    callBackend<typeof payload, { success: boolean }>('registerFcmToken', payload),
+};
+
+export const backendApi = USE_CLOUD_FUNCTIONS ? cloudFunctionsApi : sparkBackendApi;

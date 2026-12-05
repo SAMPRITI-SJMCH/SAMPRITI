@@ -1,0 +1,265 @@
+import React, { useState } from 'react';
+import { NavLink, useNavigate } from 'react-router-dom';
+import {
+  Award,
+  Bell,
+  CalendarDays,
+  CheckSquare,
+  LayoutDashboard,
+  LogOut,
+  Megaphone,
+  Menu,
+  Settings,
+  Shield,
+  Trophy,
+  UserCircle,
+  Users,
+  X,
+} from 'lucide-react';
+import { useAuth } from '@/contexts/AuthContext';
+import { usePortalData } from '@/contexts/PortalDataContext';
+import { MemberAvatar, RoleBadge } from '@/components/ui/Badges';
+
+interface NavItem {
+  to: string;
+  label: string;
+  icon: React.ReactNode;
+  badge?: number;
+  roles?: Array<'super_admin' | 'secretary' | 'member'>;
+}
+
+export const PortalShell: React.FC<{ children: React.ReactNode }> = ({ children }) => {
+  const {
+    profile,
+    effectiveRole,
+    pendingVerifiedRole,
+    sendVerificationEmail,
+    refreshSession,
+    signOut,
+  } = useAuth();
+  const { unreadNotificationsCount, portalConfig, dataErrors } = usePortalData();
+  const [mobileOpen, setMobileOpen] = useState(false);
+  const [verifyMsg, setVerifyMsg] = useState<string | null>(null);
+  const navigate = useNavigate();
+
+  const navItems: NavItem[] = [
+    { to: '/', label: 'Dashboard', icon: <LayoutDashboard className="h-4 w-4" /> },
+    { to: '/events', label: 'Events & Activities', icon: <CalendarDays className="h-4 w-4" /> },
+    { to: '/tasks', label: 'Task Management', icon: <CheckSquare className="h-4 w-4" /> },
+    { to: '/members', label: 'Member Directory', icon: <Users className="h-4 w-4" /> },
+    {
+      to: `/members/${profile?.uid || ''}`,
+      label: 'My Profile',
+      icon: <UserCircle className="h-4 w-4" />,
+    },
+    { to: '/credits', label: 'Performance & Credits', icon: <Award className="h-4 w-4" /> },
+    { to: '/leaderboard', label: 'Leaderboard', icon: <Trophy className="h-4 w-4" /> },
+    { to: '/announcements', label: 'Announcements', icon: <Megaphone className="h-4 w-4" /> },
+    {
+      to: '/notifications',
+      label: 'Notifications',
+      icon: <Bell className="h-4 w-4" />,
+      badge: unreadNotificationsCount,
+    },
+    {
+      to: '/admin',
+      label: 'Admin & Settings',
+      icon: <Settings className="h-4 w-4" />,
+      roles: ['super_admin', 'secretary'],
+    },
+  ];
+
+  const visibleNav = navItems.filter(
+    (item) => !item.roles || item.roles.includes(effectiveRole),
+  );
+
+  const SidebarContent = () => (
+    <div className="flex h-full flex-col bg-navy-900 text-beige-100">
+      {/* Masthead */}
+      <div className="border-b border-navy-800 px-5 py-5">
+        <div className="flex items-center justify-between">
+          <div>
+            <p className="font-serif text-2xl font-bold tracking-wide text-white">SAMPRITI</p>
+            <p className="text-[11px] font-medium uppercase tracking-widest text-beige-300">
+              Journal Society • SJMCH Puri
+            </p>
+          </div>
+          <button
+            type="button"
+            onClick={() => setMobileOpen(false)}
+            className="rounded-lg p-1.5 text-beige-200 hover:bg-navy-800 lg:hidden"
+          >
+            <X className="h-5 w-5" />
+          </button>
+        </div>
+        <div className="mt-3 flex items-center justify-between rounded-lg bg-navy-800/80 px-3 py-1.5 text-[11px] text-beige-200">
+          <span>Cycle: {portalConfig.academicCycle}</span>
+          <Shield className="h-3.5 w-3.5 text-beige-300" />
+        </div>
+      </div>
+
+      {/* Navigation */}
+      <nav className="flex-1 overflow-y-auto px-3 py-4 space-y-1">
+        {visibleNav.map((item) => (
+          <NavLink
+            key={item.to}
+            to={item.to}
+            end={item.to === '/'}
+            onClick={() => setMobileOpen(false)}
+            className={({ isActive }) =>
+              `flex items-center justify-between rounded-xl px-3.5 py-2.5 text-sm font-medium transition ${
+                isActive
+                  ? 'bg-beige-200 text-navy-950 font-semibold shadow-sm'
+                  : 'text-navy-100 hover:bg-navy-800/90 hover:text-white'
+              }`
+            }
+          >
+            <span className="flex items-center gap-3">
+              {item.icon}
+              <span>{item.label}</span>
+            </span>
+            {item.badge !== undefined && item.badge > 0 && (
+              <span className="rounded-full bg-rose-500 px-2 py-0.5 text-[11px] font-bold text-white">
+                {item.badge > 99 ? '99+' : item.badge}
+              </span>
+            )}
+          </NavLink>
+        ))}
+      </nav>
+
+      {/* Member Footer */}
+      <div className="border-t border-navy-800 p-4">
+        <div className="flex items-center gap-3">
+          <MemberAvatar
+            name={profile?.name || 'Member'}
+            avatarUrl={profile?.avatarUrl}
+            size="md"
+          />
+          <div className="min-w-0 flex-1">
+            <p className="truncate text-sm font-semibold text-white">{profile?.name}</p>
+            <p className="truncate text-xs text-navy-200">{profile?.designation}</p>
+          </div>
+        </div>
+        <div className="mt-3 flex items-center justify-between gap-2">
+          <RoleBadge role={effectiveRole} />
+          <button
+            type="button"
+            onClick={() => void signOut()}
+            className="inline-flex items-center gap-1.5 rounded-lg px-2.5 py-1.5 text-xs font-medium text-beige-200 hover:bg-navy-800 hover:text-white"
+          >
+            <LogOut className="h-3.5 w-3.5" />
+            Sign Out
+          </button>
+        </div>
+      </div>
+    </div>
+  );
+
+  return (
+    <div className="min-h-screen flex bg-beige-50">
+      {/* Desktop Sidebar */}
+      <aside className="hidden lg:block lg:w-72 lg:shrink-0 lg:sticky lg:top-0 lg:h-screen">
+        <SidebarContent />
+      </aside>
+
+      {/* Mobile Drawer */}
+      {mobileOpen && (
+        <div className="fixed inset-0 z-50 flex lg:hidden">
+          <div
+            className="fixed inset-0 bg-navy-950/60 backdrop-blur-sm"
+            onClick={() => setMobileOpen(false)}
+          />
+          <div className="relative z-10 w-72 max-w-[85vw] h-full shadow-2xl">
+            <SidebarContent />
+          </div>
+        </div>
+      )}
+
+      {/* Main Content */}
+      <div className="flex-1 flex flex-col min-w-0">
+        <header className="sticky top-0 z-30 border-b border-beige-200 bg-white/90 backdrop-blur-md">
+          <div className="flex h-16 items-center justify-between px-4 sm:px-8">
+            <div className="flex items-center gap-3">
+              <button
+                type="button"
+                onClick={() => setMobileOpen(true)}
+                className="rounded-xl border border-beige-200 p-2 text-navy-800 hover:bg-beige-100 lg:hidden"
+                aria-label="Open navigation"
+              >
+                <Menu className="h-5 w-5" />
+              </button>
+              <div>
+                <p className="text-xs font-semibold uppercase tracking-widest text-navy-600">
+                  {portalConfig.societyName}
+                </p>
+                <p className="hidden sm:block text-xs text-slate-500">
+                  {portalConfig.institutionName}
+                </p>
+              </div>
+            </div>
+
+            <div className="flex items-center gap-3">
+              <div className="hidden sm:flex items-center gap-2 rounded-xl border border-beige-300 bg-beige-100 px-3 py-1.5 text-xs font-semibold text-navy-900">
+                <Award className="h-4 w-4 text-navy-700" />
+                <span>{profile?.stats.totalCredits ?? 0} Credits</span>
+              </div>
+
+              <button
+                type="button"
+                onClick={() => navigate('/notifications')}
+                className="relative rounded-xl border border-beige-200 bg-white p-2 text-navy-800 hover:bg-beige-100"
+                aria-label="Notifications"
+              >
+                <Bell className="h-4 w-4" />
+                {unreadNotificationsCount > 0 && (
+                  <span className="absolute -right-1 -top-1 flex h-4 min-w-[16px] items-center justify-center rounded-full bg-rose-600 px-1 text-[10px] font-bold text-white">
+                    {unreadNotificationsCount}
+                  </span>
+                )}
+              </button>
+            </div>
+          </div>
+          {pendingVerifiedRole && (
+            <div className="border-t border-beige-300 bg-beige-100 px-4 py-2.5 text-xs text-navy-900 sm:px-8 flex flex-wrap items-center justify-between gap-2">
+              <span>
+                Your email matches a pre-assigned{' '}
+                <strong>{pendingVerifiedRole.replace('_', ' ')}</strong> role. Verify your email
+                address (or sign in with Google) to activate it.
+                {verifyMsg && <span className="ml-2 font-semibold text-emerald-700">{verifyMsg}</span>}
+              </span>
+              <div className="flex items-center gap-2">
+                <button
+                  type="button"
+                  onClick={() =>
+                    void sendVerificationEmail().then(() =>
+                      setVerifyMsg('Verification link sent!'),
+                    )
+                  }
+                  className="btn-secondary py-1 px-2.5 text-xs"
+                >
+                  Resend Verification
+                </button>
+                <button
+                  type="button"
+                  onClick={() => void refreshSession()}
+                  className="btn-primary py-1 px-2.5 text-xs"
+                >
+                  I&apos;ve Verified — Activate
+                </button>
+              </div>
+            </div>
+          )}
+          {dataErrors.length > 0 && (
+            <div className="border-t border-amber-200 bg-amber-50 px-4 py-2 text-xs text-amber-900 sm:px-8">
+              Firestore subscription notice: {dataErrors[dataErrors.length - 1]}
+            </div>
+          )}
+        </header>
+
+        <main className="flex-1 px-4 py-6 sm:px-8 sm:py-8 max-w-7xl w-full mx-auto">
+          {children}
+        </main>
+      </div>
+    </div>
+  );
+};

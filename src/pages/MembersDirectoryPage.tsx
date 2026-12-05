@@ -1,0 +1,359 @@
+import React, { useMemo, useState } from 'react';
+import { Link } from 'react-router-dom';
+import { MailCheck, Search, Trash2, UserPlus, X } from 'lucide-react';
+import { USE_CLOUD_FUNCTIONS } from '@/config/firebase.config';
+import { useAuth } from '@/contexts/AuthContext';
+import { usePortalData } from '@/contexts/PortalDataContext';
+import { backendApi } from '@/services/functions/backendApi';
+import { MemberAvatar, RoleBadge } from '@/components/ui/Badges';
+import type { UserRole } from '@/types/domain';
+
+export const MembersDirectoryPage: React.FC = () => {
+  const { effectiveRole } = useAuth();
+  const { members, memberInvites } = usePortalData();
+  const isStaff = effectiveRole === 'super_admin' || effectiveRole === 'secretary';
+
+  const [queryText, setQueryText] = useState('');
+  const [roleFilter, setRoleFilter] = useState<'all' | UserRole>('all');
+  const [showAddModal, setShowAddModal] = useState(false);
+
+  const [mode, setMode] = useState<'invite' | 'direct'>('invite');
+  const [name, setName] = useState('');
+  const [email, setEmail] = useState('');
+  const [designation, setDesignation] = useState('Editorial Member');
+  const [batchOrDepartment, setBatchOrDepartment] = useState('');
+  const [role, setRole] = useState<UserRole>('member');
+  const [tempPassword, setTempPassword] = useState('');
+  const [busy, setBusy] = useState(false);
+  const [error, setError] = useState<string | null>(null);
+
+  const filtered = useMemo(() => {
+    const q = queryText.trim().toLowerCase();
+    return members.filter((m) => {
+      if (roleFilter !== 'all' && m.role !== roleFilter) return false;
+      if (!q) return true;
+      return (
+        m.name.toLowerCase().includes(q) ||
+        m.email.toLowerCase().includes(q) ||
+        m.designation.toLowerCase().includes(q)
+      );
+    });
+  }, [members, queryText, roleFilter]);
+
+  const unclaimedInvites = useMemo(
+    () => memberInvites.filter((inv) => !inv.claimedByUid),
+    [memberInvites],
+  );
+
+  const handleSaveMemberOrInvite = async (e: React.FormEvent) => {
+    e.preventDefault();
+    setBusy(true);
+    setError(null);
+    try {
+      if (mode === 'invite') {
+        await backendApi.createMemberInvite({
+          email,
+          name,
+          designation,
+          batchOrDepartment,
+          role,
+        });
+      } else {
+        await backendApi.provisionOrUpdateMember({
+          email,
+          name,
+          designation,
+          batchOrDepartment,
+          role,
+          temporaryPassword: tempPassword || undefined,
+        });
+      }
+      setShowAddModal(false);
+      setName('');
+      setEmail('');
+      setBatchOrDepartment('');
+      setTempPassword('');
+    } catch (err) {
+      setError(err instanceof Error ? err.message : 'Unable to save member entry.');
+    } finally {
+      setBusy(false);
+    }
+  };
+
+  return (
+    <div className="space-y-6">
+      <div className="flex flex-col sm:flex-row sm:items-center sm:justify-between gap-4">
+        <div>
+          <h1 className="font-serif text-3xl font-bold text-navy-900">Member Directory</h1>
+          <p className="text-sm text-slate-600">
+            SAMPRITI editorial board, secretaries, and active contributors at SJMCH Puri.
+          </p>
+        </div>
+        {isStaff && (
+          <button
+            type="button"
+            onClick={() => {
+              setError(null);
+              setShowAddModal(true);
+            }}
+            className="btn-primary"
+          >
+            <UserPlus className="h-4 w-4" />
+            Pre-Approve Email / Add Member
+          </button>
+        )}
+      </div>
+
+      {/* Filters */}
+      <div className="portal-card p-4 flex flex-col sm:flex-row gap-3">
+        <div className="relative flex-1">
+          <Search className="pointer-events-none absolute left-3.5 top-3 h-4 w-4 text-slate-400" />
+          <input
+            value={queryText}
+            onChange={(e) => setQueryText(e.target.value)}
+            placeholder="Search by name, email, or designation..."
+            className="input-field pl-10"
+          />
+        </div>
+        <select
+          value={roleFilter}
+          onChange={(e) => setRoleFilter(e.target.value as 'all' | UserRole)}
+          className="input-field sm:w-48"
+        >
+          <option value="all">All Roles</option>
+          <option value="super_admin">Super Admin</option>
+          <option value="secretary">Secretary</option>
+          <option value="member">Member</option>
+        </select>
+      </div>
+
+      {/* Pre-Approved Email Registry (Staff Only) */}
+      {isStaff && unclaimedInvites.length > 0 && (
+        <div className="portal-card-warm p-5">
+          <div className="flex items-center gap-2 text-xs font-bold uppercase tracking-wider text-navy-900">
+            <MailCheck className="h-4 w-4" />
+            Pre-Approved Email Registry ({unclaimedInvites.length} awaiting first sign-up)
+          </div>
+          <p className="mt-1 text-xs text-slate-600">
+            When any listed person signs up or signs in with Google using their email, their role is
+            assigned automatically.
+          </p>
+          <div className="mt-3 grid grid-cols-1 md:grid-cols-2 gap-2.5">
+            {unclaimedInvites.map((inv) => (
+              <div
+                key={inv.id}
+                className="flex items-center justify-between gap-3 rounded-xl border border-beige-300 bg-white px-3.5 py-2.5 text-xs"
+              >
+                <div className="min-w-0">
+                  <p className="font-semibold text-navy-900 truncate">{inv.name}</p>
+                  <p className="text-slate-500 truncate">{inv.email}</p>
+                </div>
+                <div className="flex items-center gap-2 shrink-0">
+                  <RoleBadge role={inv.role} />
+                  <button
+                    type="button"
+                    onClick={() => void backendApi.deleteMemberInvite({ email: inv.email })}
+                    className="rounded-lg p-1 text-slate-400 hover:bg-rose-50 hover:text-rose-700"
+                    title="Remove pre-approved email"
+                  >
+                    <Trash2 className="h-3.5 w-3.5" />
+                  </button>
+                </div>
+              </div>
+            ))}
+          </div>
+        </div>
+      )}
+
+      {/* Directory Grid */}
+      <div className="grid grid-cols-1 md:grid-cols-2 xl:grid-cols-3 gap-5">
+        {filtered.map((m) => (
+          <Link
+            key={m.uid}
+            to={`/members/${m.uid}`}
+            className="portal-card p-5 hover:shadow-elevated transition block"
+          >
+            <div className="flex items-start justify-between gap-3">
+              <div className="flex items-center gap-3 min-w-0">
+                <MemberAvatar name={m.name} avatarUrl={m.avatarUrl} size="lg" />
+                <div className="min-w-0">
+                  <h2 className="font-serif text-xl font-bold text-navy-900 truncate">{m.name}</h2>
+                  <p className="text-xs font-medium text-slate-600 truncate">{m.designation}</p>
+                  {m.batchOrDepartment && (
+                    <p className="text-[11px] text-slate-500 truncate">{m.batchOrDepartment}</p>
+                  )}
+                </div>
+              </div>
+              <RoleBadge role={m.role} />
+            </div>
+
+            <div className="mt-4 grid grid-cols-3 gap-2 rounded-xl bg-beige-50 border border-beige-200 p-3 text-center">
+              <div>
+                <p className="text-base font-bold text-navy-900">{m.stats.totalCredits}</p>
+                <p className="text-[10px] uppercase tracking-wider text-slate-500">Credits</p>
+              </div>
+              <div>
+                <p className="text-base font-bold text-navy-900">{m.stats.completedTasks}</p>
+                <p className="text-[10px] uppercase tracking-wider text-slate-500">Completed</p>
+              </div>
+              <div>
+                <p className="text-base font-bold text-navy-900">{m.stats.completionRate}%</p>
+                <p className="text-[10px] uppercase tracking-wider text-slate-500">Rate</p>
+              </div>
+            </div>
+          </Link>
+        ))}
+
+        {filtered.length === 0 && (
+          <div className="portal-card p-10 text-center col-span-full text-sm text-slate-500">
+            No members match your search criteria.
+          </div>
+        )}
+      </div>
+
+      {/* Add Member / Pre-Approve Email Modal */}
+      {showAddModal && (
+        <div className="fixed inset-0 z-50 flex items-center justify-center bg-navy-950/60 p-4">
+          <form
+            onSubmit={handleSaveMemberOrInvite}
+            className="portal-card max-w-md w-full p-6 sm:p-8 shadow-2xl space-y-4"
+          >
+            <div className="flex items-center justify-between">
+              <h2 className="font-serif text-2xl font-bold text-navy-900">
+                Add Society Member
+              </h2>
+              <button
+                type="button"
+                onClick={() => setShowAddModal(false)}
+                className="rounded-lg p-1.5 text-slate-500 hover:bg-beige-100"
+              >
+                <X className="h-5 w-5" />
+              </button>
+            </div>
+
+            {USE_CLOUD_FUNCTIONS && (
+              <div className="grid grid-cols-2 rounded-xl border border-beige-300 bg-beige-50 p-1">
+                <button
+                  type="button"
+                  onClick={() => setMode('invite')}
+                  className={`rounded-lg py-1.5 text-xs font-semibold ${
+                    mode === 'invite' ? 'bg-navy-800 text-white' : 'text-navy-700'
+                  }`}
+                >
+                  Pre-Approve Email
+                </button>
+                <button
+                  type="button"
+                  onClick={() => setMode('direct')}
+                  className={`rounded-lg py-1.5 text-xs font-semibold ${
+                    mode === 'direct' ? 'bg-navy-800 text-white' : 'text-navy-700'
+                  }`}
+                >
+                  Create Account Now
+                </button>
+              </div>
+            )}
+
+            <p className="text-xs text-slate-500">
+              {mode === 'invite' || !USE_CLOUD_FUNCTIONS
+                ? 'Add their email & role now. When they sign in with Google (or create their password on first login), this role is assigned automatically.'
+                : 'Creates their Firebase Auth account immediately with an initial password.'}
+            </p>
+
+            {error && (
+              <div className="rounded-xl border border-rose-200 bg-rose-50 p-3 text-xs text-rose-800">
+                {error}
+              </div>
+            )}
+
+            <div>
+              <label className="text-xs font-semibold uppercase text-navy-800">Full Name</label>
+              <input
+                required
+                value={name}
+                onChange={(e) => setName(e.target.value)}
+                className="input-field mt-1"
+              />
+            </div>
+
+            <div>
+              <label className="text-xs font-semibold uppercase text-navy-800">Email</label>
+              <input
+                type="email"
+                required
+                value={email}
+                onChange={(e) => setEmail(e.target.value)}
+                className="input-field mt-1"
+              />
+            </div>
+
+            <div>
+              <label className="text-xs font-semibold uppercase text-navy-800">Designation</label>
+              <input
+                required
+                value={designation}
+                onChange={(e) => setDesignation(e.target.value)}
+                className="input-field mt-1"
+              />
+            </div>
+
+            <div>
+              <label className="text-xs font-semibold uppercase text-navy-800">
+                Batch / Department
+              </label>
+              <input
+                value={batchOrDepartment}
+                onChange={(e) => setBatchOrDepartment(e.target.value)}
+                className="input-field mt-1"
+                placeholder="MBBS 2023 / Dept. of Medicine"
+              />
+            </div>
+
+            <div>
+              <label className="text-xs font-semibold uppercase text-navy-800">Role</label>
+              <select
+                value={role}
+                onChange={(e) => setRole(e.target.value as UserRole)}
+                className="input-field mt-1"
+                disabled={effectiveRole !== 'super_admin'}
+              >
+                <option value="member">Member</option>
+                {effectiveRole === 'super_admin' && (
+                  <>
+                    <option value="secretary">Secretary</option>
+                    <option value="super_admin">Super Admin</option>
+                  </>
+                )}
+              </select>
+            </div>
+
+            {USE_CLOUD_FUNCTIONS && mode === 'direct' && (
+              <div>
+                <label className="text-xs font-semibold uppercase text-navy-800">
+                  Initial Password (Optional if user already exists)
+                </label>
+                <input
+                  type="password"
+                  minLength={8}
+                  value={tempPassword}
+                  onChange={(e) => setTempPassword(e.target.value)}
+                  className="input-field mt-1"
+                  placeholder="Min 8 characters"
+                />
+              </div>
+            )}
+
+            <div className="flex justify-end gap-2 pt-2">
+              <button type="button" onClick={() => setShowAddModal(false)} className="btn-ghost">
+                Cancel
+              </button>
+              <button type="submit" disabled={busy} className="btn-primary">
+                {busy ? 'Saving...' : mode === 'invite' ? 'Save Pre-Approval' : 'Provision Member'}
+              </button>
+            </div>
+          </form>
+        </div>
+      )}
+    </div>
+  );
+};

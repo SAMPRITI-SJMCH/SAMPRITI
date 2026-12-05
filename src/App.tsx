@@ -1,0 +1,111 @@
+import React, { useEffect, useState } from 'react';
+import { BrowserRouter, Navigate, Route, Routes } from 'react-router-dom';
+import { APP_CONFIG } from '@/config/app.config';
+import { AuthProvider, useAuth } from '@/contexts/AuthContext';
+import { PortalDataProvider } from '@/contexts/PortalDataContext';
+import { subscribeForegroundPushMessages } from '@/services/messaging/fcm.service';
+import {
+  AccessDeniedScreen,
+  FirebaseConfigMissingScreen,
+  LoadingPortalScreen,
+  ProfileSetupErrorScreen,
+} from '@/components/auth/AccessStates';
+import { LoginPage } from '@/components/auth/LoginPage';
+import { PortalShell } from '@/components/layout/PortalShell';
+import { DashboardOverviewPage } from '@/pages/DashboardOverviewPage';
+import { EventsPage } from '@/pages/EventsPage';
+import { TasksPage } from '@/pages/TasksPage';
+import { MembersDirectoryPage } from '@/pages/MembersDirectoryPage';
+import { MemberProfilePage } from '@/pages/MemberProfilePage';
+import { PerformanceCreditsPage } from '@/pages/PerformanceCreditsPage';
+import { LeaderboardPage } from '@/pages/LeaderboardPage';
+import { AnnouncementsPage } from '@/pages/AnnouncementsPage';
+import { NotificationsPage } from '@/pages/NotificationsPage';
+import { AdminSettingsPage } from '@/pages/AdminSettingsPage';
+
+const ProtectedPortalRoutes: React.FC = () => {
+  const { gateState, missingEnvKeys, effectiveRole, authError } = useAuth();
+  const [pushToast, setPushToast] = useState<{ title: string; body: string } | null>(null);
+
+  useEffect(() => {
+    if (gateState !== 'authenticated') return;
+    let unsub: (() => void) | undefined;
+    void subscribeForegroundPushMessages((msg) => {
+      setPushToast(msg);
+      setTimeout(() => setPushToast(null), 6000);
+    }).then((fn) => {
+      unsub = fn;
+    });
+    return () => unsub?.();
+  }, [gateState]);
+
+  if (gateState === 'config_missing') {
+    return <FirebaseConfigMissingScreen missingKeys={missingEnvKeys} />;
+  }
+  if (gateState === 'loading') {
+    return <LoadingPortalScreen />;
+  }
+  if (gateState === 'unauthenticated') {
+    return <LoginPage />;
+  }
+  if (gateState === 'error') {
+    return <ProfileSetupErrorScreen errorMessage={authError} />;
+  }
+  if (gateState === 'suspended') {
+    return (
+      <AccessDeniedScreen
+        title="Membership Suspended"
+        message="Your SAMPRITI portal membership is currently suspended. Contact a Super Admin to restore access."
+      />
+    );
+  }
+
+  return (
+    <PortalDataProvider>
+      <PortalShell>
+        {pushToast && (
+          <div className="fixed bottom-5 right-5 z-50 max-w-sm rounded-2xl border border-navy-800 bg-navy-900 p-4 text-white shadow-2xl">
+            <p className="text-xs font-bold text-beige-200">{pushToast.title}</p>
+            <p className="mt-1 text-xs text-navy-100">{pushToast.body}</p>
+          </div>
+        )}
+        <Routes>
+          <Route path="/" element={<DashboardOverviewPage />} />
+          <Route path="/events" element={<EventsPage />} />
+          <Route path="/tasks" element={<TasksPage />} />
+          <Route path="/members" element={<MembersDirectoryPage />} />
+          <Route path="/members/:uid" element={<MemberProfilePage />} />
+          <Route path="/credits" element={<PerformanceCreditsPage />} />
+          <Route path="/leaderboard" element={<LeaderboardPage />} />
+          <Route path="/announcements" element={<AnnouncementsPage />} />
+          <Route path="/notifications" element={<NotificationsPage />} />
+          <Route
+            path="/admin"
+            element={
+              effectiveRole === 'super_admin' || effectiveRole === 'secretary' ? (
+                <AdminSettingsPage />
+              ) : (
+                <AccessDeniedScreen
+                  title="Restricted Section"
+                  message="Administrative settings are only accessible to Super Admins and Secretaries."
+                  showSignOut={false}
+                />
+              )
+            }
+          />
+          <Route path="*" element={<Navigate to="/" replace />} />
+        </Routes>
+      </PortalShell>
+    </PortalDataProvider>
+  );
+};
+
+export const App: React.FC = () => (
+  <BrowserRouter basename={APP_CONFIG.basePath}>
+    <AuthProvider>
+      <ProtectedPortalRoutes />
+    </AuthProvider>
+  </BrowserRouter>
+);
+
+export default App;

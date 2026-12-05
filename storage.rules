@@ -1,0 +1,73 @@
+rules_version = '2';
+service firebase.storage {
+  match /b/{bucket}/o {
+    function isSignedIn() {
+      return request.auth != null;
+    }
+
+    function roleClaim() {
+      return isSignedIn() && ('role' in request.auth.token)
+        ? request.auth.token.role
+        : null;
+    }
+
+    function isStaff() {
+      return roleClaim() == 'super_admin' || roleClaim() == 'secretary';
+    }
+
+    function isValidImage() {
+      return request.resource != null
+        && request.resource.size <= 5 * 1024 * 1024
+        && request.resource.contentType.matches('image/(jpeg|png|webp)');
+    }
+
+    function isValidDocumentOrImage() {
+      return request.resource != null
+        && request.resource.size <= 15 * 1024 * 1024
+        && (
+          request.resource.contentType.matches('image/(jpeg|png|webp)') ||
+          request.resource.contentType == 'application/pdf' ||
+          request.resource.contentType == 'text/plain' ||
+          request.resource.contentType == 'application/msword' ||
+          request.resource.contentType == 'application/vnd.openxmlformats-officedocument.wordprocessingml.document' ||
+          request.resource.contentType == 'application/vnd.ms-powerpoint' ||
+          request.resource.contentType == 'application/vnd.openxmlformats-officedocument.presentationml.presentation'
+        );
+    }
+
+    // Authorised profile photographs
+    match /profiles/{uid}/{fileName} {
+      allow read: if isSignedIn();
+      allow write: if isSignedIn() && (request.auth.uid == uid || roleClaim() == 'super_admin') && isValidImage();
+      allow delete: if isSignedIn() && (request.auth.uid == uid || roleClaim() == 'super_admin');
+    }
+
+    // Task submission files
+    match /task_submissions/{taskId}/{uid}/{fileName} {
+      allow read: if isSignedIn() && (request.auth.uid == uid || isStaff());
+      allow write: if isSignedIn() && request.auth.uid == uid && isValidDocumentOrImage();
+      allow delete: if isSignedIn() && (request.auth.uid == uid || roleClaim() == 'super_admin');
+    }
+
+    // Task instruction attachments
+    match /tasks/{taskId}/brief/{fileName} {
+      allow read: if isSignedIn();
+      allow write: if isStaff() && isValidDocumentOrImage();
+      allow delete: if isStaff();
+    }
+
+    // Event documents and photographs
+    match /events/{eventId}/{folder}/{fileName} {
+      allow read: if isSignedIn();
+      allow write: if isStaff() && (
+        (folder == 'photos' && isValidImage()) ||
+        (folder == 'documents' && isValidDocumentOrImage())
+      );
+      allow delete: if isStaff();
+    }
+
+    match /{allPaths=**} {
+      allow read, write: if false;
+    }
+  }
+}

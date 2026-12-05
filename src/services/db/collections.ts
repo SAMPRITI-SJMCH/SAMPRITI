@@ -1,0 +1,33 @@
+import { Timestamp } from 'firebase/firestore';
+
+export const COLLECTIONS = {
+  MEMBERS: 'members',
+  MEMBER_INVITES: 'member_invites',
+  TEAMS: 'teams',
+  EVENTS: 'events',
+  TASKS: 'tasks',
+  TASK_SUBMISSIONS: 'task_submissions',
+  CREDIT_TRANSACTIONS: 'credit_transactions',
+  ANNOUNCEMENTS: 'announcements',
+  NOTIFICATIONS: 'notifications',
+  AUDIT_LOGS: 'audit_logs',
+  SYSTEM_SETTINGS: 'system_settings',
+} as const;
+
+export function toIsoString(value: unknown, fallback = ''): string {
+  if (typeof value === 'string') {
+    return value;
+  }
+  if (value instanceof Timestamp) {
+    return value.toDate().toISOString();
+  }
+  if (
+    value &&
+    typeof value === 'object' &&
+    'toDate' in value &&
+    typeof (value as { toDate: () => Date }).toDate === 'function'
+  ) {
+    return (value as { toDate: () => Date }).toDate().toISOString();
+  }
+  return fallback;
+}
