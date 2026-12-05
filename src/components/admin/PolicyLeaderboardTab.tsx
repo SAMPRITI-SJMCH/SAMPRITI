@@ -1,5 +1,5 @@
 import React, { useState } from 'react';
-import { Award, Lock, Plus, Sliders, Trash2, Trophy } from 'lucide-react';
+import { Award, Info, Lock, Plus, Sliders, Trash2, Trophy } from 'lucide-react';
 import type { AchievementMilestoneConfig, DraftPortalConfiguration } from '@/types/domain';
 
 interface PolicyLeaderboardTabProps {
@@ -45,6 +45,15 @@ export const PolicyLeaderboardTab: React.FC<PolicyLeaderboardTabProps> = ({
 
   return (
     <div className="space-y-6">
+      <div className="rounded-2xl border border-navy-200 bg-navy-50/70 p-4 flex items-start gap-3 text-xs text-navy-900">
+        <Info className="h-4 w-4 shrink-0 mt-0.5 text-navy-700" />
+        <p className="leading-relaxed">
+          Configure enrollment access mode, task credit presets, secretary reward limits, achievement
+          badges, and leaderboard rules. Security-sensitive limits are strictly enforced in database
+          rules and may only be changed by a Super Admin.
+        </p>
+      </div>
+
       <div className="portal-card p-6 space-y-5">
         <div className="flex items-center justify-between gap-2">
           <div className="flex items-center gap-2">
@@ -63,7 +72,9 @@ export const PolicyLeaderboardTab: React.FC<PolicyLeaderboardTabProps> = ({
 
         <div className="grid grid-cols-1 sm:grid-cols-2 lg:grid-cols-3 gap-4 text-xs">
           <div>
-            <label className="font-semibold uppercase text-navy-800">Academic Cycle</label>
+            <label className="font-semibold uppercase text-navy-800">
+              Fallback Cycle Label (If No Session Active)
+            </label>
             <input
               disabled={!isSuperAdmin}
               value={session.academicCycle}

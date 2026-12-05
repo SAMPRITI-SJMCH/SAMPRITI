@@ -1,5 +1,5 @@
 import React, { useState } from 'react';
-import { Plus, Tags, Trash2 } from 'lucide-react';
+import { Info, Plus, Tags, Trash2 } from 'lucide-react';
 import type { DraftPortalConfiguration } from '@/types/domain';
 
 interface TaxonomyConfigTabProps {
@@ -63,6 +63,15 @@ export const TaxonomyConfigTab: React.FC<TaxonomyConfigTabProps> = ({ draft, onC
 
   return (
     <div className="space-y-6">
+      <div className="rounded-2xl border border-navy-200 bg-navy-50/70 p-4 flex items-start gap-3 text-xs text-navy-900">
+        <Info className="h-4 w-4 shrink-0 mt-0.5 text-navy-700" />
+        <p className="leading-relaxed">
+          Manage the event types, notice categories, campus venues, and member designations shown
+          across society forms. Multi-round competition templates and judging criteria will be
+          introduced in a future update.
+        </p>
+      </div>
+
       <div className="grid grid-cols-1 lg:grid-cols-2 gap-6">
         {/* Event Categories */}
         <div className="portal-card p-6 space-y-4">

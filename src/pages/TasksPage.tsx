@@ -40,7 +40,15 @@ function toLocalDatetimeInput(iso: string): string {
 
 export const TasksPage: React.FC = () => {
   const { effectiveRole, identity } = useAuth();
-  const { tasks, teams, submissions, members, events, creditPolicy } = usePortalData();
+  const {
+    scopedTasks: tasks,
+    teams,
+    submissions,
+    members,
+    scopedEvents: events,
+    creditPolicy,
+    isViewingHistoricalSession,
+  } = usePortalData();
   const isStaff = effectiveRole === 'super_admin' || effectiveRole === 'secretary';
   const uid = identity?.uid || '';
 
@@ -426,14 +434,16 @@ export const TasksPage: React.FC = () => {
                   Create Team
                 </button>
               ) : (
-                <button
-                  type="button"
-                  onClick={() => openCreateTaskModal()}
-                  className="btn-primary"
-                >
-                  <Plus className="h-4 w-4" />
-                  Assign Task
-                </button>
+                !isViewingHistoricalSession && (
+                  <button
+                    type="button"
+                    onClick={() => openCreateTaskModal()}
+                    className="btn-primary"
+                  >
+                    <Plus className="h-4 w-4" />
+                    Assign Task
+                  </button>
+                )
               )}
             </>
           )}

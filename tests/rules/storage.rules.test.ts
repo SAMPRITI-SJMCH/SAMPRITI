@@ -118,4 +118,28 @@ describe('Storage Security Rules — Spark Cross-Service & Claims Support', () =
       }),
     );
   });
+
+  it('allows staff to upload society branding logos under /branding/sampriti/ while keeping member writes blocked', async () => {
+    const secStorage = testEnv.authenticatedContext('sec1').storage();
+    await assertSucceeds(
+      uploadBytes(ref(secStorage, 'branding/sampriti/logo.png'), sampleImage, {
+        contentType: 'image/png',
+      }),
+    );
+
+    const memStorage = testEnv.authenticatedContext('mem1').storage();
+    await assertSucceeds(getBytes(ref(memStorage, 'branding/sampriti/logo.png')));
+    await assertFails(
+      uploadBytes(ref(memStorage, 'branding/sampriti/fake.png'), sampleImage, {
+        contentType: 'image/png',
+      }),
+    );
+
+    // Rejects non-image uploads to branding assets
+    await assertFails(
+      uploadBytes(ref(secStorage, 'branding/sampriti/script.pdf'), samplePdf, {
+        contentType: 'application/pdf',
+      }),
+    );
+  });
 });

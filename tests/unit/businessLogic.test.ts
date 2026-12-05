@@ -10,6 +10,12 @@ import {
   validateConfigurationForPublish,
 } from '@/config/defaultPortalConfig';
 import { assertRoleStatusChangeAllowed } from '@/services/functions/governanceGuards';
+import {
+  computeRolloverPreflight,
+  computeSessionLeaderboard,
+  doesRecordBelongToSession,
+} from '@/services/db/sessions.repo';
+import { formatAuditLogEntry } from '@/utils/auditFormatter';
 import { APP_CONFIG } from '@/config/app.config';
 
 describe('Phase 1 Security Defaults & Portal Configuration', () => {
@@ -234,5 +240,111 @@ describe('Stage 2.1 Dynamic Configuration Engine & Preview/Validation Logic', ()
       ),
     };
     expect(() => validateConfigurationForPublish(hiddenMembers)).toThrow(/Essential module/i);
+  });
+});
+
+describe('Stage 2.2 Academic Sessions, Archives & Rollover Calculations', () => {
+  it('maps pre-Stage-2.2 legacy records to the baseline active session cleanly', () => {
+    expect(doesRecordBelongToSession(undefined, '2026-2027', '2026-2027')).toBe(true);
+    expect(doesRecordBelongToSession(undefined, '2025-2026', '2026-2027')).toBe(false);
+    expect(doesRecordBelongToSession('2025-2026', '2025-2026', '2026-2027')).toBe(true);
+    expect(doesRecordBelongToSession('2025-2026', 'all', '2026-2027')).toBe(true);
+  });
+
+  it('computes session credits separately while preserving lifetime member totals intact', () => {
+    const members = [
+      {
+        uid: 'u1',
+        name: 'Dr. A. Patnaik',
+        email: 'a@example.org',
+        role: 'super_admin' as const,
+        designation: 'Chief Editor',
+        joinedAt: '2025-07-01',
+        status: 'active' as const,
+        stats: { totalCredits: 120, completedTasks: 3, pendingTasks: 0, overdueTasks: 0, completionRate: 100, eventsParticipated: 2 },
+        achievements: [],
+        updatedAt: 'now',
+      },
+      {
+        uid: 'u2',
+        name: 'S. Dash',
+        email: 'b@example.org',
+        role: 'member' as const,
+        designation: 'Editorial Member',
+        joinedAt: '2026-07-01',
+        status: 'active' as const,
+        stats: { totalCredits: 40, completedTasks: 1, pendingTasks: 1, overdueTasks: 0, completionRate: 50, eventsParticipated: 1 },
+        achievements: [],
+        updatedAt: 'now',
+      },
+    ];
+    const txs = [
+      { id: 't1', memberUid: 'u1', type: 'task_reward' as const, amount: 85, reason: 'Archived work', issuedByUid: 'u1', issuedByRole: 'super_admin' as const, sessionId: '2025-2026', createdAt: '2025-11-01' },
+      { id: 't2', memberUid: 'u1', type: 'task_reward' as const, amount: 35, reason: 'Active term', issuedByUid: 'u1', issuedByRole: 'super_admin' as const, sessionId: '2026-2027', createdAt: '2026-08-01' },
+      { id: 't3', memberUid: 'u2', type: 'event_contribution' as const, amount: 40, reason: 'Active symposium', issuedByUid: 'u1', issuedByRole: 'super_admin' as const, sessionId: '2026-2027', createdAt: '2026-08-05' },
+    ];
+    const tasks = [
+      {
+        id: 'task1',
+        title: 'Proofing',
+        description: 'Check refs',
+        assignedTo: ['u2'],
+        createdByUid: 'u1',
+        priority: 'medium' as const,
+        deadline: '2026-09-01',
+        creditValue: 25,
+        attachments: [],
+        assigneeStates: { u2: { uid: 'u2', status: 'in_progress' as const, updatedAt: 'now', creditsAwarded: 0, history: [] } },
+        sessionId: '2026-2027',
+        createdAt: 'now',
+        updatedAt: 'now',
+      },
+    ];
+
+    const ranked = computeSessionLeaderboard({
+      members,
+      creditTransactions: txs,
+      tasks,
+      sessionId: '2026-2027',
+      legacyBaselineSessionId: '2026-2027',
+    });
+
+    expect(ranked[0].uid).toBe('u2');
+    expect(ranked[0].sessionCredits).toBe(40);
+    expect(ranked[1].uid).toBe('u1');
+    expect(ranked[1].sessionCredits).toBe(35);
+    // Lifetime totals remain untouched
+    expect(ranked[1].lifetimeCredits).toBe(120);
+
+    const preflight = computeRolloverPreflight({
+      closingSessionId: '2026-2027',
+      legacyBaselineSessionId: '2026-2027',
+      events: [],
+      tasks,
+      creditTransactions: txs,
+      announcements: [],
+    });
+    expect(preflight.unfinishedTasks).toHaveLength(1);
+    expect(preflight.totalSessionCredits).toBe(75);
+  });
+
+  it('formats human-readable audit log entries across governance and rollover actions', () => {
+    const formatted = formatAuditLogEntry({
+      id: 'log1',
+      actorUid: 'admin1',
+      actorEmail: 'admin@example.org',
+      actorRole: 'super_admin',
+      action: 'session.annual_rollover_completed',
+      targetType: 'session',
+      targetId: '2027-2028',
+      details: {
+        closingSessionId: '2026-2027',
+        nextSessionId: '2027-2028',
+        totalSessionCreditsPreserved: 145,
+      },
+      createdAt: '2027-07-01T00:00:00Z',
+    });
+    expect(formatted.headline).toContain('Annual Session Rollover');
+    expect(formatted.description).toContain('145 session credits preserved');
   });
 });

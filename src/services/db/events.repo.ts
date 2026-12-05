@@ -39,6 +39,11 @@ function mapEventDoc(id: string, data: Record<string, unknown>): SocietyEvent {
     organizerUids: Array.isArray(data.organizerUids) ? (data.organizerUids as string[]) : [],
     attachments: Array.isArray(data.attachments) ? (data.attachments as SocietyEvent['attachments']) : [],
     photoUrls: Array.isArray(data.photoUrls) ? (data.photoUrls as string[]) : [],
+    sessionId: data.sessionId ? String(data.sessionId) : undefined,
+    sessionLabel: data.sessionLabel ? String(data.sessionLabel) : undefined,
+    configVersionId: data.configVersionId ? String(data.configVersionId) : undefined,
+    configVersionNumber:
+      typeof data.configVersionNumber === 'number' ? data.configVersionNumber : undefined,
     createdByUid: String(data.createdByUid || ''),
     createdAt: toIsoString(data.createdAt),
     updatedAt: toIsoString(data.updatedAt),

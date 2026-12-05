@@ -17,6 +17,7 @@ import {
   BarChart,
   CartesianGrid,
   Cell,
+  Legend,
   Pie,
   PieChart,
   ResponsiveContainer,
@@ -27,6 +28,8 @@ import {
 import { useAuth } from '@/contexts/AuthContext';
 import { usePortalData } from '@/contexts/PortalDataContext';
 import { isTaskOverdueForMember } from '@/services/db/tasks.repo';
+import { computeSessionLeaderboard } from '@/services/db/sessions.repo';
+import { formatAuditLogEntry } from '@/utils/auditFormatter';
 import {
   EventStatusBadge,
   MemberAvatar,
@@ -38,10 +41,30 @@ import {
 
 const CHART_COLORS = ['#1B365D', '#395F95', '#BC9E6F', '#059669', '#D97706', '#DC2626'];
 
+function shortContributorLabel(fullName: string): string {
+  const cleaned = fullName.replace(/^(Dr\.|Prof\.|Mr\.|Ms\.|Mrs\.)\s+/i, '').trim();
+  if (cleaned.length <= 14) return cleaned;
+  const parts = cleaned.split(/\s+/);
+  if (parts.length >= 2) {
+    return `${parts[0][0]}. ${parts.slice(1).join(' ')}`.slice(0, 14);
+  }
+  return cleaned.slice(0, 14);
+}
+
 export const DashboardOverviewPage: React.FC = () => {
   const { profile, effectiveRole } = useAuth();
-  const { members, events, tasks, submissions, creditTransactions, announcements, auditLogs } =
-    usePortalData();
+  const {
+    members,
+    scopedEvents: events,
+    scopedTasks: tasks,
+    submissions,
+    scopedCreditTransactions: creditTransactions,
+    scopedAnnouncements: announcements,
+    auditLogs,
+    selectedSession,
+    selectedSessionId,
+    legacyBaselineSessionId,
+  } = usePortalData();
 
   const uid = profile?.uid || '';
 
@@ -60,9 +83,19 @@ export const DashboardOverviewPage: React.FC = () => {
     [submissions],
   );
 
-  const totalSocietyCredits = useMemo(
-    () => members.reduce((sum, m) => sum + (m.stats.totalCredits || 0), 0),
+  const activeMembers = useMemo(
+    () => members.filter((m) => m.status === 'active'),
     [members],
+  );
+
+  const ledgerVerifiedCredits = useMemo(
+    () => creditTransactions.reduce((sum, tx) => sum + (tx.amount || 0), 0),
+    [creditTransactions],
+  );
+
+  const lifetimeMembersCredits = useMemo(
+    () => activeMembers.reduce((sum, m) => sum + (m.stats.totalCredits || 0), 0),
+    [activeMembers],
   );
 
   const totalOverdueAssignments = useMemo(() => {
@@ -108,18 +141,58 @@ export const DashboardOverviewPage: React.FC = () => {
       .map(([name, value]) => ({ name, value }));
   }, [effectiveRole, myTasks, tasks, uid]);
 
-  const topContributorsChart = useMemo(
-    () =>
-      [...members]
-        .filter((m) => m.status === 'active')
-        .sort((a, b) => b.stats.totalCredits - a.stats.totalCredits)
+  const topContributorsChart = useMemo(() => {
+    if (
+      selectedSession?.status === 'archived' &&
+      selectedSession.leaderboardSnapshot &&
+      selectedSession.leaderboardSnapshot.length > 0
+    ) {
+      return selectedSession.leaderboardSnapshot.slice(0, 6).map((s) => ({
+        name: shortContributorLabel(s.name),
+        fullName: s.name,
+        designation: s.designation,
+        credits: s.sessionCredits,
+        lifetimeCredits: s.lifetimeCredits,
+      }));
+    }
+
+    if (selectedSessionId && selectedSessionId !== 'all') {
+      return computeSessionLeaderboard({
+        members,
+        creditTransactions,
+        tasks,
+        sessionId: selectedSessionId,
+        legacyBaselineSessionId,
+      })
         .slice(0, 6)
-        .map((m) => ({
-          name: m.name.split(' ')[0],
-          credits: m.stats.totalCredits,
-        })),
-    [members],
-  );
+        .map((s) => ({
+          name: shortContributorLabel(s.name),
+          fullName: s.name,
+          designation: s.designation,
+          credits: s.sessionCredits,
+          lifetimeCredits: s.lifetimeCredits,
+        }));
+    }
+
+    return [...activeMembers]
+      .sort((a, b) => b.stats.totalCredits - a.stats.totalCredits)
+      .slice(0, 6)
+      .map((m) => ({
+        name: shortContributorLabel(m.name),
+        fullName: m.name,
+        designation: m.designation,
+        credits: m.stats.totalCredits,
+        lifetimeCredits: m.stats.totalCredits,
+      }));
+  }, [
+    selectedSession,
+    selectedSessionId,
+    members,
+    activeMembers,
+    creditTransactions,
+    tasks,
+    legacyBaselineSessionId,
+  ]);
 
   const upcomingEvents = useMemo(
     () => events.filter((e) => e.status === 'upcoming' || e.status === 'ongoing').slice(0, 4),
@@ -184,8 +257,8 @@ export const DashboardOverviewPage: React.FC = () => {
         <div className="grid grid-cols-1 sm:grid-cols-2 xl:grid-cols-4 gap-5">
           <StatCard
             label="Active Members"
-            value={members.filter((m) => m.status === 'active').length}
-            sublabel={`${members.filter((m) => m.role === 'secretary').length} secretaries`}
+            value={activeMembers.length}
+            sublabel={`${activeMembers.filter((m) => m.role === 'secretary').length} secretaries • ${members.length} directory records`}
             icon={<Users className="h-5 w-5" />}
             accent="navy"
           />
@@ -199,14 +272,14 @@ export const DashboardOverviewPage: React.FC = () => {
           <StatCard
             label="Overdue Assignments"
             value={totalOverdueAssignments}
-            sublabel="Across active tasks"
+            sublabel={selectedSession ? `In ${selectedSession.label}` : 'Across active tasks'}
             icon={<AlertTriangle className="h-5 w-5" />}
             accent="rose"
           />
           <StatCard
-            label="Verified Society Credits"
-            value={totalSocietyCredits}
-            sublabel={`${creditTransactions.length} ledger entries`}
+            label={selectedSessionId === 'all' ? 'Verified Society Credits' : `${selectedSession?.label || 'Session'} Credits`}
+            value={ledgerVerifiedCredits}
+            sublabel={`${creditTransactions.length} ledger entries (${lifetimeMembersCredits} lifetime)`}
             icon={<Award className="h-5 w-5" />}
             accent="beige"
           />
@@ -293,20 +366,47 @@ export const DashboardOverviewPage: React.FC = () => {
               Full Leaderboard
             </Link>
           </div>
-          <div className="mt-5 h-64">
+          <div className="mt-4">
             {topContributorsChart.length > 0 ? (
-              <ResponsiveContainer width="100%" height="100%">
-                <BarChart data={topContributorsChart}>
-                  <CartesianGrid strokeDasharray="3 3" stroke="#EFE7D8" />
-                  <XAxis dataKey="name" tick={{ fontSize: 12, fill: '#1B365D' }} />
-                  <YAxis tick={{ fontSize: 12, fill: '#64748B' }} />
-                  <Tooltip />
-                  <Bar dataKey="credits" fill="#1B365D" radius={[6, 6, 0, 0]} />
-                </BarChart>
-              </ResponsiveContainer>
+              <div className="h-64">
+                <ResponsiveContainer width="100%" height="100%">
+                  <BarChart data={topContributorsChart} margin={{ top: 8, right: 8, left: 0, bottom: 4 }}>
+                    <CartesianGrid strokeDasharray="3 3" stroke="#EFE7D8" />
+                    <XAxis dataKey="name" tick={{ fontSize: 11, fill: '#1B365D' }} interval={0} />
+                    <YAxis tick={{ fontSize: 11, fill: '#64748B' }} allowDecimals={false} />
+                    <Tooltip
+                      content={({ active, payload }) => {
+                        if (!active || !payload || !payload[0]) return null;
+                        const row = payload[0].payload as {
+                          fullName: string;
+                          designation: string;
+                          credits: number;
+                          lifetimeCredits: number;
+                        };
+                        return (
+                          <div className="rounded-xl border border-beige-300 bg-white px-3 py-2 text-xs shadow-lg">
+                            <p className="font-semibold text-navy-900">{row.fullName}</p>
+                            <p className="text-[11px] text-slate-500">{row.designation}</p>
+                            <p className="mt-1 font-mono font-bold text-navy-800">
+                              {selectedSessionId === 'all' ? 'Lifetime' : 'Session'} Credits:{' '}
+                              {row.credits}
+                            </p>
+                            {selectedSessionId !== 'all' && (
+                              <p className="font-mono text-[11px] text-slate-600">
+                                Lifetime Total: {row.lifetimeCredits}
+                              </p>
+                            )}
+                          </div>
+                        );
+                      }}
+                    />
+                    <Bar dataKey="credits" fill="#1B365D" radius={[6, 6, 0, 0]} />
+                  </BarChart>
+                </ResponsiveContainer>
+              </div>
             ) : (
-              <div className="flex h-full items-center justify-center text-sm text-slate-400">
-                Contributor analytics will appear once verified credits are awarded.
+              <div className="rounded-xl border border-dashed border-beige-200 bg-beige-50/70 px-4 py-6 text-center text-xs text-slate-500">
+                Contributor rankings will appear once verified credits are recorded in this view.
               </div>
             )}
           </div>
@@ -326,29 +426,36 @@ export const DashboardOverviewPage: React.FC = () => {
               Open Tasks
             </Link>
           </div>
-          <div className="mt-5 h-64">
+          <div className="mt-4">
             {taskStatusChartData.length > 0 ? (
-              <ResponsiveContainer width="100%" height="100%">
-                <PieChart>
-                  <Pie
-                    data={taskStatusChartData}
-                    dataKey="value"
-                    nameKey="name"
-                    cx="50%"
-                    cy="50%"
-                    outerRadius={84}
-                    label={({ name, value }) => `${name}: ${value}`}
-                  >
-                    {taskStatusChartData.map((_, i) => (
-                      <Cell key={i} fill={CHART_COLORS[i % CHART_COLORS.length]} />
-                    ))}
-                  </Pie>
-                  <Tooltip />
-                </PieChart>
-              </ResponsiveContainer>
+              <div className="h-64">
+                <ResponsiveContainer width="100%" height="100%">
+                  <PieChart>
+                    <Pie
+                      data={taskStatusChartData}
+                      dataKey="value"
+                      nameKey="name"
+                      cx="50%"
+                      cy="45%"
+                      outerRadius={74}
+                    >
+                      {taskStatusChartData.map((_, i) => (
+                        <Cell key={i} fill={CHART_COLORS[i % CHART_COLORS.length]} />
+                      ))}
+                    </Pie>
+                    <Tooltip
+                      formatter={(value: unknown, name: unknown) => [
+                        `${String(value)} assignments`,
+                        String(name),
+                      ]}
+                    />
+                    <Legend wrapperStyle={{ fontSize: '11px' }} />
+                  </PieChart>
+                </ResponsiveContainer>
+              </div>
             ) : (
-              <div className="flex h-full items-center justify-center text-sm text-slate-400">
-                No tasks recorded yet.
+              <div className="rounded-xl border border-dashed border-beige-200 bg-beige-50/70 px-4 py-6 text-center text-xs text-slate-500">
+                No tasks recorded in this academic session yet.
               </div>
             )}
           </div>
@@ -508,8 +615,8 @@ export const DashboardOverviewPage: React.FC = () => {
                 Recent Administrative Audit Trail
               </h2>
             </div>
-            <Link to="/admin" className="text-xs font-semibold text-navy-700 hover:underline">
-              Open Administration
+            <Link to="/admin/system" className="text-xs font-semibold text-navy-700 hover:underline">
+              Open System &amp; Recovery
             </Link>
           </div>
           <div className="mt-4 overflow-x-auto">
@@ -518,28 +625,31 @@ export const DashboardOverviewPage: React.FC = () => {
                 <tr className="border-b border-beige-200 text-slate-500 uppercase tracking-wider">
                   <th className="py-2.5 pr-4">Timestamp</th>
                   <th className="py-2.5 pr-4">Actor</th>
-                  <th className="py-2.5 pr-4">Action</th>
+                  <th className="py-2.5 pr-4">Activity</th>
                   <th className="py-2.5">Target</th>
                 </tr>
               </thead>
               <tbody className="divide-y divide-beige-100">
-                {auditLogs.slice(0, 6).map((log) => (
-                  <tr key={log.id}>
-                    <td className="py-2.5 pr-4 font-mono text-slate-600">
-                      {new Date(log.createdAt).toLocaleString('en-IN')}
-                    </td>
-                    <td className="py-2.5 pr-4 font-medium text-navy-900">
-                      <div className="flex items-center gap-2">
-                        <MemberAvatar name={log.actorEmail || log.actorUid} size="sm" />
-                        <span>{log.actorEmail || log.actorUid}</span>
-                      </div>
-                    </td>
-                    <td className="py-2.5 pr-4 font-mono text-navy-800">{log.action}</td>
-                    <td className="py-2.5 text-slate-600">
-                      {log.targetType}:{log.targetId}
-                    </td>
-                  </tr>
-                ))}
+                {auditLogs.slice(0, 6).map((log) => {
+                  const formatted = formatAuditLogEntry(log);
+                  return (
+                    <tr key={log.id}>
+                      <td className="py-2.5 pr-4 font-mono text-slate-600">
+                        {new Date(log.createdAt).toLocaleString('en-IN')}
+                      </td>
+                      <td className="py-2.5 pr-4 font-medium text-navy-900">
+                        <div className="flex items-center gap-2">
+                          <MemberAvatar name={log.actorEmail || log.actorUid} size="sm" />
+                          <span>{log.actorEmail || log.actorUid}</span>
+                        </div>
+                      </td>
+                      <td className="py-2.5 pr-4 font-medium text-navy-800">{formatted.headline}</td>
+                      <td className="py-2.5 font-mono text-slate-500">
+                        {log.targetType}:{log.targetId}
+                      </td>
+                    </tr>
+                  );
+                })}
                 {auditLogs.length === 0 && (
                   <tr>
                     <td colSpan={4} className="py-4 text-slate-500">

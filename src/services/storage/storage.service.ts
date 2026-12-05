@@ -91,6 +91,17 @@ export async function uploadProfileAvatar(uid: string, file: File): Promise<Atta
   return uploadToPath(path, file, uid);
 }
 
+export async function uploadBrandingLogo(
+  societyId: string,
+  uid: string,
+  file: File,
+): Promise<AttachmentRef> {
+  validateAttachmentFile(file, true);
+  const safeName = sanitizeFileName(file.name);
+  const path = `branding/${societyId}/${Date.now()}_${safeName}`;
+  return uploadToPath(path, file, uid);
+}
+
 export async function uploadTaskBriefAttachment(
   taskId: string,
   uid: string,

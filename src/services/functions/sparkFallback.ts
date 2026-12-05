@@ -21,19 +21,31 @@ import {
   hydratePublishedConfig,
   validateConfigurationForPublish,
 } from '@/config/defaultPortalConfig';
+import {
+  buildOfficeBearersSnapshot,
+  computeRolloverPreflight,
+  computeSessionLeaderboard,
+} from '@/services/db/sessions.repo';
 import { assertRoleStatusChangeAllowed } from '@/services/functions/governanceGuards';
 import type {
+  AcademicSession,
+  AcademicSessionRolloverState,
   AttachmentRef,
   ConfigurationVersion,
   CreditPolicySettings,
+  CreditTransaction,
   DraftPortalConfiguration,
   EventScheduleItem,
   EventStatus,
+  MemberProfile,
   MemberStatus,
   PortalConfigSettings,
   PublishedPortalConfiguration,
+  RolloverOngoingEventAction,
+  RolloverUnfinishedTaskAction,
   SocietyAnnouncement,
   SocietyEvent,
+  SocietyTask,
   TaskPriority,
   TaskWorkflowStatus,
   UserRole,
@@ -107,12 +119,49 @@ async function getPortalConfigSpark(): Promise<PortalConfigSettings> {
   };
 }
 
+async function getActiveSessionContextSpark(): Promise<{
+  sessionId?: string;
+  sessionLabel?: string;
+  configVersionId?: string;
+  configVersionNumber?: number;
+}> {
+  const { db } = getFirebaseClient();
+  const [pointerSnap, cfg] = await Promise.all([
+    getDoc(doc(db, COLLECTIONS.SYSTEM_SETTINGS, 'active_session')).catch(() => null),
+    getEffectivePublishedConfigSpark(),
+  ]);
+  const sessionId =
+    pointerSnap && pointerSnap.exists() && pointerSnap.data().sessionId
+      ? String(pointerSnap.data().sessionId)
+      : undefined;
+  const sessionLabel =
+    pointerSnap && pointerSnap.exists() && pointerSnap.data().academicCycle
+      ? String(pointerSnap.data().academicCycle)
+      : cfg.session.academicCycle;
+  return {
+    sessionId,
+    sessionLabel,
+    configVersionId: cfg.publishedVersionId,
+    configVersionNumber: cfg.publishedVersionNumber,
+  };
+}
+
 async function writeAudit(params: {
   actorUid: string;
   actorEmail?: string | null;
   actorRole: UserRole;
   action: string;
-  targetType: 'member' | 'task' | 'submission' | 'event' | 'credit' | 'announcement' | 'settings' | 'enrollment' | 'config';
+  targetType:
+    | 'member'
+    | 'task'
+    | 'submission'
+    | 'event'
+    | 'credit'
+    | 'announcement'
+    | 'settings'
+    | 'enrollment'
+    | 'config'
+    | 'session';
   targetId: string;
   details: Record<string, unknown>;
 }) {
@@ -942,7 +991,10 @@ export const sparkBackendApi = {
   }) {
     const user = getCallerIdentity();
     const { db } = getFirebaseClient();
-    const callerRole = await getCallerRole(user.uid);
+    const [callerRole, activeContext] = await Promise.all([
+      getCallerRole(user.uid),
+      getActiveSessionContextSpark(),
+    ]);
     const startMs = new Date(payload.startAt).getTime();
     const endMs = new Date(payload.endAt).getTime();
     if (Number.isNaN(startMs) || Number.isNaN(endMs) || endMs <= startMs) {
@@ -980,7 +1032,16 @@ export const sparkBackendApi = {
         attachments: payload.attachments || [],
         photoUrls: payload.photoUrls || [],
         updatedAt: nowIso,
-        ...(payload.eventId ? {} : { createdByUid: user.uid, createdAt: nowIso }),
+        ...(payload.eventId
+          ? {}
+          : {
+              ...(activeContext.sessionId ? { sessionId: activeContext.sessionId } : {}),
+              ...(activeContext.sessionLabel ? { sessionLabel: activeContext.sessionLabel } : {}),
+              ...(activeContext.configVersionId ? { configVersionId: activeContext.configVersionId } : {}),
+              ...(activeContext.configVersionNumber ? { configVersionNumber: activeContext.configVersionNumber } : {}),
+              createdByUid: user.uid,
+              createdAt: nowIso,
+            }),
       },
       { merge: true },
     );
@@ -1108,7 +1169,10 @@ export const sparkBackendApi = {
   }) {
     const user = getCallerIdentity();
     const { db } = getFirebaseClient();
-    const callerRole = await getCallerRole(user.uid);
+    const [callerRole, activeContext] = await Promise.all([
+      getCallerRole(user.uid),
+      getActiveSessionContextSpark(),
+    ]);
     if (!Number.isFinite(payload.creditValue) || payload.creditValue < 0 || payload.creditValue > 1000) {
       throw new Error('Credit value must be between 0 and 1000.');
     }
@@ -1175,6 +1239,19 @@ export const sparkBackendApi = {
       creditValue: payload.creditValue,
       attachments: payload.attachments || [],
       assigneeStates,
+      ...(existingData?.sessionId || activeContext.sessionId
+        ? { sessionId: String(existingData?.sessionId || activeContext.sessionId) }
+        : {}),
+      ...(existingData?.sessionLabel || activeContext.sessionLabel
+        ? { sessionLabel: String(existingData?.sessionLabel || activeContext.sessionLabel) }
+        : {}),
+      ...(existingData?.carriedFromSessionId ? { carriedFromSessionId: existingData.carriedFromSessionId } : {}),
+      ...(existingData?.configVersionId || activeContext.configVersionId
+        ? { configVersionId: String(existingData?.configVersionId || activeContext.configVersionId) }
+        : {}),
+      ...(existingData?.configVersionNumber || activeContext.configVersionNumber
+        ? { configVersionNumber: Number(existingData?.configVersionNumber || activeContext.configVersionNumber) }
+        : {}),
       ...(existingData?.overdueReminderSentAt ? { overdueReminderSentAt: existingData.overdueReminderSentAt } : {}),
       ...(existingData?.dueSoonReminderSentAt ? { dueSoonReminderSentAt: existingData.dueSoonReminderSentAt } : {}),
       updatedAt: now,
@@ -1342,10 +1419,11 @@ export const sparkBackendApi = {
   }) {
     const user = getCallerIdentity();
     const { db } = getFirebaseClient();
-    const [callerRole, reviewerSnap, creditPolicy] = await Promise.all([
+    const [callerRole, reviewerSnap, creditPolicy, activeContext] = await Promise.all([
       getCallerRole(user.uid),
       getDoc(doc(db, COLLECTIONS.MEMBERS, user.uid)),
       getCreditPolicySpark(),
+      getActiveSessionContextSpark(),
     ]);
     const reviewerName = reviewerSnap.exists() ? String(reviewerSnap.data().name) : user.email || 'Reviewer';
     const submissionRef = doc(db, COLLECTIONS.TASK_SUBMISSIONS, payload.submissionId);
@@ -1403,6 +1481,11 @@ export const sparkBackendApi = {
         transactionId = deterministicTxId;
 
         if (creditsAwarded > 0) {
+          const effectiveSessionId =
+            (taskData.sessionId ? String(taskData.sessionId) : undefined) || activeContext.sessionId;
+          const effectiveSessionLabel =
+            (taskData.sessionLabel ? String(taskData.sessionLabel) : undefined) ||
+            activeContext.sessionLabel;
           tx.set(txRef, {
             memberUid,
             memberName: String(subData.memberName || ''),
@@ -1413,6 +1496,12 @@ export const sparkBackendApi = {
             reason: `Approved task: ${taskData.title}`,
             issuedByUid: user.uid,
             issuedByRole: callerRole,
+            ...(effectiveSessionId ? { sessionId: effectiveSessionId } : {}),
+            ...(effectiveSessionLabel ? { sessionLabel: effectiveSessionLabel } : {}),
+            ...(activeContext.configVersionId ? { configVersionId: activeContext.configVersionId } : {}),
+            ...(activeContext.configVersionNumber
+              ? { configVersionNumber: activeContext.configVersionNumber }
+              : {}),
             createdAt: now,
           });
         }
@@ -1477,7 +1566,10 @@ export const sparkBackendApi = {
   }) {
     const user = getCallerIdentity();
     const { db } = getFirebaseClient();
-    const callerRole = await getCallerRole(user.uid);
+    const [callerRole, activeContext] = await Promise.all([
+      getCallerRole(user.uid),
+      getActiveSessionContextSpark(),
+    ]);
     if (!Number.isFinite(payload.amount) || payload.amount === 0) {
       throw new Error('Credit amount must be non-zero.');
     }
@@ -1506,6 +1598,12 @@ export const sparkBackendApi = {
       reason: payload.reason.trim(),
       issuedByUid: user.uid,
       issuedByRole: callerRole,
+      ...(activeContext.sessionId ? { sessionId: activeContext.sessionId } : {}),
+      ...(activeContext.sessionLabel ? { sessionLabel: activeContext.sessionLabel } : {}),
+      ...(activeContext.configVersionId ? { configVersionId: activeContext.configVersionId } : {}),
+      ...(activeContext.configVersionNumber
+        ? { configVersionNumber: activeContext.configVersionNumber }
+        : {}),
       createdAt: new Date().toISOString(),
     });
 
@@ -1539,9 +1637,10 @@ export const sparkBackendApi = {
   }) {
     const user = getCallerIdentity();
     const { db } = getFirebaseClient();
-    const [callerRole, authorSnap] = await Promise.all([
+    const [callerRole, authorSnap, activeContext] = await Promise.all([
       getCallerRole(user.uid),
       getDoc(doc(db, COLLECTIONS.MEMBERS, user.uid)),
+      getActiveSessionContextSpark(),
     ]);
     const authorName = authorSnap.exists() ? String(authorSnap.data().name) : user.email || 'Staff';
     const ref = payload.announcementId
@@ -1560,6 +1659,16 @@ export const sparkBackendApi = {
         authorUid: user.uid,
         authorName,
         authorRole: callerRole,
+        ...(payload.announcementId
+          ? {}
+          : {
+              ...(activeContext.sessionId ? { sessionId: activeContext.sessionId } : {}),
+              ...(activeContext.sessionLabel ? { sessionLabel: activeContext.sessionLabel } : {}),
+              ...(activeContext.configVersionId ? { configVersionId: activeContext.configVersionId } : {}),
+              ...(activeContext.configVersionNumber
+                ? { configVersionNumber: activeContext.configVersionNumber }
+                : {}),
+            }),
         publishedAt: now,
         updatedAt: now,
       },
@@ -1905,5 +2014,403 @@ export const sparkBackendApi = {
       updatedAt: new Date().toISOString(),
     });
     return { success: true };
+  },
+
+  async createAcademicSession(payload: {
+    sessionId: string;
+    label: string;
+    title: string;
+    startDate: string;
+    endDate: string;
+    description?: string;
+    activateImmediately?: boolean;
+  }): Promise<{ sessionId: string }> {
+    const user = getCallerIdentity();
+    const { db } = getFirebaseClient();
+    const [callerRole, cfg] = await Promise.all([
+      getCallerRole(user.uid),
+      getEffectivePublishedConfigSpark(),
+    ]);
+    if (callerRole !== 'super_admin') {
+      throw new Error('Only Super Admins can create academic sessions.');
+    }
+
+    const cleanId = payload.sessionId
+      .trim()
+      .toLowerCase()
+      .replace(/[^a-z0-9_-]/g, '-')
+      .replace(/-+/g, '-');
+    if (cleanId.length < 3) {
+      throw new Error('Session ID must contain at least 3 alphanumeric characters.');
+    }
+
+    const sessionRef = doc(db, COLLECTIONS.ACADEMIC_SESSIONS, cleanId);
+    const pointerRef = doc(db, COLLECTIONS.SYSTEM_SETTINGS, 'active_session');
+    const [existingSession, pointerSnap] = await Promise.all([
+      getDoc(sessionRef),
+      getDoc(pointerRef),
+    ]);
+    if (existingSession.exists()) {
+      throw new Error(`Academic session "${cleanId}" already exists.`);
+    }
+
+    const now = new Date().toISOString();
+    const shouldActivateFirst = Boolean(payload.activateImmediately);
+    if (shouldActivateFirst && pointerSnap.exists()) {
+      throw new Error(
+        'An active academic session already exists. Use the Annual Rollover workflow to safely close the active session and activate the next one.',
+      );
+    }
+
+    const sessionDoc: Omit<AcademicSession, 'rollover'> = {
+      id: cleanId,
+      label: payload.label.trim().slice(0, 40),
+      title: payload.title.trim().slice(0, 120),
+      startDate: payload.startDate,
+      endDate: payload.endDate,
+      status: shouldActivateFirst ? 'active' : 'upcoming',
+      description: payload.description?.trim().slice(0, 500) || '',
+      configVersionId: cfg.publishedVersionId,
+      configVersionNumber: cfg.publishedVersionNumber,
+      ...(shouldActivateFirst ? { activatedAt: now, activatedByUid: user.uid } : {}),
+      createdByUid: user.uid,
+      createdAt: now,
+      updatedAt: now,
+    };
+
+    const batch = writeBatch(db);
+    batch.set(sessionRef, sessionDoc);
+    if (shouldActivateFirst) {
+      batch.set(pointerRef, {
+        sessionId: cleanId,
+        academicCycle: sessionDoc.label,
+        rolloverVersion: 1,
+        activatedAt: now,
+        activatedByUid: user.uid,
+        updatedAt: now,
+      });
+    }
+    await batch.commit();
+
+    await writeAudit({
+      actorUid: user.uid,
+      actorEmail: user.email,
+      actorRole: callerRole,
+      action: shouldActivateFirst ? 'session.created_and_activated' : 'session.created',
+      targetType: 'session',
+      targetId: cleanId,
+      details: { label: sessionDoc.label, status: sessionDoc.status },
+    });
+
+    return { sessionId: cleanId };
+  },
+
+  async saveAnnualRolloverProgress(payload: {
+    closingSessionId: string;
+    targetNextSessionId: string;
+    unfinishedTaskAction: RolloverUnfinishedTaskAction;
+    ongoingEventAction: RolloverOngoingEventAction;
+    phase: 'preflight_reviewed' | 'snapshots_captured';
+    preflightCounts?: {
+      unfinishedTasksCount: number;
+      ongoingEventsCount: number;
+    };
+    snapshots?: {
+      members: MemberProfile[];
+      events: SocietyEvent[];
+      tasks: SocietyTask[];
+      creditTransactions: CreditTransaction[];
+      announcements: SocietyAnnouncement[];
+      legacyBaselineSessionId: string;
+    };
+  }): Promise<{ rollover: AcademicSessionRolloverState }> {
+    const user = getCallerIdentity();
+    const { db } = getFirebaseClient();
+    const [callerRole, closingSnap] = await Promise.all([
+      getCallerRole(user.uid),
+      getDoc(doc(db, COLLECTIONS.ACADEMIC_SESSIONS, payload.closingSessionId)),
+    ]);
+    if (callerRole !== 'super_admin') {
+      throw new Error('Only Super Admins can manage Annual Rollover.');
+    }
+    if (!closingSnap.exists()) {
+      throw new Error('Closing academic session was not found.');
+    }
+    const closingData = closingSnap.data() as AcademicSession;
+    if (closingData.status !== 'active') {
+      throw new Error('Only the currently active academic session can run rollover.');
+    }
+
+    const now = new Date().toISOString();
+    const existing = closingData.rollover;
+    const isResuming = Boolean(existing && existing.status === 'in_progress');
+    const nextRollover: AcademicSessionRolloverState = {
+      status: 'in_progress',
+      phase: payload.phase,
+      targetNextSessionId: payload.targetNextSessionId,
+      unfinishedTaskAction: payload.unfinishedTaskAction,
+      ongoingEventAction: payload.ongoingEventAction,
+      unfinishedTasksCount:
+        payload.preflightCounts?.unfinishedTasksCount ?? existing?.unfinishedTasksCount ?? 0,
+      carriedForwardTaskIds: existing?.carriedForwardTaskIds || [],
+      ongoingEventsCount:
+        payload.preflightCounts?.ongoingEventsCount ?? existing?.ongoingEventsCount ?? 0,
+      updatedEventIds: existing?.updatedEventIds || [],
+      startedAt: existing?.startedAt || now,
+      startedByUid: existing?.startedByUid || user.uid,
+      lastStepAt: now,
+      resumedCount: isResuming ? (existing?.resumedCount || 0) + 1 : existing?.resumedCount || 0,
+    };
+
+    const updates: Record<string, unknown> = {
+      rollover: nextRollover,
+      updatedAt: now,
+    };
+
+    if (payload.phase === 'snapshots_captured' && payload.snapshots) {
+      const preflight = computeRolloverPreflight({
+        closingSessionId: payload.closingSessionId,
+        legacyBaselineSessionId: payload.snapshots.legacyBaselineSessionId,
+        events: payload.snapshots.events,
+        tasks: payload.snapshots.tasks,
+        creditTransactions: payload.snapshots.creditTransactions,
+        announcements: payload.snapshots.announcements,
+      });
+      nextRollover.unfinishedTasksCount = preflight.unfinishedTasks.length;
+      nextRollover.ongoingEventsCount = preflight.ongoingEvents.length;
+
+      updates.officeBearersSnapshot = buildOfficeBearersSnapshot(payload.snapshots.members);
+      updates.leaderboardSnapshot = computeSessionLeaderboard({
+        members: payload.snapshots.members,
+        creditTransactions: payload.snapshots.creditTransactions,
+        tasks: payload.snapshots.tasks,
+        sessionId: payload.closingSessionId,
+        legacyBaselineSessionId: payload.snapshots.legacyBaselineSessionId,
+      });
+      updates.summaryStats = {
+        totalEvents: preflight.totalSessionEvents,
+        totalTasks: preflight.totalSessionTasks,
+        totalCreditsAwarded: preflight.totalSessionCredits,
+        totalAnnouncements: preflight.totalSessionAnnouncements,
+        activeMemberCount: payload.snapshots.members.filter((m) => m.status === 'active').length,
+      };
+    }
+
+    await updateDoc(closingSnap.ref, updates);
+
+    await writeAudit({
+      actorUid: user.uid,
+      actorEmail: user.email,
+      actorRole: callerRole,
+      action: `session.rollover_${payload.phase}`,
+      targetType: 'session',
+      targetId: payload.closingSessionId,
+      details: {
+        targetNextSessionId: payload.targetNextSessionId,
+        unfinishedTaskAction: payload.unfinishedTaskAction,
+        ongoingEventAction: payload.ongoingEventAction,
+        resumedCount: nextRollover.resumedCount || 0,
+      },
+    });
+
+    return { rollover: nextRollover };
+  },
+
+  async executeAnnualRollover(payload: {
+    closingSessionId: string;
+    nextSessionId: string;
+    unfinishedTaskAction: RolloverUnfinishedTaskAction;
+    ongoingEventAction: RolloverOngoingEventAction;
+    expectedRolloverVersion: number;
+    members: MemberProfile[];
+    events: SocietyEvent[];
+    tasks: SocietyTask[];
+    creditTransactions: CreditTransaction[];
+    announcements: SocietyAnnouncement[];
+    legacyBaselineSessionId: string;
+  }): Promise<{
+    archivedSessionId: string;
+    activatedSessionId: string;
+    carriedForwardCount: number;
+    completedEventsCount: number;
+  }> {
+    const user = getCallerIdentity();
+    const { db } = getFirebaseClient();
+    const [callerRole, cfg, closingSnap, nextSnap, pointerSnap] = await Promise.all([
+      getCallerRole(user.uid),
+      getEffectivePublishedConfigSpark(),
+      getDoc(doc(db, COLLECTIONS.ACADEMIC_SESSIONS, payload.closingSessionId)),
+      getDoc(doc(db, COLLECTIONS.ACADEMIC_SESSIONS, payload.nextSessionId)),
+      getDoc(doc(db, COLLECTIONS.SYSTEM_SETTINGS, 'active_session')),
+    ]);
+
+    if (callerRole !== 'super_admin') {
+      throw new Error('Only Super Admins can execute the Annual Session Rollover.');
+    }
+    if (!closingSnap.exists()) {
+      throw new Error('Closing session not found.');
+    }
+    if (!nextSnap.exists()) {
+      throw new Error('Target upcoming session not found.');
+    }
+    if (payload.closingSessionId === payload.nextSessionId) {
+      throw new Error('Target next session must be different from the active session.');
+    }
+
+    const closingData = closingSnap.data() as AcademicSession;
+    const nextData = nextSnap.data() as AcademicSession;
+    if (closingData.status !== 'active') {
+      throw new Error('Closing session is no longer active.');
+    }
+    if (nextData.status !== 'upcoming') {
+      throw new Error('Target session must be in upcoming status before activation.');
+    }
+    if (!pointerSnap.exists()) {
+      throw new Error('Active session pointer missing. Initialize the active session pointer first.');
+    }
+    const pointerData = pointerSnap.data();
+    const liveRolloverVersion = Number(pointerData.rolloverVersion || 0);
+    if (String(pointerData.sessionId || '') !== payload.closingSessionId) {
+      throw new Error('Active session changed concurrently. Refresh and review before continuing.');
+    }
+    if (liveRolloverVersion !== payload.expectedRolloverVersion) {
+      throw new Error('Another rollover operation updated the active session concurrently.');
+    }
+
+    const preflight = computeRolloverPreflight({
+      closingSessionId: payload.closingSessionId,
+      legacyBaselineSessionId: payload.legacyBaselineSessionId,
+      events: payload.events,
+      tasks: payload.tasks,
+      creditTransactions: payload.creditTransactions,
+      announcements: payload.announcements,
+    });
+
+    const alreadyCarriedIds = new Set(closingData.rollover?.carriedForwardTaskIds || []);
+    const alreadyUpdatedEventIds = new Set(closingData.rollover?.updatedEventIds || []);
+    const now = new Date().toISOString();
+
+    const batch = writeBatch(db);
+    const carriedTaskIds = [...alreadyCarriedIds];
+    const updatedEventIds = [...alreadyUpdatedEventIds];
+
+    if (payload.unfinishedTaskAction === 'carry_forward') {
+      for (const task of preflight.unfinishedTasks) {
+        if (alreadyCarriedIds.has(task.id)) continue;
+        batch.update(doc(db, COLLECTIONS.TASKS, task.id), {
+          sessionId: payload.nextSessionId,
+          sessionLabel: nextData.label,
+          carriedFromSessionId: payload.closingSessionId,
+          updatedAt: now,
+        });
+        carriedTaskIds.push(task.id);
+      }
+    }
+
+    if (payload.ongoingEventAction === 'mark_completed') {
+      for (const ev of preflight.ongoingEvents) {
+        if (alreadyUpdatedEventIds.has(ev.id)) continue;
+        batch.update(doc(db, COLLECTIONS.EVENTS, ev.id), {
+          status: 'completed',
+          manualStatusOverride: true,
+          updatedAt: now,
+        });
+        updatedEventIds.push(ev.id);
+      }
+    }
+
+    const officeBearersSnapshot =
+      closingData.officeBearersSnapshot && closingData.officeBearersSnapshot.length > 0
+        ? closingData.officeBearersSnapshot
+        : buildOfficeBearersSnapshot(payload.members);
+    const leaderboardSnapshot = computeSessionLeaderboard({
+      members: payload.members,
+      creditTransactions: payload.creditTransactions,
+      tasks: payload.tasks,
+      sessionId: payload.closingSessionId,
+      legacyBaselineSessionId: payload.legacyBaselineSessionId,
+    });
+
+    const summaryStats = {
+      totalEvents: preflight.totalSessionEvents,
+      totalTasks: preflight.totalSessionTasks,
+      totalCreditsAwarded: preflight.totalSessionCredits,
+      totalAnnouncements: preflight.totalSessionAnnouncements,
+      activeMemberCount: payload.members.filter((m) => m.status === 'active').length,
+    };
+
+    const completedRollover: AcademicSessionRolloverState = {
+      status: 'completed',
+      phase: 'completed',
+      targetNextSessionId: payload.nextSessionId,
+      unfinishedTaskAction: payload.unfinishedTaskAction,
+      ongoingEventAction: payload.ongoingEventAction,
+      unfinishedTasksCount: preflight.unfinishedTasks.length,
+      carriedForwardTaskIds: carriedTaskIds,
+      ongoingEventsCount: preflight.ongoingEvents.length,
+      updatedEventIds,
+      startedAt: closingData.rollover?.startedAt || now,
+      startedByUid: closingData.rollover?.startedByUid || user.uid,
+      lastStepAt: now,
+      completedAt: now,
+      completedByUid: user.uid,
+      resumedCount: closingData.rollover?.resumedCount || 0,
+    };
+
+    batch.update(closingSnap.ref, {
+      status: 'archived',
+      archivedAt: now,
+      archivedByUid: user.uid,
+      officeBearersSnapshot,
+      leaderboardSnapshot,
+      summaryStats,
+      configVersionId: closingData.configVersionId || cfg.publishedVersionId,
+      configVersionNumber: closingData.configVersionNumber || cfg.publishedVersionNumber,
+      rollover: completedRollover,
+      updatedAt: now,
+    });
+
+    batch.update(nextSnap.ref, {
+      status: 'active',
+      activatedAt: now,
+      activatedByUid: user.uid,
+      configVersionId: cfg.publishedVersionId,
+      configVersionNumber: cfg.publishedVersionNumber,
+      updatedAt: now,
+    });
+
+    batch.update(pointerSnap.ref, {
+      sessionId: payload.nextSessionId,
+      academicCycle: nextData.label,
+      rolloverVersion: liveRolloverVersion + 1,
+      activatedAt: now,
+      activatedByUid: user.uid,
+      updatedAt: now,
+    });
+
+    await batch.commit();
+
+    await writeAudit({
+      actorUid: user.uid,
+      actorEmail: user.email,
+      actorRole: callerRole,
+      action: 'session.annual_rollover_completed',
+      targetType: 'session',
+      targetId: payload.nextSessionId,
+      details: {
+        closingSessionId: payload.closingSessionId,
+        nextSessionId: payload.nextSessionId,
+        carriedForwardCount: carriedTaskIds.length,
+        completedEventsCount: updatedEventIds.length,
+        totalSessionCreditsPreserved: summaryStats.totalCreditsAwarded,
+      },
+    });
+
+    return {
+      archivedSessionId: payload.closingSessionId,
+      activatedSessionId: payload.nextSessionId,
+      carriedForwardCount: carriedTaskIds.length,
+      completedEventsCount: updatedEventIds.length,
+    };
   },
 };

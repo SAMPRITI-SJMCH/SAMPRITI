@@ -16,6 +16,7 @@ export const COLLECTIONS = {
   CONFIG_PUBLISHED: 'config_published',
   CONFIG_DRAFTS: 'config_drafts',
   CONFIG_VERSIONS: 'config_versions',
+  ACADEMIC_SESSIONS: 'academic_sessions',
 } as const;
 
 export function toIsoString(value: unknown, fallback = ''): string {

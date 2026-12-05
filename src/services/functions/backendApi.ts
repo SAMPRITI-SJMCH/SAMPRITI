@@ -5,13 +5,18 @@ import { sparkBackendApi } from '@/services/functions/sparkFallback';
 import type {
   AttachmentRef,
   CreditPolicySettings,
+  CreditTransaction,
   DraftPortalConfiguration,
   EventScheduleItem,
   EventStatus,
+  MemberProfile,
   MemberStatus,
   PortalConfigSettings,
+  RolloverOngoingEventAction,
+  RolloverUnfinishedTaskAction,
   SocietyAnnouncement,
   SocietyEvent,
+  SocietyTask,
   TaskPriority,
   TaskWorkflowStatus,
   UserRole,
@@ -217,6 +222,50 @@ const cloudFunctionsApi = {
 
   registerFcmToken: (payload: { token: string; userAgent: string }) =>
     callBackend<typeof payload, { success: boolean }>('registerFcmToken', payload),
+
+  createAcademicSession: (payload: {
+    sessionId: string;
+    label: string;
+    title: string;
+    startDate: string;
+    endDate: string;
+    description?: string;
+    activateImmediately?: boolean;
+  }) => sparkBackendApi.createAcademicSession(payload),
+
+  saveAnnualRolloverProgress: (payload: {
+    closingSessionId: string;
+    targetNextSessionId: string;
+    unfinishedTaskAction: RolloverUnfinishedTaskAction;
+    ongoingEventAction: RolloverOngoingEventAction;
+    phase: 'preflight_reviewed' | 'snapshots_captured';
+    preflightCounts?: {
+      unfinishedTasksCount: number;
+      ongoingEventsCount: number;
+    };
+    snapshots?: {
+      members: MemberProfile[];
+      events: SocietyEvent[];
+      tasks: SocietyTask[];
+      creditTransactions: CreditTransaction[];
+      announcements: SocietyAnnouncement[];
+      legacyBaselineSessionId: string;
+    };
+  }) => sparkBackendApi.saveAnnualRolloverProgress(payload),
+
+  executeAnnualRollover: (payload: {
+    closingSessionId: string;
+    nextSessionId: string;
+    unfinishedTaskAction: RolloverUnfinishedTaskAction;
+    ongoingEventAction: RolloverOngoingEventAction;
+    expectedRolloverVersion: number;
+    members: MemberProfile[];
+    events: SocietyEvent[];
+    tasks: SocietyTask[];
+    creditTransactions: CreditTransaction[];
+    announcements: SocietyAnnouncement[];
+    legacyBaselineSessionId: string;
+  }) => sparkBackendApi.executeAnnualRollover(payload),
 };
 
 export const backendApi = USE_CLOUD_FUNCTIONS ? cloudFunctionsApi : sparkBackendApi;

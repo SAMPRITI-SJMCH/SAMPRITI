@@ -21,6 +21,11 @@ function mapAnnouncementDoc(id: string, data: Record<string, unknown>): SocietyA
     authorUid: String(data.authorUid || ''),
     authorName: String(data.authorName || ''),
     authorRole: (data.authorRole as SocietyAnnouncement['authorRole']) || 'secretary',
+    sessionId: data.sessionId ? String(data.sessionId) : undefined,
+    sessionLabel: data.sessionLabel ? String(data.sessionLabel) : undefined,
+    configVersionId: data.configVersionId ? String(data.configVersionId) : undefined,
+    configVersionNumber:
+      typeof data.configVersionNumber === 'number' ? data.configVersionNumber : undefined,
     publishedAt: toIsoString(data.publishedAt),
     updatedAt: toIsoString(data.updatedAt),
   };

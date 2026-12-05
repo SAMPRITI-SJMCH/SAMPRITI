@@ -1,5 +1,7 @@
-import React from 'react';
-import { ArrowDown, ArrowUp, Palette } from 'lucide-react';
+import React, { useState } from 'react';
+import { ArrowDown, ArrowUp, ImagePlus, Info, Palette, Upload } from 'lucide-react';
+import { useAuth } from '@/contexts/AuthContext';
+import { uploadBrandingLogo } from '@/services/storage/storage.service';
 import type { DraftPortalConfiguration, NavigationItemConfig } from '@/types/domain';
 
 interface BrandingNavigationTabProps {
@@ -11,8 +13,32 @@ export const BrandingNavigationTab: React.FC<BrandingNavigationTabProps> = ({
   draft,
   onChangeDraft,
 }) => {
+  const { identity } = useAuth();
   const { branding, navigation } = draft;
   const sortedNav = [...navigation.items].sort((a, b) => a.sortOrder - b.sortOrder);
+  const [logoUploadBusy, setLogoUploadBusy] = useState(false);
+  const [logoUploadError, setLogoUploadError] = useState<string | null>(null);
+
+  const handleLogoFileUpload = async (file: File | undefined) => {
+    if (!file || !identity) return;
+    setLogoUploadBusy(true);
+    setLogoUploadError(null);
+    try {
+      const ref = await uploadBrandingLogo(draft.societyId || 'sampriti', identity.uid, file);
+      onChangeDraft(
+        (prev) => ({ ...prev, branding: { ...prev.branding, logoUrl: ref.url } }),
+        'branding',
+      );
+    } catch (err) {
+      setLogoUploadError(
+        err instanceof Error
+          ? `${err.message} You can still paste an external https:// or /logo.png image URL below.`
+          : 'Logo upload failed. Use a safe https:// image URL below as fallback.',
+      );
+    } finally {
+      setLogoUploadBusy(false);
+    }
+  };
 
   const moveNav = (index: number, delta: -1 | 1) => {
     const swapIdx = index + delta;
@@ -33,6 +59,15 @@ export const BrandingNavigationTab: React.FC<BrandingNavigationTabProps> = ({
 
   return (
     <div className="space-y-6">
+      <div className="rounded-2xl border border-navy-200 bg-navy-50/70 p-4 flex items-start gap-3 text-xs text-navy-900">
+        <Info className="h-4 w-4 shrink-0 mt-0.5 text-navy-700" />
+        <p className="leading-relaxed">
+          Customize how SAMPRITI appears in the portal sidebar and header. Click{' '}
+          <strong>Preview Changes</strong> above to test colors, masthead text, and menu ordering
+          in your own browser before clicking <strong>Publish Live</strong> for all members.
+        </p>
+      </div>
+
       <div className="portal-card p-6 space-y-5">
         <div className="flex items-center gap-2">
           <Palette className="h-5 w-5 text-navy-800" />
@@ -111,22 +146,67 @@ export const BrandingNavigationTab: React.FC<BrandingNavigationTabProps> = ({
               className="input-field mt-1"
             />
           </div>
-          <div>
-            <label className="font-semibold uppercase text-navy-800">Official Logo URL</label>
-            <input
-              value={branding.logoUrl || ''}
-              onChange={(e) =>
-                onChangeDraft(
-                  (prev) => ({ ...prev, branding: { ...prev.branding, logoUrl: e.target.value } }),
-                  'branding',
-                )
-              }
-              placeholder="https://... or /logo.png"
-              className="input-field mt-1"
-            />
+          <div className="sm:col-span-2 lg:col-span-2">
+            <label className="font-semibold uppercase text-navy-800">
+              Society Logo (Direct Upload or Image Link)
+            </label>
+            <div className="mt-1 flex flex-wrap items-center gap-3">
+              {branding.logoUrl ? (
+                <img
+                  src={branding.logoUrl}
+                  alt="Society logo preview"
+                  className="h-11 w-11 rounded-xl border border-beige-300 bg-white object-cover shrink-0"
+                />
+              ) : (
+                <div className="flex h-11 w-11 items-center justify-center rounded-xl border border-dashed border-beige-300 bg-beige-50 text-slate-400 shrink-0">
+                  <ImagePlus className="h-5 w-5" />
+                </div>
+              )}
+              <label className="btn-secondary py-1.5 px-3 text-xs cursor-pointer shrink-0">
+                <Upload className="h-3.5 w-3.5" />
+                {logoUploadBusy ? 'Uploading...' : 'Upload Logo'}
+                <input
+                  type="file"
+                  accept="image/png,image/jpeg,image/webp"
+                  className="hidden"
+                  disabled={logoUploadBusy}
+                  onChange={(e) => void handleLogoFileUpload(e.target.files?.[0])}
+                />
+              </label>
+              <input
+                value={branding.logoUrl || ''}
+                onChange={(e) =>
+                  onChangeDraft(
+                    (prev) => ({ ...prev, branding: { ...prev.branding, logoUrl: e.target.value } }),
+                    'branding',
+                  )
+                }
+                placeholder="Or paste safe URL (https://... or /logo.png)"
+                className="input-field flex-1 min-w-[200px]"
+              />
+              {branding.logoUrl && (
+                <button
+                  type="button"
+                  onClick={() =>
+                    onChangeDraft(
+                      (prev) => ({ ...prev, branding: { ...prev.branding, logoUrl: '' } }),
+                      'branding',
+                    )
+                  }
+                  className="btn-ghost py-1.5 px-2.5 text-xs text-rose-700"
+                >
+                  Clear
+                </button>
+              )}
+            </div>
+            {logoUploadError && (
+              <p className="mt-1.5 text-[11px] text-amber-800 bg-amber-50 border border-amber-200 rounded-lg px-2.5 py-1">
+                {logoUploadError}
+              </p>
+            )}
           </div>
           <div>
-            <label className="font-semibold uppercase text-navy-800">Browser Favicon URL</label>
+            <label className="font-semibold uppercase text-navy-800">Browser Tab Icon (Favicon URL)</label>
             <input
               value={branding.faviconUrl || ''}
               onChange={(e) =>

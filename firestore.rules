@@ -596,15 +596,86 @@ service cloud.firestore {
       allow delete: if false;
     }
 
-    // Legacy / Security system_settings documents (excluding succession above)
+    // Academic Sessions (Stage 2.2): rule-enforced single active session & archive immutability
+    match /academic_sessions/{sessionId} {
+      allow read: if isActiveMember();
+
+      allow create: if isSuperAdmin()
+        && request.resource.data.id == sessionId
+        && request.resource.data.label is string
+        && request.resource.data.label.size() >= 3
+        && request.resource.data.title is string
+        && request.resource.data.title.size() >= 3
+        && request.resource.data.status in ['upcoming', 'active']
+        && (
+          request.resource.data.status != 'active'
+          || getAfter(/databases/$(database)/documents/system_settings/active_session).data.sessionId == sessionId
+        );
+
+      allow update: if isSuperAdmin()
+        && request.resource.data.id == resource.data.id
+        && request.resource.data.status in ['upcoming', 'active', 'archived']
+        && (
+          // Never reactivate or modify an archived session once its rollover/archive is completed
+          resource.data.status != 'archived'
+          || (
+            request.resource.data.status == 'archived'
+            && (!('rollover' in resource.data) || resource.data.rollover.status != 'completed')
+            && request.resource.data.archivedAt == resource.data.archivedAt
+            && request.resource.data.diff(resource.data).affectedKeys().hasOnly([
+              'rollover', 'summaryStats', 'officeBearersSnapshot', 'leaderboardSnapshot', 'updatedAt'
+            ])
+          )
+        )
+        && (
+          // Becoming active requires atomically updating system_settings/active_session
+          request.resource.data.status != 'active'
+          || getAfter(/databases/$(database)/documents/system_settings/active_session).data.sessionId == sessionId
+        )
+        && (
+          // Archiving an active session requires atomically switching system_settings/active_session to the next session
+          !(resource.data.status == 'active' && request.resource.data.status == 'archived')
+          || getAfter(/databases/$(database)/documents/system_settings/active_session).data.sessionId != sessionId
+        )
+        && (
+          // An active session cannot be reverted back to 'upcoming'
+          !(resource.data.status == 'active' && request.resource.data.status == 'upcoming')
+        );
+
+      allow delete: if false;
+    }
+
+    // Authoritative singleton pointer enforcing one active academic session across all clients
+    match /system_settings/active_session {
+      allow read: if isActiveMember();
+
+      allow create: if isSuperAdmin()
+        && request.resource.data.sessionId is string
+        && request.resource.data.rolloverVersion == 1
+        && getAfter(/databases/$(database)/documents/academic_sessions/$(request.resource.data.sessionId)).data.status == 'active';
+
+      allow update: if isSuperAdmin()
+        && request.resource.data.sessionId is string
+        && request.resource.data.rolloverVersion is int
+        && request.resource.data.rolloverVersion == resource.data.rolloverVersion + 1
+        && getAfter(/databases/$(database)/documents/academic_sessions/$(request.resource.data.sessionId)).data.status == 'active'
+        && (
+          request.resource.data.sessionId == resource.data.sessionId
+          || getAfter(/databases/$(database)/documents/academic_sessions/$(resource.data.sessionId)).data.status == 'archived'
+        );
+
+      allow delete: if false;
+    }
+
+    // Legacy / Security system_settings documents (excluding succession and active_session above)
     match /system_settings/{docId} {
-      allow read: if docId != 'succession' && (
+      allow read: if !(docId in ['succession', 'active_session']) && (
         isActiveMember() || (docId in ['bootstrap', 'portal_config'] && isSignedIn())
       );
 
-      allow create: if docId != 'succession' && isSuperAdmin();
+      allow create: if !(docId in ['succession', 'active_session']) && isSuperAdmin();
 
-      allow update: if docId != 'succession' && (
+      allow update: if !(docId in ['succession', 'active_session']) && (
         (
           isSuperAdmin()
           && (

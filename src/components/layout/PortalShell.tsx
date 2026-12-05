@@ -50,7 +50,17 @@ export const PortalShell: React.FC<{ children: React.ReactNode }> = ({ children 
     refreshSession,
     signOut,
   } = useAuth();
-  const { unreadNotificationsCount, portalConfig, dataErrors } = usePortalData();
+  const {
+    unreadNotificationsCount,
+    portalConfig,
+    dataErrors,
+    sessions,
+    activeSession,
+    selectedSessionId,
+    setSelectedSessionId,
+    selectedSession,
+    isViewingHistoricalSession,
+  } = usePortalData();
   const { config, isPreviewingDraft, setPreviewMode } = useConfiguration();
   const [mobileOpen, setMobileOpen] = useState(false);
   const [verifyMsg, setVerifyMsg] = useState<string | null>(null);
@@ -100,9 +110,31 @@ export const PortalShell: React.FC<{ children: React.ReactNode }> = ({ children 
             <X className="h-5 w-5" />
           </button>
         </div>
-        <div className="mt-3 flex items-center justify-between rounded-lg bg-navy-800/80 px-3 py-1.5 text-[11px] text-beige-200">
-          <span>Cycle: {config.session.academicCycle}</span>
-          <Shield className="h-3.5 w-3.5 text-beige-300" />
+        <div className="mt-3 space-y-2 rounded-lg bg-navy-800/80 px-3 py-2 text-[11px] text-beige-200">
+          <div className="flex items-center justify-between gap-2">
+            <span className="truncate font-medium">
+              Cycle: {activeSession?.label || config.session.academicCycle}
+            </span>
+            <Shield className="h-3.5 w-3.5 text-beige-300 shrink-0" />
+          </div>
+          {sessions.length > 0 && (
+            <label className="block">
+              <span className="sr-only">Browse academic session</span>
+              <select
+                value={selectedSessionId}
+                onChange={(e) => setSelectedSessionId(e.target.value)}
+                aria-label="Browse academic session"
+                className="w-full rounded-md border border-navy-700 bg-navy-900/90 px-2 py-1 text-[11px] font-medium text-beige-100 focus:border-beige-300 focus:outline-none"
+              >
+                {sessions.map((s) => (
+                  <option key={s.id} value={s.id}>
+                    {s.label} ({s.status === 'active' ? 'Active' : s.status === 'archived' ? 'Archived' : 'Upcoming'})
+                  </option>
+                ))}
+                <option value="all">All Sessions (Combined)</option>
+              </select>
+            </label>
+          )}
         </div>
       </div>
 
@@ -227,6 +259,24 @@ export const PortalShell: React.FC<{ children: React.ReactNode }> = ({ children 
               </button>
             </div>
           </div>
+          {isViewingHistoricalSession && selectedSession && (
+            <div className="border-t border-navy-200 bg-navy-900 px-4 py-2 text-xs text-beige-100 sm:px-8 flex flex-wrap items-center justify-between gap-2">
+              <span>
+                <strong>Historical Archive View:</strong> Browsing archived session{' '}
+                <strong>{selectedSession.title}</strong> ({selectedSession.label}). Lifetime
+                member credits remain intact; switch to the active session to record new work.
+              </span>
+              {activeSession && (
+                <button
+                  type="button"
+                  onClick={() => setSelectedSessionId(activeSession.id)}
+                  className="rounded-lg bg-beige-200 px-2.5 py-1 text-xs font-semibold text-navy-950 hover:bg-beige-100"
+                >
+                  Return to {activeSession.label}
+                </button>
+              )}
+            </div>
+          )}
           {isPreviewingDraft && (
             <div className="border-t border-amber-300 bg-amber-100 px-4 py-2 text-xs text-amber-950 sm:px-8 flex flex-wrap items-center justify-between gap-2">
               <span className="font-semibold">

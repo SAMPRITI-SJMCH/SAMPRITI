@@ -19,7 +19,13 @@ import type { AttachmentRef, EventScheduleItem, EventStatus, SocietyEvent } from
 
 export const EventsPage: React.FC = () => {
   const { effectiveRole, identity } = useAuth();
-  const { events, members, tasks } = usePortalData();
+  const {
+    scopedEvents: events,
+    members,
+    scopedTasks: tasks,
+    isViewingHistoricalSession,
+    selectedSession,
+  } = usePortalData();
   const { config } = useConfiguration();
   const canManage = effectiveRole === 'super_admin' || effectiveRole === 'secretary';
   const enabledEventCategories = config.taxonomy.eventCategories
@@ -164,10 +170,11 @@ export const EventsPage: React.FC = () => {
         <div>
           <h1 className="font-serif text-3xl font-bold text-navy-900">Events &amp; Activities</h1>
           <p className="text-sm text-slate-600">
-            Journal releases, editorial symposiums, workshops, schedules, and activity records.
+            Journal releases, editorial symposiums, workshops, schedules, and activity records
+            {selectedSession ? ` for ${selectedSession.label}` : ''}.
           </p>
         </div>
-        {canManage && (
+        {canManage && !isViewingHistoricalSession && (
           <button type="button" onClick={openCreateModal} className="btn-primary">
             <Plus className="h-4 w-4" />
             Create Event

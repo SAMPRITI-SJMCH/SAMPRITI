@@ -8,7 +8,12 @@ import type { SocietyAnnouncement } from '@/types/domain';
 
 export const AnnouncementsPage: React.FC = () => {
   const { effectiveRole, identity } = useAuth();
-  const { announcements, events } = usePortalData();
+  const {
+    scopedAnnouncements: announcements,
+    scopedEvents: events,
+    isViewingHistoricalSession,
+    selectedSession,
+  } = usePortalData();
   const { config } = useConfiguration();
   const isStaff = effectiveRole === 'super_admin' || effectiveRole === 'secretary';
   const enabledAnnouncementCategories = config.taxonomy.announcementCategories
@@ -60,10 +65,11 @@ export const AnnouncementsPage: React.FC = () => {
         <div>
           <h1 className="font-serif text-3xl font-bold text-navy-900">Announcements</h1>
           <p className="text-sm text-slate-600">
-            Official editorial circulars, deadlines, and SAMPRITI society notices.
+            Official editorial circulars, deadlines, and SAMPRITI society notices
+            {selectedSession ? ` (${selectedSession.label})` : ''}.
           </p>
         </div>
-        {isStaff && (
+        {isStaff && !isViewingHistoricalSession && (
           <button type="button" onClick={() => setShowModal(true)} className="btn-primary">
             <Plus className="h-4 w-4" />
             Publish Announcement

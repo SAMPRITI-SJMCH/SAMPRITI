@@ -4,29 +4,105 @@ import { Trophy } from 'lucide-react';
 import { useAuth } from '@/contexts/AuthContext';
 import { useConfiguration } from '@/contexts/ConfigurationContext';
 import { usePortalData } from '@/contexts/PortalDataContext';
+import { computeSessionLeaderboard } from '@/services/db/sessions.repo';
 import { MemberAvatar, RoleBadge } from '@/components/ui/Badges';
 
 export const LeaderboardPage: React.FC = () => {
   const { identity } = useAuth();
-  const { members } = usePortalData();
+  const {
+    members,
+    creditTransactions,
+    tasks,
+    selectedSession,
+    selectedSessionId,
+    legacyBaselineSessionId,
+  } = usePortalData();
   const { config } = useConfiguration();
   const lbConfig = config.workflowAndCredits.leaderboard;
 
-  const ranked = useMemo(
-    () =>
-      [...members]
-        .filter((m) => m.status === 'active')
-        .sort((a, b) => {
-          if (b.stats.totalCredits !== a.stats.totalCredits) {
-            return b.stats.totalCredits - a.stats.totalCredits;
-          }
-          if (lbConfig.tieBreaker === 'earliest_joined') {
-            return new Date(a.joinedAt).getTime() - new Date(b.joinedAt).getTime();
-          }
-          return b.stats.completedTasks - a.stats.completedTasks;
-        }),
-    [members, lbConfig.tieBreaker],
+  const isArchivedSnapshot = Boolean(
+    selectedSession?.status === 'archived' &&
+      selectedSession.leaderboardSnapshot &&
+      selectedSession.leaderboardSnapshot.length > 0,
   );
+
+  const ranked = useMemo(() => {
+    if (
+      selectedSession?.status === 'archived' &&
+      selectedSession.leaderboardSnapshot &&
+      selectedSession.leaderboardSnapshot.length > 0
+    ) {
+      return selectedSession.leaderboardSnapshot.map((s) => {
+        const liveMember = members.find((m) => m.uid === s.uid);
+        return {
+          uid: s.uid,
+          name: s.name,
+          designation: s.designation,
+          role: s.role,
+          avatarUrl: liveMember?.avatarUrl,
+          displayCredits: s.sessionCredits,
+          lifetimeCredits: liveMember?.stats.totalCredits ?? s.lifetimeCredits,
+          completedTasks: s.completedTasks,
+          completionRate: liveMember?.stats.completionRate ?? 100,
+        };
+      });
+    }
+
+    if (selectedSessionId && selectedSessionId !== 'all') {
+      const sessionRanked = computeSessionLeaderboard({
+        members,
+        creditTransactions,
+        tasks,
+        sessionId: selectedSessionId,
+        legacyBaselineSessionId,
+      });
+      return sessionRanked.map((s) => {
+        const liveMember = members.find((m) => m.uid === s.uid);
+        return {
+          uid: s.uid,
+          name: s.name,
+          designation: s.designation,
+          role: s.role,
+          avatarUrl: liveMember?.avatarUrl,
+          displayCredits: s.sessionCredits,
+          lifetimeCredits: s.lifetimeCredits,
+          completedTasks: s.completedTasks,
+          completionRate: liveMember?.stats.completionRate ?? 0,
+        };
+      });
+    }
+
+    return [...members]
+      .filter((m) => m.status === 'active')
+      .sort((a, b) => {
+        if (b.stats.totalCredits !== a.stats.totalCredits) {
+          return b.stats.totalCredits - a.stats.totalCredits;
+        }
+        if (lbConfig.tieBreaker === 'earliest_joined') {
+          return new Date(a.joinedAt).getTime() - new Date(b.joinedAt).getTime();
+        }
+        return b.stats.completedTasks - a.stats.completedTasks;
+      })
+      .map((m) => ({
+        uid: m.uid,
+        name: m.name,
+        designation: m.designation,
+        role: m.role,
+        avatarUrl: m.avatarUrl,
+        displayCredits: m.stats.totalCredits,
+        lifetimeCredits: m.stats.totalCredits,
+        completedTasks: m.stats.completedTasks,
+        completionRate: m.stats.completionRate,
+      }));
+  }, [
+    selectedSession,
+    selectedSessionId,
+    members,
+    creditTransactions,
+    tasks,
+    legacyBaselineSessionId,
+    lbConfig.tieBreaker,
+  ]);
 
   if (!lbConfig.enabled) {
     return (
@@ -45,9 +121,18 @@ export const LeaderboardPage: React.FC = () => {
   return (
     <div className="space-y-6">
       <div>
-        <h1 className="font-serif text-3xl font-bold text-navy-900">Society Leaderboard</h1>
+        <div className="flex flex-wrap items-center gap-2">
+          <h1 className="font-serif text-3xl font-bold text-navy-900">Society Leaderboard</h1>
+          {selectedSession && (
+            <span className="rounded-full border border-beige-300 bg-beige-100 px-3 py-0.5 text-xs font-semibold text-navy-800">
+              {selectedSession.label} {isArchivedSnapshot ? '• Archived Snapshot' : ''}
+            </span>
+          )}
+        </div>
         <p className="text-sm text-slate-600">
-          Dynamic rankings powered by verified SAMPRITI contribution credits.
+          {selectedSessionId === 'all'
+            ? 'Cumulative lifetime rankings across all SAMPRITI academic sessions.'
+            : `Rankings for ${selectedSession?.label || selectedSessionId}, alongside preserved lifetime contribution totals.`}
         </p>
       </div>
 
@@ -74,7 +159,7 @@ export const LeaderboardPage: React.FC = () => {
                   Rank #{idx + 1}
                 </span>
                 <span className="font-mono text-lg font-bold">
-                  {m.stats.totalCredits} cr
+                  {m.displayCredits} cr
                 </span>
               </div>
 
@@ -89,8 +174,9 @@ export const LeaderboardPage: React.FC = () => {
               </div>
 
               <div className={`mt-4 text-xs ${idx === 0 ? 'text-navy-100' : 'text-slate-600'}`}>
-                {m.stats.completedTasks} tasks approved
-                {lbConfig.showCompletionRate ? ` • ${m.stats.completionRate}% completion rate` : ''}
+                {m.completedTasks} tasks approved
+                {lbConfig.showCompletionRate ? ` • ${m.completionRate}% completion rate` : ''}
+                {selectedSessionId !== 'all' ? ` • ${m.lifetimeCredits} lifetime cr` : ''}
               </div>
             </Link>
           ))}
@@ -108,7 +194,12 @@ export const LeaderboardPage: React.FC = () => {
                 <th className="py-3 pr-4">Role</th>
                 <th className="py-3 pr-4 text-right">Completed</th>
                 <th className="py-3 pr-4 text-right">Completion</th>
-                <th className="py-3 text-right">Verified Credits</th>
+                <th className="py-3 pr-4 text-right">
+                  {selectedSessionId === 'all' ? 'Lifetime Credits' : 'Session Credits'}
+                </th>
+                {selectedSessionId !== 'all' && (
+                  <th className="py-3 text-right">Lifetime Total</th>
+                )}
               </tr>
             </thead>
             <tbody className="divide-y divide-beige-100">
@@ -131,18 +222,23 @@ export const LeaderboardPage: React.FC = () => {
                     <td className="py-3.5 pr-4">
                       <RoleBadge role={m.role} />
                     </td>
-                    <td className="py-3.5 pr-4 text-right font-mono">{m.stats.completedTasks}</td>
-                    <td className="py-3.5 pr-4 text-right font-mono">{m.stats.completionRate}%</td>
-                    <td className="py-3.5 text-right font-mono font-bold text-navy-900">
-                      {m.stats.totalCredits}
+                    <td className="py-3.5 pr-4 text-right font-mono">{m.completedTasks}</td>
+                    <td className="py-3.5 pr-4 text-right font-mono">{m.completionRate}%</td>
+                    <td className="py-3.5 pr-4 text-right font-mono font-bold text-navy-900">
+                      {m.displayCredits}
                     </td>
+                    {selectedSessionId !== 'all' && (
+                      <td className="py-3.5 text-right font-mono text-slate-600">
+                        {m.lifetimeCredits}
+                      </td>
+                    )}
                   </tr>
                 );
               })}
               {ranked.length === 0 && (
                 <tr>
-                  <td colSpan={6} className="py-8 text-center text-slate-500">
-                    No active members ranked yet.
+                  <td colSpan={selectedSessionId !== 'all' ? 7 : 6} className="py-8 text-center text-slate-500">
+                    No active members ranked for this view yet.
                   </td>
                 </tr>
               )}

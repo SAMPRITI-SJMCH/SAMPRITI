@@ -109,6 +109,10 @@ export interface SocietyEvent {
   organizerUids: string[];
   attachments: AttachmentRef[];
   photoUrls: string[];
+  sessionId?: string;
+  sessionLabel?: string;
+  configVersionId?: string;
+  configVersionNumber?: number;
   createdByUid: string;
   createdAt: string;
   updatedAt: string;
@@ -172,6 +176,11 @@ export interface SocietyTask {
   creditValue: number;
   attachments: AttachmentRef[];
   assigneeStates: Record<string, AssigneeProgress>;
+  sessionId?: string;
+  sessionLabel?: string;
+  carriedFromSessionId?: string;
+  configVersionId?: string;
+  configVersionNumber?: number;
   overdueReminderSentAt?: string;
   dueSoonReminderSentAt?: string;
   createdAt: string;
@@ -225,6 +234,10 @@ export interface CreditTransaction {
   reason: string;
   issuedByUid: string;
   issuedByRole: UserRole;
+  sessionId?: string;
+  sessionLabel?: string;
+  configVersionId?: string;
+  configVersionNumber?: number;
   createdAt: string;
 }
 
@@ -238,6 +251,10 @@ export interface SocietyAnnouncement {
   authorUid: string;
   authorName: string;
   authorRole: UserRole;
+  sessionId?: string;
+  sessionLabel?: string;
+  configVersionId?: string;
+  configVersionNumber?: number;
   publishedAt: string;
   updatedAt: string;
 }
@@ -273,7 +290,7 @@ export interface AuditLogEntry {
   actorEmail?: string;
   actorRole: UserRole;
   action: string;
-  targetType: 'member' | 'task' | 'submission' | 'event' | 'credit' | 'announcement' | 'settings' | 'enrollment' | 'config';
+  targetType: 'member' | 'task' | 'submission' | 'event' | 'credit' | 'announcement' | 'settings' | 'enrollment' | 'config' | 'session';
   targetId: string;
   details: Record<string, unknown>;
   createdAt: string;
@@ -454,4 +471,91 @@ export interface ConfigurationVersion {
   publishedByName: string;
   rolledBackFromVersionId?: string;
   snapshot: PublishedPortalConfiguration;
+}
+
+export type AcademicSessionStatus = 'upcoming' | 'active' | 'archived';
+
+export type RolloverUnfinishedTaskAction = 'leave_in_archive' | 'carry_forward';
+export type RolloverOngoingEventAction = 'keep_linked' | 'mark_completed';
+
+export type AnnualRolloverPhase =
+  | 'not_started'
+  | 'preflight_reviewed'
+  | 'snapshots_captured'
+  | 'work_items_handled'
+  | 'completed';
+
+export interface SessionOfficeBearerSnapshot {
+  uid: string;
+  name: string;
+  email: string;
+  role: UserRole;
+  designation: string;
+}
+
+export interface SessionLeaderboardSnapshotEntry {
+  rank: number;
+  uid: string;
+  name: string;
+  designation: string;
+  role: UserRole;
+  sessionCredits: number;
+  lifetimeCredits: number;
+  completedTasks: number;
+}
+
+export interface AcademicSessionRolloverState {
+  status: 'idle' | 'in_progress' | 'completed';
+  phase: AnnualRolloverPhase;
+  targetNextSessionId?: string;
+  unfinishedTaskAction: RolloverUnfinishedTaskAction;
+  ongoingEventAction: RolloverOngoingEventAction;
+  unfinishedTasksCount: number;
+  carriedForwardTaskIds: string[];
+  ongoingEventsCount: number;
+  updatedEventIds: string[];
+  startedAt?: string;
+  startedByUid?: string;
+  lastStepAt?: string;
+  completedAt?: string;
+  completedByUid?: string;
+  resumedCount?: number;
+}
+
+export interface AcademicSession {
+  id: string;
+  label: string;
+  title: string;
+  startDate: string;
+  endDate: string;
+  status: AcademicSessionStatus;
+  description?: string;
+  configVersionId?: string;
+  configVersionNumber?: number;
+  officeBearersSnapshot?: SessionOfficeBearerSnapshot[];
+  leaderboardSnapshot?: SessionLeaderboardSnapshotEntry[];
+  summaryStats?: {
+    totalEvents: number;
+    totalTasks: number;
+    totalCreditsAwarded: number;
+    totalAnnouncements: number;
+    activeMemberCount: number;
+  };
+  rollover?: AcademicSessionRolloverState;
+  activatedAt?: string;
+  activatedByUid?: string;
+  archivedAt?: string;
+  archivedByUid?: string;
+  createdByUid: string;
+  createdAt: string;
+  updatedAt: string;
+}
+
+export interface ActiveSessionPointer {
+  sessionId: string;
+  academicCycle: string;
+  rolloverVersion: number;
+  activatedAt: string;
+  activatedByUid: string;
+  updatedAt: string;
 }

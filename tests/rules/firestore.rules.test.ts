@@ -746,3 +746,144 @@ describe('5. Outgoing Secretary Revocation, PII, Tasks, Credit Ledger & Audit In
     await assertFails(getDoc(doc(mem1Db, 'audit_logs', 'log_valid')));
   });
 });
+
+describe('6. Stage 2.2 Academic Sessions, Single Active Invariant, Rollover & Archive Security', () => {
+  it('enforces single active session, prevents concurrent activation races, blocks unauthorized archival, and preserves historical credits', async () => {
+    const admin1Db = testEnv
+      .authenticatedContext('admin1', { email: 'official-society@example.org', email_verified: true })
+      .firestore();
+    const secDb = testEnv.authenticatedContext('sec1', { email: 'sec1@example.org', email_verified: true }).firestore();
+    const mem1Db = testEnv.authenticatedContext('mem1', { email: 'mem1@example.org', email_verified: true }).firestore();
+
+    // Super Admin initializes active session '2026-2027' atomically with system_settings/active_session
+    const initBatch = writeBatch(admin1Db);
+    initBatch.set(doc(admin1Db, 'academic_sessions', '2026-2027'), {
+      id: '2026-2027',
+      label: '2026–2027',
+      title: 'Academic Session 2026–2027',
+      startDate: '2026-07-01',
+      endDate: '2027-06-30',
+      status: 'active',
+      configVersionId: 'sampriti_v0001',
+      configVersionNumber: 1,
+      createdByUid: 'admin1',
+    });
+    initBatch.set(doc(admin1Db, 'system_settings', 'active_session'), {
+      sessionId: '2026-2027',
+      academicCycle: '2026–2027',
+      rolloverVersion: 1,
+      activatedByUid: 'admin1',
+    });
+    await assertSucceeds(initBatch.commit());
+
+    // Direct rogue creation of a SECOND active session without updating active_session FAILS
+    await assertFails(
+      setDoc(doc(admin1Db, 'academic_sessions', 'rogue-active'), {
+        id: 'rogue-active',
+        label: 'Rogue Active',
+        title: 'Rogue Active Session',
+        status: 'active',
+        createdByUid: 'admin1',
+      }),
+    );
+
+    // Secretary and Member CANNOT create, activate, or archive academic sessions
+    await assertFails(
+      setDoc(doc(secDb, 'academic_sessions', '2027-2028'), {
+        id: '2027-2028',
+        label: '2027–2028',
+        title: 'Unauthorized',
+        status: 'upcoming',
+        createdByUid: 'sec1',
+      }),
+    );
+    await assertFails(
+      updateDoc(doc(secDb, 'academic_sessions', '2026-2027'), { status: 'archived' }),
+    );
+    await assertFails(
+      updateDoc(doc(mem1Db, 'academic_sessions', '2026-2027'), { status: 'archived' }),
+    );
+
+    // Super Admin schedules upcoming '2027-2028' and '2027-2028-alt' cleanly
+    await assertSucceeds(
+      setDoc(doc(admin1Db, 'academic_sessions', '2027-2028'), {
+        id: '2027-2028',
+        label: '2027–2028',
+        title: 'Academic Session 2027–2028',
+        status: 'upcoming',
+        createdByUid: 'admin1',
+      }),
+    );
+    await assertSucceeds(
+      setDoc(doc(admin1Db, 'academic_sessions', '2027-2028-alt'), {
+        id: '2027-2028-alt',
+        label: '2027–2028 Alt',
+        title: 'Alt Concurrent Session',
+        status: 'upcoming',
+        createdByUid: 'admin1',
+      }),
+    );
+
+    // Historical credit ledger entry created under '2026-2027'
+    await assertSucceeds(
+      setDoc(doc(admin1Db, 'credit_transactions', 'hist_tx_26'), {
+        memberUid: 'mem1',
+        type: 'event_contribution',
+        amount: 60,
+        sessionId: '2026-2027',
+        issuedByUid: 'admin1',
+        issuedByRole: 'super_admin',
+      }),
+    );
+
+    // Interrupted rollover checkpoint can be saved and resumed before final completion
+    await assertSucceeds(
+      updateDoc(doc(admin1Db, 'academic_sessions', '2026-2027'), {
+        rollover: { status: 'in_progress', phase: 'preflight_reviewed', targetNextSessionId: '2027-2028' },
+      }),
+    );
+
+    // Atomic Rollover Batch: archives '2026-2027', activates '2027-2028', bumps rolloverVersion -> 2
+    const rolloverBatch = writeBatch(admin1Db);
+    rolloverBatch.update(doc(admin1Db, 'academic_sessions', '2026-2027'), {
+      status: 'archived',
+      archivedAt: 'now',
+      archivedByUid: 'admin1',
+      rollover: { status: 'completed', phase: 'completed', targetNextSessionId: '2027-2028' },
+      summaryStats: { totalCreditsAwarded: 60 },
+    });
+    rolloverBatch.update(doc(admin1Db, 'academic_sessions', '2027-2028'), {
+      status: 'active',
+      activatedAt: 'now',
+      activatedByUid: 'admin1',
+    });
+    rolloverBatch.update(doc(admin1Db, 'system_settings', 'active_session'), {
+      sessionId: '2027-2028',
+      academicCycle: '2027–2028',
+      rolloverVersion: 2,
+      activatedByUid: 'admin1',
+    });
+    await assertSucceeds(rolloverBatch.commit());
+
+    // Concurrent rollover with stale rolloverVersion == 2 trying to target wrong active session or stale version FAILS
+    const staleConcurrentBatch = writeBatch(admin1Db);
+    staleConcurrentBatch.update(doc(admin1Db, 'academic_sessions', '2027-2028'), { status: 'archived' });
+    staleConcurrentBatch.update(doc(admin1Db, 'academic_sessions', '2027-2028-alt'), { status: 'active' });
+    staleConcurrentBatch.update(doc(admin1Db, 'system_settings', 'active_session'), {
+      sessionId: '2027-2028-alt',
+      rolloverVersion: 2, // Stale! Live rolloverVersion is already 2, next must be 3
+    });
+    await assertFails(staleConcurrentBatch.commit());
+
+    // Completed archived session cannot be mutated, deleted, or reactivated; historical credits stay immutable
+    await assertFails(updateDoc(doc(admin1Db, 'academic_sessions', '2026-2027'), { status: 'active' }));
+    await assertFails(updateDoc(doc(admin1Db, 'academic_sessions', '2026-2027'), { summaryStats: { totalCreditsAwarded: 0 } }));
+    await assertFails(deleteDoc(doc(admin1Db, 'academic_sessions', '2026-2027')));
+    await assertFails(updateDoc(doc(admin1Db, 'credit_transactions', 'hist_tx_26'), { amount: 0 }));
+    await assertFails(deleteDoc(doc(admin1Db, 'credit_transactions', 'hist_tx_26')));
+
+    // Active members can read both archived session snapshots and historical ledger records
+    const archivedSnap = await assertSucceeds(getDoc(doc(mem1Db, 'academic_sessions', '2026-2027')));
+    expect(archivedSnap.data()?.configVersionId).toBe('sampriti_v0001');
+  });
+});

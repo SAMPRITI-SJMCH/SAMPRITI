@@ -89,6 +89,13 @@ service firebase.storage {
       allow delete: if isStaff();
     }
 
+    // Society branding & masthead assets (Stage 2.2)
+    match /branding/{societyId}/{fileName} {
+      allow read: if isActiveMember();
+      allow write: if isStaff() && isValidImage();
+      allow delete: if isStaff();
+    }
+
     match /{allPaths=**} {
       allow read, write: if false;
     }

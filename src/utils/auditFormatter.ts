@@ -1,0 +1,230 @@
+import type { AuditLogEntry } from '@/types/domain';
+
+export interface FormattedAuditEntry {
+  headline: string;
+  description: string;
+  tone: 'navy' | 'emerald' | 'amber' | 'rose';
+}
+
+function str(val: unknown, fallback = ''): string {
+  return typeof val === 'string' && val.trim() ? val : fallback;
+}
+
+export function formatAuditLogEntry(log: AuditLogEntry): FormattedAuditEntry {
+  const details = log.details || {};
+  const actor = log.actorEmail || log.actorUid;
+
+  switch (log.action) {
+    case 'config.draft_saved':
+      return {
+        headline: 'Configuration draft saved',
+        description: `${actor} saved draft revision #${String(details.draftRevision ?? '?')} (${
+          Array.isArray(details.dirtySections) && details.dirtySections.length > 0
+            ? details.dirtySections.join(', ')
+            : 'general'
+        }).`,
+        tone: 'navy',
+      };
+    case 'config.published':
+      return {
+        headline: `Published live configuration v${String(details.versionNumber ?? '')}`.trim(),
+        description: `${actor} published updated portal settings: "${str(
+          details.changeSummary,
+          'Configuration update',
+        )}".`,
+        tone: 'emerald',
+      };
+    case 'config.rolled_back':
+      return {
+        headline: `Rolled back portal configuration to v${String(details.targetVersionNumber ?? '')}`.trim(),
+        description: `${actor} created live version v${String(
+          details.versionNumber ?? '?',
+        )} restoring configuration snapshot ${str(details.rolledBackFromVersionId, log.targetId)}.`,
+        tone: 'amber',
+      };
+    case 'member.role_updated':
+      return {
+        headline: 'Updated member governance role or status',
+        description: `${actor} updated account ${log.targetId} to role "${str(
+          details.role,
+          'member',
+        )}" (status: ${str(details.status, 'active')}).`,
+        tone: 'amber',
+      };
+    case 'member.invite_created':
+      return {
+        headline: 'Issued membership invitation',
+        description: `${actor} invited ${str(details.email, log.targetId)} with initial role "${str(
+          details.role,
+          'member',
+        )}".`,
+        tone: 'navy',
+      };
+    case 'member.invite_deleted':
+      return {
+        headline: 'Revoked pending invitation',
+        description: `${actor} removed the unused membership invitation for ${log.targetId}.`,
+        tone: 'rose',
+      };
+    case 'member.self_provisioned':
+      return {
+        headline: 'Claimed portal membership account',
+        description: `${actor} activated their verified member profile with role "${str(
+          details.assignedRole,
+          'member',
+        )}".`,
+        tone: 'emerald',
+      };
+    case 'member.auto_matched_role':
+      return {
+        headline: 'Claimed verified invite role',
+        description: `${actor} verified their email and claimed invited role "${str(
+          details.assignedRole,
+          'member',
+        )}".`,
+        tone: 'emerald',
+      };
+    case 'member.super_admin_succession_nominated':
+      return {
+        headline: 'Initiated Super Admin handover nomination',
+        description: `${actor} nominated ${str(
+          details.incomingEmail,
+          str(details.incomingUid, log.targetId),
+        )} as incoming institutional Super Admin.`,
+        tone: 'amber',
+      };
+    case 'member.super_admin_succession_accepted':
+      return {
+        headline: 'Completed Super Admin custody handover',
+        description: `${actor} accepted institutional custody and transferred governance from outgoing administrator ${str(
+          details.outgoingUid,
+          'previous custodian',
+        )}.`,
+        tone: 'emerald',
+      };
+    case 'member.super_admin_succession_cancelled':
+      return {
+        headline: 'Cancelled Super Admin handover nomination',
+        description: `${actor} cancelled the pending Super Admin custody invitation.`,
+        tone: 'rose',
+      };
+    case 'enrollment.approved':
+      return {
+        headline: 'Approved member access request',
+        description: `${actor} approved access request for ${str(
+          details.email,
+          log.targetId,
+        )} as ${str(details.assignedRole, 'member')}.`,
+        tone: 'emerald',
+      };
+    case 'enrollment.rejected':
+      return {
+        headline: 'Declined member access request',
+        description: `${actor} declined the access request from ${str(details.email, log.targetId)}.`,
+        tone: 'rose',
+      };
+    case 'credit.adjusted': {
+      const amt = Number(details.amount || 0);
+      return {
+        headline: amt >= 0 ? `Awarded +${amt} contribution credits` : `Adjusted ${amt} credits`,
+        description: `${actor} recorded ${amt >= 0 ? `+${amt}` : amt} credits for member ${str(
+          details.memberUid,
+          log.targetId,
+        )}: "${str(details.reason, 'Manual ledger adjustment')}".`,
+        tone: amt >= 0 ? 'emerald' : 'rose',
+      };
+    }
+    case 'submission.approved':
+      return {
+        headline: 'Approved member task submission',
+        description: `${actor} approved submission ${log.targetId} and awarded ${String(
+          details.creditsAwarded ?? 0,
+        )} credits to ${str(details.memberUid, 'member')}.`,
+        tone: 'emerald',
+      };
+    case 'submission.revision_required':
+    case 'submission.rejected':
+    case 'submission.under_review':
+      return {
+        headline: `Updated submission status (${log.action.split('.')[1].replace('_', ' ')})`,
+        description: `${actor} reviewed submission ${log.targetId} for member ${str(
+          details.memberUid,
+          '',
+        )}.`,
+        tone: 'amber',
+      };
+    case 'event.created':
+    case 'event.updated':
+      return {
+        headline: log.action === 'event.created' ? 'Created society event' : 'Updated society event',
+        description: `${actor} saved event "${str(details.title, log.targetId)}".`,
+        tone: 'navy',
+      };
+    case 'event.deleted':
+      return {
+        headline: 'Deleted society event',
+        description: `${actor} permanently deleted event ${log.targetId}.`,
+        tone: 'rose',
+      };
+    case 'task.created':
+    case 'task.updated':
+      return {
+        headline: log.action === 'task.created' ? 'Assigned new society task' : 'Updated task details',
+        description: `${actor} saved task "${str(details.title, log.targetId)}".`,
+        tone: 'navy',
+      };
+    case 'announcement.published':
+      return {
+        headline: 'Published society announcement',
+        description: `${actor} posted notice "${str(details.title, log.targetId)}".`,
+        tone: 'navy',
+      };
+    case 'announcement.deleted':
+      return {
+        headline: 'Removed society announcement',
+        description: `${actor} deleted announcement ${log.targetId}.`,
+        tone: 'rose',
+      };
+    case 'session.created':
+    case 'session.created_and_activated':
+      return {
+        headline:
+          log.action === 'session.created_and_activated'
+            ? 'Initialized active academic session'
+            : 'Scheduled upcoming academic session',
+        description: `${actor} created academic session ${str(details.label, log.targetId)}.`,
+        tone: 'emerald',
+      };
+    case 'session.rollover_preflight_reviewed':
+    case 'session.rollover_snapshots_captured':
+      return {
+        headline:
+          log.action === 'session.rollover_snapshots_captured'
+            ? 'Captured annual archive snapshots'
+            : 'Saved annual rollover checklist progress',
+        description: `${actor} updated rollover checkpoint on session ${log.targetId} (target next: ${str(
+          details.targetNextSessionId,
+          'pending',
+        )}).`,
+        tone: 'amber',
+      };
+    case 'session.annual_rollover_completed':
+      return {
+        headline: 'Completed Annual Session Rollover',
+        description: `${actor} archived ${str(
+          details.closingSessionId,
+          'previous session',
+        )} (${String(details.totalSessionCreditsPreserved ?? 0)} session credits preserved) and activated ${str(
+          details.nextSessionId,
+          log.targetId,
+        )}.`,
+        tone: 'emerald',
+      };
+    default:
+      return {
+        headline: log.action.replace(/[._]/g, ' '),
+        description: `${actor} acted on ${log.targetType} (${log.targetId}).`,
+        tone: 'navy',
+      };
+  }
+}

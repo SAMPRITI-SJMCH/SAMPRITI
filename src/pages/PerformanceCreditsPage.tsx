@@ -7,8 +7,19 @@ import { StatCard } from '@/components/ui/Badges';
 
 export const PerformanceCreditsPage: React.FC = () => {
   const { profile, effectiveRole } = useAuth();
-  const { members, creditTransactions, creditPolicy } = usePortalData();
+  const {
+    members,
+    scopedCreditTransactions: creditTransactions,
+    creditPolicy,
+    selectedSession,
+    selectedSessionId,
+    isViewingHistoricalSession,
+  } = usePortalData();
   const isStaff = effectiveRole === 'super_admin' || effectiveRole === 'secretary';
+
+  const mySessionCredits = creditTransactions
+    .filter((tx) => tx.memberUid === (profile?.uid || ''))
+    .reduce((sum, tx) => sum + tx.amount, 0);
 
   const [memberUid, setMemberUid] = useState('');
   const [txType, setTxType] = useState<'admin_bonus' | 'admin_deduction' | 'event_contribution'>(
@@ -53,8 +64,13 @@ export const PerformanceCreditsPage: React.FC = () => {
       {/* Personal Stats Summary */}
       <div className="grid grid-cols-1 sm:grid-cols-2 lg:grid-cols-4 gap-4">
         <StatCard
-          label="My Total Credits"
+          label="My Lifetime Credits"
           value={profile?.stats.totalCredits ?? 0}
+          sublabel={
+            selectedSession && selectedSessionId !== 'all'
+              ? `${mySessionCredits} cr in ${selectedSession.label}`
+              : 'Preserved across all academic sessions'
+          }
           icon={<Award className="h-5 w-5" />}
           accent="beige"
         />
@@ -80,7 +96,7 @@ export const PerformanceCreditsPage: React.FC = () => {
       </div>
 
       {/* Staff Credit Adjustment Panel */}
-      {isStaff && (
+      {isStaff && !isViewingHistoricalSession && (
         <form onSubmit={handleAdjust} className="portal-card p-6 space-y-4">
           <div className="flex flex-wrap items-center justify-between gap-2">
             <div>
@@ -176,15 +192,23 @@ export const PerformanceCreditsPage: React.FC = () => {
 
       {/* Immutable Ledger Table */}
       <div className="portal-card p-6">
-        <h2 className="font-serif text-xl font-bold text-navy-900">
-          Credit Transaction Ledger
-        </h2>
+        <div className="flex flex-wrap items-center justify-between gap-2">
+          <h2 className="font-serif text-xl font-bold text-navy-900">
+            Credit Transaction Ledger
+            {selectedSession ? ` — ${selectedSession.label}` : ''}
+          </h2>
+          <span className="text-xs text-slate-500">
+            Showing {creditTransactions.length} verified ledger{' '}
+            {creditTransactions.length === 1 ? 'entry' : 'entries'}
+          </span>
+        </div>
         <div className="mt-4 overflow-x-auto">
           <table className="w-full text-left text-xs">
             <thead>
               <tr className="border-b border-beige-200 text-slate-500 uppercase tracking-wider">
                 <th className="py-2.5 pr-4">Date</th>
                 {isStaff && <th className="py-2.5 pr-4">Member</th>}
+                <th className="py-2.5 pr-4">Session</th>
                 <th className="py-2.5 pr-4">Type</th>
                 <th className="py-2.5 pr-4">Reason</th>
                 <th className="py-2.5 text-right">Credits</th>
@@ -203,6 +227,9 @@ export const PerformanceCreditsPage: React.FC = () => {
                         {tx.memberName || member?.name || tx.memberUid}
                       </td>
                     )}
+                    <td className="py-3 pr-4 text-xs text-slate-600">
+                      {tx.sessionLabel || tx.sessionId || 'Baseline'}
+                    </td>
                     <td className="py-3 pr-4 uppercase font-semibold text-navy-700">
                       {tx.type.replace('_', ' ')}
                     </td>
@@ -219,8 +246,8 @@ export const PerformanceCreditsPage: React.FC = () => {
               })}
               {creditTransactions.length === 0 && (
                 <tr>
-                  <td colSpan={isStaff ? 5 : 4} className="py-6 text-center text-slate-500">
-                    No credit transactions recorded yet.
+                  <td colSpan={isStaff ? 6 : 5} className="py-6 text-center text-slate-500">
+                    No credit transactions recorded for this session scope yet.
                   </td>
                 </tr>
               )}

@@ -112,6 +112,22 @@
         { "fieldPath": "societyId", "order": "ASCENDING" },
         { "fieldPath": "versionNumber", "order": "DESCENDING" }
       ]
+    },
+    {
+      "collectionGroup": "academic_sessions",
+      "queryScope": "COLLECTION",
+      "fields": [
+        { "fieldPath": "status", "order": "ASCENDING" },
+        { "fieldPath": "startDate", "order": "DESCENDING" }
+      ]
+    },
+    {
+      "collectionGroup": "credit_transactions",
+      "queryScope": "COLLECTION",
+      "fields": [
+        { "fieldPath": "sessionId", "order": "ASCENDING" },
+        { "fieldPath": "createdAt", "order": "DESCENDING" }
+      ]
     }
   ],
   "fieldOverrides": []

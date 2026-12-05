@@ -24,6 +24,11 @@ function mapTransactionDoc(id: string, data: Record<string, unknown>): CreditTra
     reason: String(data.reason || ''),
     issuedByUid: String(data.issuedByUid || ''),
     issuedByRole: (data.issuedByRole as CreditTransaction['issuedByRole']) || 'secretary',
+    sessionId: data.sessionId ? String(data.sessionId) : undefined,
+    sessionLabel: data.sessionLabel ? String(data.sessionLabel) : undefined,
+    configVersionId: data.configVersionId ? String(data.configVersionId) : undefined,
+    configVersionNumber:
+      typeof data.configVersionNumber === 'number' ? data.configVersionNumber : undefined,
     createdAt: toIsoString(data.createdAt),
   };
 }

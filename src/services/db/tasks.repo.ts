@@ -52,6 +52,12 @@ function mapTaskDoc(id: string, data: Record<string, unknown>): SocietyTask {
     creditValue: Number(data.creditValue || 0),
     attachments: Array.isArray(data.attachments) ? (data.attachments as SocietyTask['attachments']) : [],
     assigneeStates,
+    sessionId: data.sessionId ? String(data.sessionId) : undefined,
+    sessionLabel: data.sessionLabel ? String(data.sessionLabel) : undefined,
+    carriedFromSessionId: data.carriedFromSessionId ? String(data.carriedFromSessionId) : undefined,
+    configVersionId: data.configVersionId ? String(data.configVersionId) : undefined,
+    configVersionNumber:
+      typeof data.configVersionNumber === 'number' ? data.configVersionNumber : undefined,
     overdueReminderSentAt: data.overdueReminderSentAt
       ? toIsoString(data.overdueReminderSentAt)
       : undefined,

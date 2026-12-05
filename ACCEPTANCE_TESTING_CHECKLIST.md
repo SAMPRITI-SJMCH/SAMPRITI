@@ -1,6 +1,6 @@
-# SAMPRITI Portal — Local Acceptance Testing Checklist (Isolated Emulators)
+# SAMPRITI Portal — Stage 2.2 Local Acceptance Testing Checklist (Isolated Emulators)
 
-> **Environment Isolation Guarantee:** All commands and credentials below run against `http://127.0.0.1:5173/` using `.env.emulator.local` (`projectId=demo-sampriti-local-test`) connected solely to local Firebase Emulators (`Auth :9099`, `Firestore :8080`, `Storage :9199`, `Emulator UI :4000`). **Zero production data (`union-management-system-e455e`) or `sampriti.live` resources are accessed.**
+> **Environment Isolation Guarantee:** All URLs and credentials below connect solely to local Firebase Emulators (`Auth :9099`, `Firestore :8080`, `Storage :9199`, `Emulator UI :4000`) with `.env.emulator.local` (`projectId=demo-sampriti-local-test`). **Zero production data (`union-management-system-e455e`) or `sampriti.live` resources are accessed.**
 
 ---
 
@@ -11,56 +11,51 @@
 - **Firebase Emulator UI URL:** http://127.0.0.1:4000/
 
 ### Emulator-Only Test Accounts
-| Role | Email | Password | Notes |
+| Role | Email | Password | Seeded Session Ledger Credits |
 | :--- | :--- | :--- | :--- |
-| **Super Admin (Primary Owner)** | `superadmin.demo@sampriti.local` | `DemoPassword#2026` | Initial custodian (`bootstrapLocked: true`) |
-| **Secretary (Nominee Account #2)** | `secretary.demo@sampriti.local` | `DemoPassword#2026` | Use to test Secretary draft restrictions & Step-2 Succession Acceptance |
-| **Editorial Member** | `member.demo@sampriti.local` | `DemoPassword#2026` | Use to test standard member view & denied admin access |
-| **Pending Applicant** | `applicant.demo@sampriti.local` | `DemoPassword#2026` | Pre-seeded in **Member Directory → Pending Access Requests** |
+| **Super Admin (Primary Owner)** | `superadmin.demo@sampriti.local` | `DemoPassword#2026` | `85` (2025–2026) + `35` (2026–2027) = `120` lifetime |
+| **Secretary (Nominee #2)** | `secretary.demo@sampriti.local` | `DemoPassword#2026` | `50` (2025–2026) + `35` (2026–2027) = `85` lifetime |
+| **Editorial Member** | `member.demo@sampriti.local` | `DemoPassword#2026` | `40` (2026–2027) = `40` lifetime |
+| **Pending Applicant** | `applicant.demo@sampriti.local` | `DemoPassword#2026` | `0` (pending access request in `/members`) |
 
-*(To reset demo data at any time without affecting production: run `node scripts/seed-emulator-demo.mjs`.)*
+*(To reset demo data at any time: run `node scripts/seed-emulator-demo.mjs` against running local emulators.)*
 
 ---
 
 ## Step-by-Step Verification Checklist
 
-### 1. Authentication, Isolation & Security Locks
+### 1. Administration Studio Organization & Usability Refinements
 - [ ] Sign in at http://127.0.0.1:5173/ with **`superadmin.demo@sampriti.local`** / **`DemoPassword#2026`**.
-- [ ] Confirm Dashboard loads synthetic metrics (`Annual Journal Volume Release`, `Copyedit Original Research Manuscripts`).
-- [ ] Open **Member Directory** (`/members`) and confirm **Pending Access Requests (1)** shows `T. Behera (applicant.demo@sampriti.local)`.
-- [ ] Open **Navigation** & `/admin/branding` — verify essential modules (**Dashboard**, **Member Directory**, **Admin Studio**) display `Locked Visible` checkboxes that cannot be disabled.
+- [ ] Click **Admin Studio** in the sidebar to open `/admin`.
+- [ ] Confirm the scalable left sidebar shows all 8 institutional sections (`Overview`, `Appearance & Branding`, `Members & Governance`, `Academic Sessions`, `Events & Competitions`, `Workflows & Credits`, `Website Manager`, `System & Recovery`) plus a prominent **Back to Portal** button.
+- [ ] Confirm `Overview`, `Members & Governance`, `Academic Sessions`, `Website Manager`, and `System & Recovery` do **not** show the Draft/Preview/Publish toolbar.
+- [ ] Open **Website Manager** (`/admin/website`) and confirm it transparently shows readiness status for Stage 2.4 without misleading placeholder buttons.
 
-### 2. Draft → Live Preview → Publish → Instant App Updates (No Rebuild)
-- [ ] Navigate to **Admin Studio → Branding & Nav** (`/admin/branding`).
-- [ ] Edit **Masthead Short Name** (e.g., `"SAMPRITI BETA"`), pick a different **Primary Color**, and rename `"Events & Activities"` to `"Events Hub"`.
-- [ ] Click **Preview Draft**:
-  - [ ] Confirm amber `"Isolated Live Draft Preview Active"` banner appears.
-  - [ ] Confirm sidebar immediately reflects `"SAMPRITI BETA"`, the new sidebar color, and `"Events Hub"`.
-- [ ] Navigate to **Categories & Lists** (`/admin/taxonomy`) and add an event category (e.g., `"Clinical Debate"`). Click **Save Draft**.
-- [ ] Navigate to **Policy & Leaderboard** (`/admin/policy`):
-  - [ ] Change **Secretary Max Credit Award** from `50` to `40`.
-  - [ ] Change **Top Podium Count** to `2` and add an Achievement Milestone.
-- [ ] Enter a **Change Summary** and click **Publish Changes**:
-  - [ ] Confirm `Live Version: v2` updates cleanly and preview banner exits.
-  - [ ] Visit `/events` -> Click **New Event** -> Confirm `"Clinical Debate"` appears in the Category dropdown without any reload/rebuild.
-  - [ ] Visit `/leaderboard` -> Confirm Podium displays **Top 2** only (`podiumSize: 2`).
+### 2. Unsaved Edits Warning, Direct Logo Upload & Confirmation Modals
+- [ ] Open **Appearance & Branding** (`/admin/branding`).
+- [ ] Upload a PNG/JPG logo using **Upload Logo** (or paste a safe `/logo.png` URL). Confirm thumbnail preview appears and upload errors fall back cleanly to the URL input if needed.
+- [ ] Edit a label without saving -> Confirm the rose **Unsaved Browser Edits** badge appears.
+- [ ] Click another Admin Studio section -> Confirm the styled **"Leave With Unsaved Edits?"** modal dialog intercepts accidental navigation. Stay, click **Save Draft**, confirm **Saved Draft Pending Publish** badge appears.
+- [ ] Click **Preview Changes** -> Confirm **Preview Mode Active** badge and amber preview banner appear.
+- [ ] Click **Publish Live** -> Confirm the styled **"Publish Changes Live?"** confirmation modal opens cleanly -> Confirm -> Verify live update without rebuild.
+- [ ] Open **Reset to Live Settings** and confirm the confirmation modal opens before discarding edits.
 
-### 3. Immutable Version History & One-Click Rollback
-- [ ] Return to **Admin Studio → Versions** (`/admin/versions`).
-- [ ] Confirm `v1` and `v2` both appear with timestamps, publisher name, and change summary.
-- [ ] Click **Rollback** on **`v1`** -> Confirm prompt.
-- [ ] Verify **Live Version** advances to **`v3`** (`rollback from sampriti_v0001`), and sidebar masthead + nav immediately restore back to `"SAMPRITI"` and `"Events & Activities"`.
+### 3. Dashboard Charts, Empty States & Credit Ledger Accuracy
+- [ ] Return to **Dashboard** (`/`).
+- [ ] Verify **Top Credit Contributors** shows readable names (`A. Patnaik`, `R. Mohanty`, `S. Dash`) on the X-axis and rich tooltips displaying role, designation, session credits, and lifetime total.
+- [ ] Verify **Verified Society Credits** card matches the exact sum of the ledger entries shown for the selected session (`75` in `2026–2027` across 3 entries; `245` cumulative lifetime sum across all active members).
+- [ ] Switch the sidebar **Academic Session** selector to **`2025–2026 (Archived)`** -> Confirm historical navy archive banner renders cleanly, Dashboard shows Volume 3 archive stats (`135` session credits), and Leaderboard shows the frozen snapshot alongside lifetime totals. Switch back to `2026–2027`.
 
-### 4. Two-Step Super Admin Succession (Two Test Accounts)
-- [ ] Navigate to **Admin Studio → Roles & Succession** (`/admin/roles`).
-- [ ] Select **`R. Mohanty (secretary.demo@sampriti.local)`**, enter confirmation email **`secretary.demo@sampriti.local`**, leave outgoing transition as **Step Down to Secretary**, and click **Nominate Incoming Super Admin**.
-- [ ] Confirm pending nomination panel displays, then click **Sign Out**.
-- [ ] Sign in with **`secretary.demo@sampriti.local`** / **`DemoPassword#2026`**.
-- [ ] Open **Admin Studio** (`/admin`) -> Confirm **Pending Super Admin Custody Invitation** banner appears.
-- [ ] Click **Verify & Accept Super Admin Custody**:
-  - [ ] Confirm custody succeeds cleanly (`R. Mohanty` is now `Super Admin`, `Primary Institutional Owner` updates to `secretary.demo@sampriti.local`, and `Dr. A. Patnaik` is now `Secretary`).
-- [ ] Sign out and sign back in as **`superadmin.demo@sampriti.local`** -> Confirm `superadmin.demo@sampriti.local` now sees **Secretary** role (locked out of security fields in Policy tab and cannot publish/rollback or access Role Governance).
+### 4. Academic Sessions, Resumable Annual Rollover & Handover
+- [ ] Open **Admin Studio → Academic Sessions** (`/admin/sessions`).
+- [ ] Review preflight summary under `2026–2027` (`1` unfinished task `Copyedit Original Research Manuscripts`, `1` ongoing/upcoming event `Annual Journal Volume Release`).
+- [ ] Choose next session **`2027–2028`**, select **`Carry forward unfinished tasks into next session`**, click **Save Step 1 Checkpoint**. Reload the browser page (`F5`) and verify **"Saved Progress: preflight reviewed (Safe to Resume)"** persists cleanly!
+- [ ] Click **Capture Snapshots Now** -> Confirm **Complete Annual Rollover** confirmation modal -> Confirm.
+- [ ] Verify **`2026–2027`** moves to **Historical Session Archives** with frozen office bearers and session leaderboard snapshots, **`2027–2028`** becomes the single Active Session, the carried-forward task appears in `2027–2028`, and member lifetime totals (`120`, `85`, `40`) remain preserved intact without deletion or recalculation.
 
-### 5. Mobile & Secretary Draft Checks
-- [ ] Resize browser window to mobile width (~`390px`) and verify sidebar drawer (`Menu` button), Admin Studio toolbar buttons, tab pills, and tables scroll/wrap cleanly without layout breakage.
-- [ ] Verify Secretary (`superadmin.demo` after step-down) sees `"Security fields locked to Super Admin"` on Policy tab and cannot publish or change `registrationMode`.
+### 5. Audit Explorer, Rollback & Mobile Check
+- [ ] Open **Admin Studio → System & Recovery** (`/admin/system`).
+- [ ] Confirm **Security & Administrative Activity Log** shows plain-English activity headlines + descriptions, with a working **Technical Details** toggle that reveals raw JSON metadata.
+- [ ] Test **Rollback** confirmation modal on configuration history (`v1`).
+- [ ] Verify two-step Super Admin Succession in **Members & Governance** (`/admin/members`) works independently of session rollover.
+- [ ] Resize viewport to ~`390px` width and confirm mobile Admin Studio horizontal pill bar, sidebar drawer, modals, and tables remain accessible without overflow.
