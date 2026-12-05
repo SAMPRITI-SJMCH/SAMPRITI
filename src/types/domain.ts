@@ -99,7 +99,7 @@ export interface SocietyEvent {
   id: string;
   title: string;
   description: string;
-  category: 'journal_release' | 'workshop' | 'editorial_meet' | 'symposium' | 'general';
+  category: string;
   venue: string;
   startAt: string;
   endAt: string;
@@ -232,7 +232,7 @@ export interface SocietyAnnouncement {
   id: string;
   title: string;
   body: string;
-  category: 'general' | 'editorial' | 'event' | 'urgent';
+  category: string;
   eventId?: string;
   pinned: boolean;
   authorUid: string;
@@ -273,10 +273,19 @@ export interface AuditLogEntry {
   actorEmail?: string;
   actorRole: UserRole;
   action: string;
-  targetType: 'member' | 'task' | 'submission' | 'event' | 'credit' | 'announcement' | 'settings' | 'enrollment';
+  targetType: 'member' | 'task' | 'submission' | 'event' | 'credit' | 'announcement' | 'settings' | 'enrollment' | 'config';
   targetId: string;
   details: Record<string, unknown>;
   createdAt: string;
+}
+
+export interface AchievementMilestoneConfig {
+  badgeCode: string;
+  title: string;
+  description: string;
+  minCredits?: number;
+  minCompletedTasks?: number;
+  enabled?: boolean;
 }
 
 export interface CreditPolicySettings {
@@ -286,13 +295,7 @@ export interface CreditPolicySettings {
   defaultHighPriorityCredits: number;
   defaultUrgentPriorityCredits: number;
   deadlineReminderHoursBefore: number;
-  achievementMilestones: Array<{
-    badgeCode: string;
-    title: string;
-    description: string;
-    minCredits?: number;
-    minCompletedTasks?: number;
-  }>;
+  achievementMilestones: AchievementMilestoneConfig[];
   updatedAt?: string;
   updatedByUid?: string;
 }
@@ -311,6 +314,144 @@ export interface PortalConfigSettings {
 export interface BootstrapConfigInfo {
   superAdminEmail?: string;
   claimedByUid?: string;
+  bootstrapLocked?: boolean;
+  transferredFromUid?: string;
   claimedAt?: string;
   updatedAt?: string;
+}
+
+export type SuccessionStatus = 'pending_acceptance' | 'completed' | 'cancelled' | 'expired';
+
+export interface SuperAdminSuccessionRecord {
+  incomingUid: string;
+  incomingEmail: string;
+  outgoingUid: string;
+  demoteOutgoingTo: 'secretary' | 'member' | 'keep';
+  status: SuccessionStatus;
+  nominatedAt: string;
+  expiresAtMs: number;
+  updatedAt?: string;
+  acceptedByUid?: string;
+  acceptedAt?: string;
+  cancelledByUid?: string;
+  cancelledAt?: string;
+}
+
+export interface EventCategoryConfig {
+  id: string;
+  label: string;
+  enabled: boolean;
+  sortOrder: number;
+}
+
+export interface AnnouncementCategoryConfig {
+  id: string;
+  label: string;
+  badgeTone: 'navy' | 'amber' | 'rose' | 'emerald';
+  enabled: boolean;
+  sortOrder: number;
+}
+
+export type PortalModuleKey =
+  | 'dashboard'
+  | 'events'
+  | 'tasks'
+  | 'members'
+  | 'profile'
+  | 'credits'
+  | 'leaderboard'
+  | 'announcements'
+  | 'notifications'
+  | 'admin';
+
+export interface NavigationItemConfig {
+  moduleKey: PortalModuleKey;
+  label: string;
+  route: string;
+  visible: boolean;
+  minTier: UserRole;
+  sortOrder: number;
+}
+
+export interface LeaderboardConfig {
+  enabled: boolean;
+  podiumSize: number;
+  showCompletionRate: boolean;
+  tieBreaker: 'completed_tasks' | 'earliest_joined';
+}
+
+export interface PublishedPortalConfiguration {
+  schemaVersion: number;
+  societyId: string;
+  publishedVersionId: string;
+  publishedVersionNumber: number;
+  publishedAt: string;
+  publishedByUid: string;
+  publishedByName: string;
+  branding: {
+    societyName: string;
+    shortName: string;
+    subtitle: string;
+    institutionName: string;
+    contactEmail: string;
+    websiteUrl: string;
+    logoUrl?: string;
+    faviconUrl?: string;
+    theme: {
+      primaryColor: string;
+      accentColor: string;
+      surfaceColor: string;
+    };
+  };
+  session: {
+    academicCycle: string;
+    registrationMode: 'invite_only' | 'open';
+    allowSelfProfileEdit: boolean;
+    enablePushNotifications: boolean;
+  };
+  taxonomy: {
+    eventCategories: EventCategoryConfig[];
+    announcementCategories: AnnouncementCategoryConfig[];
+    defaultVenues: string[];
+    defaultDesignations: string[];
+  };
+  rolesAndPermissions: {
+    customRoleLabels: Record<UserRole, string>;
+  };
+  workflowAndCredits: {
+    secretaryMaxAwardPerAction: number;
+    deadlineReminderHoursBefore: number;
+    defaultLowPriorityCredits: number;
+    defaultMediumPriorityCredits: number;
+    defaultHighPriorityCredits: number;
+    defaultUrgentPriorityCredits: number;
+    maxAttachmentSizeMb: number;
+    maxAvatarSizeMb: number;
+    leaderboard: LeaderboardConfig;
+    achievementMilestones: AchievementMilestoneConfig[];
+  };
+  navigation: {
+    items: NavigationItemConfig[];
+  };
+}
+
+export interface DraftPortalConfiguration extends PublishedPortalConfiguration {
+  draftRevision: number;
+  baseVersionNumber: number;
+  lastEditedByUid?: string;
+  lastEditedByName?: string;
+  lastEditedAt?: string;
+  dirtySections?: string[];
+}
+
+export interface ConfigurationVersion {
+  id: string;
+  societyId: string;
+  versionNumber: number;
+  changeSummary: string;
+  publishedAt: string;
+  publishedByUid: string;
+  publishedByName: string;
+  rolledBackFromVersionId?: string;
+  snapshot: PublishedPortalConfiguration;
 }

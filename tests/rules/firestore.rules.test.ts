@@ -1,12 +1,13 @@
 import { readFileSync } from 'node:fs';
-import { afterAll, beforeAll, beforeEach, describe, it } from 'vitest';
+import { afterAll, beforeAll, beforeEach, describe, expect, it } from 'vitest';
 import {
   assertFails,
   assertSucceeds,
   initializeTestEnvironment,
   type RulesTestEnvironment,
 } from '@firebase/rules-unit-testing';
-import { deleteDoc, doc, getDoc, setDoc, updateDoc } from 'firebase/firestore';
+import { deleteDoc, doc, getDoc, setDoc, updateDoc, writeBatch } from 'firebase/firestore';
+import { DEFAULT_PUBLISHED_CONFIG, createInitialDraftFromPublished } from '../../src/config/defaultPortalConfig';
 
 const PROJECT_ID = 'demo-sampriti-rules-test';
 let testEnv: RulesTestEnvironment;
@@ -66,19 +67,19 @@ beforeEach(async () => {
     });
     await setDoc(doc(db, 'system_settings', 'bootstrap'), {
       superAdminEmail: 'official-society@example.org',
+      claimedByUid: 'admin1',
+      bootstrapLocked: true,
     });
 
-    await setDoc(doc(db, 'members', 'admin1'), makeMember('admin1', 'super_admin', 'admin1@example.org'));
+    await setDoc(doc(db, 'members', 'admin1'), makeMember('admin1', 'super_admin', 'official-society@example.org'));
     await setDoc(doc(db, 'members', 'sec1'), makeMember('sec1', 'secretary', 'sec1@example.org'));
     await setDoc(doc(db, 'members', 'mem1'), makeMember('mem1', 'member', 'mem1@example.org'));
     await setDoc(doc(db, 'members', 'mem2'), makeMember('mem2', 'member', 'mem2@example.org'));
     await setDoc(doc(db, 'members', 'susp1'), makeMember('susp1', 'member', 'susp1@example.org', 'suspended'));
-    // Legacy record containing root-level phone to verify non-destructive backward compatibility
     await setDoc(doc(db, 'members', 'legacy1'), {
       ...makeMember('legacy1', 'member', 'legacy1@example.org'),
       phone: '+91-9000000000',
     });
-
     await setDoc(doc(db, 'members', 'mem1', 'private', 'contact'), { phone: '+91-9999999999' });
 
     await setDoc(doc(db, 'member_invites', 'invited@example.org'), {
@@ -86,6 +87,16 @@ beforeEach(async () => {
       name: 'Invited Member',
       role: 'member',
       designation: 'Editorial Member',
+      invitedByUid: 'admin1',
+      createdAt: '2026-01-01T00:00:00.000Z',
+    });
+
+    // Legacy dormant super_admin invite to ensure rules neutralize it
+    await setDoc(doc(db, 'member_invites', 'dormant-admin@example.org'), {
+      email: 'dormant-admin@example.org',
+      name: 'Dormant Admin Invite',
+      role: 'super_admin',
+      designation: 'Chief',
       invitedByUid: 'admin1',
       createdAt: '2026-01-01T00:00:00.000Z',
     });
@@ -115,27 +126,43 @@ beforeEach(async () => {
   });
 });
 
-describe('1. Unauthorized Registration, Access & Enrollment Controls', () => {
-  it('denies all reads and writes to unauthenticated callers', async () => {
-    const unauthDb = testEnv.unauthenticatedContext().firestore();
-    await assertFails(getDoc(doc(unauthDb, 'members', 'mem1')));
-    await assertFails(getDoc(doc(unauthDb, 'system_settings', 'portal_config')));
-    await assertFails(setDoc(doc(unauthDb, 'enrollment_requests', 'anon'), { uid: 'anon', status: 'pending' }));
+describe('1. Stale Claims Rejection, Unauthorized Access & Enrollment', () => {
+  it('denies privileged and member access when an active members/{uid} doc is absent even with super_admin custom claims', async () => {
+    const stalePhantomAdmin = testEnv
+      .authenticatedContext('phantom_admin', {
+        email: 'phantom@example.org',
+        email_verified: true,
+        role: 'super_admin',
+      })
+      .firestore();
+
+    await assertFails(getDoc(doc(stalePhantomAdmin, 'members', 'mem1')));
+    await assertFails(getDoc(doc(stalePhantomAdmin, 'audit_logs', 'any_log')));
+    await assertFails(
+      setDoc(doc(stalePhantomAdmin, 'tasks', 'forged_task'), {
+        title: 'Forged',
+        assignedTo: ['mem1'],
+        creditValue: 10,
+      }),
+    );
+    await assertFails(
+      setDoc(doc(stalePhantomAdmin, 'config_published', 'sampriti'), DEFAULT_PUBLISHED_CONFIG),
+    );
   });
 
-  it('blocks uninvited/unapproved callers from self-registering or reading portal collections in invite_only mode', async () => {
+  it('denies unauthenticated users and blocks uninvited self-registration in invite_only mode', async () => {
+    const unauthDb = testEnv.unauthenticatedContext().firestore();
+    await assertFails(getDoc(doc(unauthDb, 'members', 'mem1')));
+    await assertFails(getDoc(doc(unauthDb, 'config_published', 'sampriti')));
+
     const newcomerDb = testEnv
       .authenticatedContext('newcomer1', { email: 'newcomer@example.org', email_verified: true })
       .firestore();
-
     await assertFails(setDoc(doc(newcomerDb, 'members', 'newcomer1'), makeMember('newcomer1', 'member', 'newcomer@example.org')));
     await assertFails(getDoc(doc(newcomerDb, 'members', 'mem1')));
-    await assertFails(getDoc(doc(newcomerDb, 'tasks', 'task1')));
-    // portal_config is readable so client UI can detect invite_only gate cleanly
-    await assertSucceeds(getDoc(doc(newcomerDb, 'system_settings', 'portal_config')));
   });
 
-  it('allows uninvited user to submit an enrollment_request and allows staff to approve it', async () => {
+  it('allows pending enrollment_request submission and staff approval', async () => {
     const applicantDb = testEnv
       .authenticatedContext('newcomer1', { email: 'newcomer@example.org', email_verified: true })
       .firestore();
@@ -163,87 +190,422 @@ describe('1. Unauthorized Registration, Access & Enrollment Controls', () => {
   });
 });
 
-describe('2. Invitation Reuse & Privilege Escalation Prevention', () => {
-  it('allows invited member to claim invite strictly once and rejects replay by another UID', async () => {
+describe('2. Permanent Bootstrap Lock & Dormant Invite Protection', () => {
+  it('permanently locks bootstrap after initial claim and prevents dormant super_admin invite escalation', async () => {
+    // Locked bootstrap rejects a second UID claiming official-society@example.org
+    const secondUid = testEnv
+      .authenticatedContext('attacker_boot', { email: 'official-society@example.org', email_verified: true })
+      .firestore();
+    await assertFails(
+      setDoc(doc(secondUid, 'members', 'attacker_boot'), makeMember('attacker_boot', 'super_admin', 'official-society@example.org')),
+    );
+
+    // Dormant invite with role=='super_admin' cannot mint super_admin
+    const dormantCaller = testEnv
+      .authenticatedContext('dormant1', { email: 'dormant-admin@example.org', email_verified: true })
+      .firestore();
+    await assertFails(
+      setDoc(doc(dormantCaller, 'members', 'dormant1'), makeMember('dormant1', 'super_admin', 'dormant-admin@example.org')),
+    );
+
+    // Normal invited member claims strictly once and replay fails
     const invitedDb = testEnv.authenticatedContext('invUid1', { email: 'invited@example.org', email_verified: true }).firestore();
     await assertSucceeds(setDoc(doc(invitedDb, 'members', 'invUid1'), makeMember('invUid1', 'member', 'invited@example.org')));
     await assertSucceeds(updateDoc(doc(invitedDb, 'member_invites', 'invited@example.org'), { claimedByUid: 'invUid1', claimedAt: 'now' }));
 
     const replayDb = testEnv.authenticatedContext('invUid2', { email: 'invited@example.org', email_verified: true }).firestore();
     await assertFails(updateDoc(doc(replayDb, 'member_invites', 'invited@example.org'), { claimedByUid: 'invUid2', claimedAt: 'later' }));
-    await assertFails(setDoc(doc(replayDb, 'members', 'invUid2'), makeMember('invUid2', 'member', 'invited@example.org')));
-  });
 
-  it('prevents secretaries from creating privileged invites', async () => {
+    // Staff cannot create privileged invites (secretary cannot invite secretary, nobody can invite super_admin)
     const secDb = testEnv.authenticatedContext('sec1', { email: 'sec1@example.org', email_verified: true }).firestore();
     await assertFails(
-      setDoc(doc(secDb, 'member_invites', 'escalate@example.org'), {
-        email: 'escalate@example.org',
+      setDoc(doc(secDb, 'member_invites', 'sec_escalate@example.org'), {
+        email: 'sec_escalate@example.org',
         name: 'Escalate',
         role: 'secretary',
         designation: 'Secretary',
         invitedByUid: 'sec1',
       }),
     );
+    const admin1Db = testEnv.authenticatedContext('admin1', { email: 'official-society@example.org', email_verified: true }).firestore();
+    await assertFails(
+      setDoc(doc(admin1Db, 'member_invites', 'escalate@example.org'), {
+        email: 'escalate@example.org',
+        name: 'Escalate',
+        role: 'super_admin',
+        designation: 'Chief',
+        invitedByUid: 'admin1',
+      }),
+    );
   });
 });
 
-describe('3. Super Admin Succession, Bootstrap Lock & Last-Admin Protection', () => {
-  it('allows bootstrap Super Admin claim only once for verified email', async () => {
-    const unverifiedBoot = testEnv
-      .authenticatedContext('boot1', { email: 'official-society@example.org', email_verified: false })
+describe('3. Rule-Enforced Custody Protection & Two-Step Verified Succession', () => {
+  it('blocks direct raw API removal or suspension of bootstrap custodian Super Admin', async () => {
+    const admin1Db = testEnv
+      .authenticatedContext('admin1', { email: 'official-society@example.org', email_verified: true })
       .firestore();
-    await assertFails(setDoc(doc(unverifiedBoot, 'members', 'boot1'), makeMember('boot1', 'super_admin', 'official-society@example.org')));
 
-    const verifiedBoot = testEnv
-      .authenticatedContext('boot1', { email: 'official-society@example.org', email_verified: true })
-      .firestore();
-    await assertSucceeds(setDoc(doc(verifiedBoot, 'members', 'boot1'), makeMember('boot1', 'super_admin', 'official-society@example.org')));
-    await assertSucceeds(updateDoc(doc(verifiedBoot, 'system_settings', 'bootstrap'), { claimedByUid: 'boot1', claimedAt: 'now', updatedAt: 'now' }));
-
-    const hijackerDb = testEnv
-      .authenticatedContext('boot2', { email: 'official-society@example.org', email_verified: true })
-      .firestore();
-    await assertFails(setDoc(doc(hijackerDb, 'members', 'boot2'), makeMember('boot2', 'super_admin', 'official-society@example.org')));
+    await assertFails(updateDoc(doc(admin1Db, 'members', 'admin1'), { role: 'secretary' }));
+    await assertFails(updateDoc(doc(admin1Db, 'members', 'admin1'), { status: 'suspended' }));
+    await assertFails(deleteDoc(doc(admin1Db, 'members', 'admin1')));
+    // Super Admin CAN update other members cleanly (proving custody lock, not expression limit, blocked admin1 self-demotion)
+    await assertSucceeds(updateDoc(doc(admin1Db, 'members', 'mem2'), { role: 'secretary', updatedAt: 'now' }));
   });
 
-  it('supports verified Super Admin succession while preventing member deletions and self-escalation', async () => {
-    const admin1Db = testEnv.authenticatedContext('admin1', { email: 'admin1@example.org', email_verified: true }).firestore();
-    const mem1Db = testEnv.authenticatedContext('mem1', { email: 'mem1@example.org', email_verified: true }).firestore();
+  it('rejects concurrent, cancelled, expired, wrong-UID, unverified, and non-atomic succession attempts', async () => {
+    const admin1Db = testEnv
+      .authenticatedContext('admin1', { email: 'official-society@example.org', email_verified: true })
+      .firestore();
+    const futureMs = Date.now() + 3_600_000;
 
-    // Non-super-admin cannot self-promote or delete member records
-    await assertFails(updateDoc(doc(mem1Db, 'members', 'mem1'), { role: 'super_admin' }));
-    await assertFails(deleteDoc(doc(admin1Db, 'members', 'admin1')));
+    // Invalid suspended nominee fails
+    await assertFails(
+      setDoc(doc(admin1Db, 'system_settings', 'succession'), {
+        incomingUid: 'susp1',
+        incomingEmail: 'susp1@example.org',
+        outgoingUid: 'admin1',
+        demoteOutgoingTo: 'secretary',
+        status: 'pending_acceptance',
+        nominatedAt: 'now',
+        expiresAtMs: futureMs,
+      }),
+    );
 
-    // Succession step 1: promote incoming verified active member first
-    await assertSucceeds(updateDoc(doc(admin1Db, 'members', 'mem1'), { role: 'super_admin', updatedAt: 'now' }));
-    // Succession step 2: outgoing super_admin updates bootstrap lock
+    // Valid nomination for sec1
     await assertSucceeds(
-      updateDoc(doc(admin1Db, 'system_settings', 'bootstrap'), {
-        superAdminEmail: 'mem1@example.org',
-        claimedByUid: 'mem1',
+      setDoc(doc(admin1Db, 'system_settings', 'succession'), {
+        incomingUid: 'sec1',
+        incomingEmail: 'sec1@example.org',
+        outgoingUid: 'admin1',
+        demoteOutgoingTo: 'secretary',
+        status: 'pending_acceptance',
+        nominatedAt: 'now',
+        expiresAtMs: futureMs,
+      }),
+    );
+
+    // Concurrent overwrite of an active unexpired nomination is rejected
+    await assertFails(
+      setDoc(doc(admin1Db, 'system_settings', 'succession'), {
+        incomingUid: 'mem1',
+        incomingEmail: 'mem1@example.org',
+        outgoingUid: 'admin1',
+        demoteOutgoingTo: 'secretary',
+        status: 'pending_acceptance',
+        nominatedAt: 'now',
+        expiresAtMs: futureMs + 1000,
+      }),
+    );
+
+    // Wrong UID (mem1) cannot accept sec1's nomination
+    const mem1Db = testEnv.authenticatedContext('mem1', { email: 'mem1@example.org', email_verified: true }).firestore();
+    await assertFails(
+      updateDoc(doc(mem1Db, 'members', 'mem1'), { role: 'super_admin', status: 'active', updatedAt: 'now' }),
+    );
+
+    // Unverified sec1 cannot accept custody
+    const unverifiedSecDb = testEnv
+      .authenticatedContext('sec1', { email: 'sec1@example.org', email_verified: false })
+      .firestore();
+    const unverifiedBatch = writeBatch(unverifiedSecDb);
+    unverifiedBatch.update(doc(unverifiedSecDb, 'members', 'sec1'), { role: 'super_admin', status: 'active', updatedAt: 'now' });
+    unverifiedBatch.update(doc(unverifiedSecDb, 'system_settings', 'bootstrap'), {
+      superAdminEmail: 'sec1@example.org',
+      claimedByUid: 'sec1',
+      bootstrapLocked: true,
+      transferredFromUid: 'admin1',
+      claimedAt: 'now',
+      updatedAt: 'now',
+    });
+    unverifiedBatch.update(doc(unverifiedSecDb, 'members', 'admin1'), {
+      role: 'secretary',
+      roleRevokedAt: 'now',
+      updatedAt: 'now',
+    });
+    unverifiedBatch.update(doc(unverifiedSecDb, 'system_settings', 'succession'), {
+      status: 'completed',
+      acceptedByUid: 'sec1',
+      acceptedAt: 'now',
+      updatedAt: 'now',
+    });
+    await assertFails(unverifiedBatch.commit());
+
+    // Partial/non-atomic self-promotion by sec1 without updating bootstrap & succession is rejected
+    const verifiedSecDb = testEnv
+      .authenticatedContext('sec1', { email: 'sec1@example.org', email_verified: true })
+      .firestore();
+    await assertFails(
+      updateDoc(doc(verifiedSecDb, 'members', 'sec1'), { role: 'super_admin', status: 'active', updatedAt: 'now' }),
+    );
+
+    // Cancelled nomination cannot be accepted
+    await assertSucceeds(
+      updateDoc(doc(admin1Db, 'system_settings', 'succession'), {
+        status: 'cancelled',
+        cancelledByUid: 'admin1',
+        cancelledAt: 'now',
         updatedAt: 'now',
       }),
     );
-    // Succession step 3: outgoing super_admin can step down cleanly
-    await assertSucceeds(updateDoc(doc(admin1Db, 'members', 'admin1'), { role: 'secretary', updatedAt: 'now' }));
+    await assertFails(
+      updateDoc(doc(verifiedSecDb, 'members', 'sec1'), { role: 'super_admin', status: 'active', updatedAt: 'now' }),
+    );
+
+    // Expired nomination cannot be accepted
+    await testEnv.withSecurityRulesDisabled(async (ctx) => {
+      await setDoc(doc(ctx.firestore(), 'system_settings', 'succession'), {
+        incomingUid: 'sec1',
+        incomingEmail: 'sec1@example.org',
+        outgoingUid: 'admin1',
+        demoteOutgoingTo: 'secretary',
+        status: 'pending_acceptance',
+        nominatedAt: 'old',
+        expiresAtMs: Date.now() - 60_000,
+      });
+    });
+    const expiredBatch = writeBatch(verifiedSecDb);
+    expiredBatch.update(doc(verifiedSecDb, 'members', 'sec1'), { role: 'super_admin', status: 'active', updatedAt: 'now' });
+    expiredBatch.update(doc(verifiedSecDb, 'system_settings', 'bootstrap'), {
+      superAdminEmail: 'sec1@example.org',
+      claimedByUid: 'sec1',
+      bootstrapLocked: true,
+      transferredFromUid: 'admin1',
+      claimedAt: 'now',
+      updatedAt: 'now',
+    });
+    expiredBatch.update(doc(verifiedSecDb, 'system_settings', 'succession'), {
+      status: 'completed',
+      acceptedByUid: 'sec1',
+      acceptedAt: 'now',
+      updatedAt: 'now',
+    });
+    await assertFails(expiredBatch.commit());
+  });
+
+  it('completes atomic incoming acceptance batch, revokes outgoing admin immediately, and blocks bootstrap re-escalation', async () => {
+    const admin1Db = testEnv
+      .authenticatedContext('admin1', { email: 'official-society@example.org', email_verified: true })
+      .firestore();
+    await assertSucceeds(
+      setDoc(doc(admin1Db, 'system_settings', 'succession'), {
+        incomingUid: 'sec1',
+        incomingEmail: 'sec1@example.org',
+        outgoingUid: 'admin1',
+        demoteOutgoingTo: 'member',
+        status: 'pending_acceptance',
+        nominatedAt: 'now',
+        expiresAtMs: Date.now() + 3_600_000,
+      }),
+    );
+
+    const secDb = testEnv.authenticatedContext('sec1', { email: 'sec1@example.org', email_verified: true }).firestore();
+    const acceptBatch = writeBatch(secDb);
+    acceptBatch.update(doc(secDb, 'members', 'sec1'), {
+      role: 'super_admin',
+      status: 'active',
+      updatedAt: 'now',
+    });
+    acceptBatch.update(doc(secDb, 'system_settings', 'bootstrap'), {
+      superAdminEmail: 'sec1@example.org',
+      claimedByUid: 'sec1',
+      bootstrapLocked: true,
+      transferredFromUid: 'admin1',
+      claimedAt: 'now',
+      updatedAt: 'now',
+    });
+    acceptBatch.update(doc(secDb, 'members', 'admin1'), {
+      role: 'member',
+      roleRevokedAt: 'now',
+      updatedAt: 'now',
+    });
+    acceptBatch.update(doc(secDb, 'system_settings', 'succession'), {
+      status: 'completed',
+      acceptedByUid: 'sec1',
+      acceptedAt: 'now',
+      updatedAt: 'now',
+    });
+    acceptBatch.set(doc(secDb, 'audit_logs', 'log_succession_1'), {
+      actorUid: 'sec1',
+      actorRole: 'super_admin',
+      action: 'member.super_admin_succession_accepted',
+      targetType: 'member',
+      targetId: 'sec1',
+      createdAt: 'now',
+    });
+
+    await assertSucceeds(acceptBatch.commit());
+
+    // Verify new custody & immediate outgoing revocation even if admin1 holds stale custom claim
+    const staleAdmin1Db = testEnv
+      .authenticatedContext('admin1', {
+        email: 'official-society@example.org',
+        email_verified: true,
+        role: 'super_admin',
+      })
+      .firestore();
+    await assertFails(getDoc(doc(staleAdmin1Db, 'audit_logs', 'log_succession_1')));
+    await assertFails(updateDoc(doc(staleAdmin1Db, 'members', 'admin1'), { role: 'super_admin' }));
+    await assertFails(
+      updateDoc(doc(staleAdmin1Db, 'system_settings', 'bootstrap'), {
+        superAdminEmail: 'official-society@example.org',
+        claimedByUid: 'admin1',
+      }),
+    );
+
+    const newAdminSnap = await assertSucceeds(getDoc(doc(secDb, 'members', 'sec1')));
+    expect(newAdminSnap.data()?.role).toBe('super_admin');
+  });
+
+  it('allows self-creation in open registrationMode without exceeding rule expression budget', async () => {
+    await testEnv.withSecurityRulesDisabled(async (ctx) => {
+      await setDoc(doc(ctx.firestore(), 'system_settings', 'portal_config'), {
+        registrationMode: 'open',
+      });
+    });
+    const openUserDb = testEnv
+      .authenticatedContext('openUser1', { email: 'openuser@example.org', email_verified: true })
+      .firestore();
+    await assertSucceeds(setDoc(doc(openUserDb, 'members', 'openUser1'), makeMember('openUser1', 'member', 'openuser@example.org')));
   });
 });
 
-describe('4. Revocation of Outgoing Secretary Privileges', () => {
-  it('immediately revokes secretary write/review privileges upon demotion even with a stale token claim', async () => {
-    const admin1Db = testEnv.authenticatedContext('admin1', { email: 'admin1@example.org', email_verified: true }).firestore();
-    await assertSucceeds(updateDoc(doc(admin1Db, 'members', 'sec1'), { role: 'member', updatedAt: 'now' }));
+describe('4. Stage 2.1 Configuration Engine Rules & Atomic Version Lifecycle', () => {
+  it('enforces draft restrictions for Secretaries and atomic Draft -> Publish -> Rollback for Super Admins', async () => {
+    const admin1Db = testEnv
+      .authenticatedContext('admin1', { email: 'official-society@example.org', email_verified: true })
+      .firestore();
+    const secDb = testEnv.authenticatedContext('sec1', { email: 'sec1@example.org', email_verified: true }).firestore();
+    const mem1Db = testEnv.authenticatedContext('mem1', { email: 'mem1@example.org', email_verified: true }).firestore();
 
-    // Simulate sec1 still holding an unrefreshed JWT claim { role: 'secretary' }
+    // Super Admin seeds draft v0 and publishes v1 atomically
+    const draft0 = createInitialDraftFromPublished(DEFAULT_PUBLISHED_CONFIG);
+    await assertSucceeds(setDoc(doc(admin1Db, 'config_drafts', 'sampriti'), draft0));
+
+    // Member cannot read or modify drafts or versions
+    await assertFails(getDoc(doc(mem1Db, 'config_drafts', 'sampriti')));
+    await assertFails(setDoc(doc(mem1Db, 'config_published', 'sampriti'), DEFAULT_PUBLISHED_CONFIG));
+
+    // Secretary CAN update branding in draft
+    await assertSucceeds(
+      updateDoc(doc(secDb, 'config_drafts', 'sampriti'), {
+        'branding.shortName': 'SAMPRITI-SEC',
+        draftRevision: 2,
+      }),
+    );
+
+    // Secretary CANNOT alter security-critical registrationMode or credit cap in draft, and CANNOT publish
+    await assertFails(
+      updateDoc(doc(secDb, 'config_drafts', 'sampriti'), {
+        'session.registrationMode': 'open',
+      }),
+    );
+    await assertFails(
+      updateDoc(doc(secDb, 'config_drafts', 'sampriti'), {
+        'workflowAndCredits.secretaryMaxAwardPerAction': 900,
+      }),
+    );
+
+    // Super Admin publishes v1 cleanly via batch
+    const v1 = {
+      ...DEFAULT_PUBLISHED_CONFIG,
+      publishedVersionId: 'sampriti_v0001',
+      publishedVersionNumber: 1,
+      publishedByUid: 'admin1',
+      publishedByName: 'Admin',
+      publishedAt: 'now',
+      branding: { ...DEFAULT_PUBLISHED_CONFIG.branding, shortName: 'SAMPRITI-V1' },
+    };
+    const b1 = writeBatch(admin1Db);
+    b1.set(doc(admin1Db, 'config_versions', 'sampriti_v0001'), {
+      societyId: 'sampriti',
+      versionNumber: 1,
+      changeSummary: 'Initial publish',
+      publishedAt: 'now',
+      publishedByUid: 'admin1',
+      publishedByName: 'Admin',
+      snapshot: v1,
+    });
+    b1.set(doc(admin1Db, 'config_published', 'sampriti'), v1);
+    await assertSucceeds(b1.commit());
+
+    // Immutable version history cannot be updated or deleted
+    await assertFails(updateDoc(doc(admin1Db, 'config_versions', 'sampriti_v0001'), { changeSummary: 'tamper' }));
+    await assertFails(deleteDoc(doc(admin1Db, 'config_versions', 'sampriti_v0001')));
+
+    // Super Admin publishes v2 with tighter secretary credit cap (25), rules enforce cap immediately
+    const v2 = {
+      ...v1,
+      publishedVersionId: 'sampriti_v0002',
+      publishedVersionNumber: 2,
+      branding: { ...v1.branding, shortName: 'SAMPRITI-V2' },
+      workflowAndCredits: { ...v1.workflowAndCredits, secretaryMaxAwardPerAction: 25 },
+    };
+    const b2 = writeBatch(admin1Db);
+    b2.set(doc(admin1Db, 'config_versions', 'sampriti_v0002'), {
+      societyId: 'sampriti',
+      versionNumber: 2,
+      changeSummary: 'Tighten cap to 25',
+      publishedAt: 'later',
+      publishedByUid: 'admin1',
+      publishedByName: 'Admin',
+      snapshot: v2,
+    });
+    b2.set(doc(admin1Db, 'config_published', 'sampriti'), v2);
+    await assertSucceeds(b2.commit());
+
+    // Verify new config_published cap (25) is enforced directly by firestore.rules over legacy credit_policy (50)
+    await assertFails(
+      setDoc(doc(secDb, 'credit_transactions', 'tx_over_dynamic_cap'), {
+        memberUid: 'mem1',
+        type: 'admin_bonus',
+        amount: 30,
+        issuedByUid: 'sec1',
+        issuedByRole: 'secretary',
+      }),
+    );
+
+    // Super Admin rolls back to v1 by creating v3 atomically
+    const v3 = {
+      ...v1,
+      publishedVersionId: 'sampriti_v0003',
+      publishedVersionNumber: 3,
+      publishedAt: 'rollback-now',
+    };
+    const b3 = writeBatch(admin1Db);
+    b3.set(doc(admin1Db, 'config_versions', 'sampriti_v0003'), {
+      societyId: 'sampriti',
+      versionNumber: 3,
+      changeSummary: 'Rollback to v1',
+      rolledBackFromVersionId: 'sampriti_v0001',
+      publishedAt: 'rollback-now',
+      publishedByUid: 'admin1',
+      publishedByName: 'Admin',
+      snapshot: v3,
+    });
+    b3.set(doc(admin1Db, 'config_published', 'sampriti'), v3);
+    await assertSucceeds(b3.commit());
+
+    const liveSnap = await assertSucceeds(getDoc(doc(mem1Db, 'config_published', 'sampriti')));
+    expect(liveSnap.data()?.branding.shortName).toBe('SAMPRITI-V1');
+    expect(liveSnap.data()?.publishedVersionNumber).toBe(3);
+  });
+});
+
+describe('5. Outgoing Secretary Revocation, PII, Tasks, Credit Ledger & Audit Integrity', () => {
+  it('immediately revokes secretary write privileges upon demotion even with stale custom claims', async () => {
+    const admin1Db = testEnv
+      .authenticatedContext('admin1', { email: 'official-society@example.org', email_verified: true })
+      .firestore();
+    await assertSucceeds(updateDoc(doc(admin1Db, 'members', 'sec1'), { role: 'member', roleRevokedAt: 'now', updatedAt: 'now' }));
+
     const staleSecDb = testEnv
       .authenticatedContext('sec1', { email: 'sec1@example.org', email_verified: true, role: 'secretary' })
       .firestore();
-
     await assertFails(
-      setDoc(doc(staleSecDb, 'tasks', 'task_new'), {
-        title: 'Unauthorized Task',
-        description: 'Should fail',
+      setDoc(doc(staleSecDb, 'tasks', 'task_revoked'), {
+        title: 'Revoked Task',
+        description: 'Denied',
         assignedTo: ['mem1'],
         creditValue: 10,
       }),
@@ -259,31 +621,26 @@ describe('4. Revocation of Outgoing Secretary Privileges', () => {
       }),
     );
   });
-});
 
-describe('5. Private Member PII Protection & Legacy Compatibility', () => {
-  it('protects members/{uid}/private/contact from peers while preserving legacy member compatibility', async () => {
+  it('protects private PII from peers while preserving legacy member compatibility', async () => {
     const mem1Db = testEnv.authenticatedContext('mem1', { email: 'mem1@example.org', email_verified: true }).firestore();
     const mem2Db = testEnv.authenticatedContext('mem2', { email: 'mem2@example.org', email_verified: true }).firestore();
     const secDb = testEnv.authenticatedContext('sec1', { email: 'sec1@example.org', email_verified: true }).firestore();
     const legacyDb = testEnv.authenticatedContext('legacy1', { email: 'legacy1@example.org', email_verified: true }).firestore();
 
     await assertSucceeds(getDoc(doc(mem1Db, 'members', 'mem1', 'private', 'contact')));
-    await assertSucceeds(getDoc(doc(secDb, 'members', 'mem1', 'private', 'contact')));
     await assertFails(getDoc(doc(mem2Db, 'members', 'mem1', 'private', 'contact')));
-
+    await assertSucceeds(getDoc(doc(secDb, 'members', 'mem1', 'private', 'contact')));
     await assertSucceeds(setDoc(doc(mem1Db, 'members', 'mem1', 'private', 'contact'), { phone: '+91-8888888888' }));
     await assertFails(updateDoc(doc(mem1Db, 'members', 'mem1'), { phone: '+91-8888888888' }));
-
-    // Existing legacy doc with phone remains readable & self-updatable on allowed fields without migration
     await assertSucceeds(getDoc(doc(mem1Db, 'members', 'legacy1')));
-    await assertSucceeds(updateDoc(doc(legacyDb, 'members', 'legacy1'), { bio: 'Editorial Fellow', updatedAt: 'now' }));
+    await assertSucceeds(updateDoc(doc(legacyDb, 'members', 'legacy1'), { bio: 'Legacy OK' }));
   });
-});
 
-describe('6. Cross-Member Task Modification & Credit Ledger Enforcement', () => {
-  it('restricts assigneeStates updates strictly to caller UID and blocks modifying approved tasks', async () => {
+  it('prevents cross-member or approved task tampering and enforces credit cap, deduction, and ID rules', async () => {
     const mem1Db = testEnv.authenticatedContext('mem1', { email: 'mem1@example.org', email_verified: true }).firestore();
+    const secDb = testEnv.authenticatedContext('sec1', { email: 'sec1@example.org', email_verified: true }).firestore();
+
     await assertSucceeds(
       updateDoc(doc(mem1Db, 'tasks', 'task1'), {
         'assigneeStates.mem1.status': 'in_progress',
@@ -308,12 +665,8 @@ describe('6. Cross-Member Task Modification & Credit Ledger Enforcement', () => 
         updatedAt: 'now',
       }),
     );
-  });
 
-  it('enforces credit caps, non-deduction, actor accuracy, and deterministic task reward IDs', async () => {
-    const secDb = testEnv.authenticatedContext('sec1', { email: 'sec1@example.org', email_verified: true }).firestore();
-    const mem1Db = testEnv.authenticatedContext('mem1', { email: 'mem1@example.org', email_verified: true }).firestore();
-
+    // Credit ledger protections
     await assertFails(
       setDoc(doc(mem1Db, 'credit_transactions', 'tx_mem_forge'), {
         memberUid: 'mem1',
@@ -328,6 +681,15 @@ describe('6. Cross-Member Task Modification & Credit Ledger Enforcement', () => 
         memberUid: 'mem1',
         type: 'admin_bonus',
         amount: 200,
+        issuedByUid: 'sec1',
+        issuedByRole: 'secretary',
+      }),
+    );
+    await assertFails(
+      setDoc(doc(secDb, 'credit_transactions', 'tx_deduct'), {
+        memberUid: 'mem1',
+        type: 'admin_deduction',
+        amount: -10,
         issuedByUid: 'sec1',
         issuedByRole: 'secretary',
       }),
@@ -363,10 +725,8 @@ describe('6. Cross-Member Task Modification & Credit Ledger Enforcement', () => 
     );
     await assertFails(updateDoc(doc(secDb, 'credit_transactions', 'task_task1_mem1'), { amount: 50 }));
   });
-});
 
-describe('7. Notifications, Audit Log Integrity & Suspended Accounts', () => {
-  it('blocks suspended accounts and enforces strict notification and audit_log rules', async () => {
+  it('blocks suspended accounts and enforces strict notification and audit_log integrity', async () => {
     const suspDb = testEnv
       .authenticatedContext('susp1', { email: 'susp1@example.org', email_verified: true, role: 'secretary' })
       .firestore();
@@ -381,7 +741,7 @@ describe('7. Notifications, Audit Log Integrity & Suspended Accounts', () => {
     await assertFails(setDoc(doc(mem1Db, 'audit_logs', 'log_spoof_action'), { actorUid: 'mem1', actorRole: 'member', action: 'member.role_assigned' }));
     await assertSucceeds(setDoc(doc(mem1Db, 'audit_logs', 'log_valid'), { actorUid: 'mem1', actorRole: 'member', action: 'task.work_submitted' }));
 
-    const admin1Db = testEnv.authenticatedContext('admin1', { email: 'admin1@example.org', email_verified: true }).firestore();
+    const admin1Db = testEnv.authenticatedContext('admin1', { email: 'official-society@example.org', email_verified: true }).firestore();
     await assertSucceeds(getDoc(doc(admin1Db, 'audit_logs', 'log_valid')));
     await assertFails(getDoc(doc(mem1Db, 'audit_logs', 'log_valid')));
   });

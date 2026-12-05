@@ -15,22 +15,15 @@ service firebase.storage {
       return firestore.get(/databases/(default)/documents/members/$(uid)).data;
     }
 
-    function roleClaim() {
-      return isSignedIn()
-        && ('role' in request.auth.token)
-        && request.auth.token.role in ['super_admin', 'secretary', 'member']
-        ? request.auth.token.role
-        : null;
-    }
-
+    // Strict active membership authorization: never trust stale Auth custom claims when
+    // the Firestore members/{uid} document is absent, suspended, or demoted.
     function effectiveRole() {
-      return !isSignedIn()
-        ? null
-        : memberExists(request.auth.uid)
-          ? (memberData(request.auth.uid).status == 'active'
-              ? memberData(request.auth.uid).role
-              : null)
-          : roleClaim();
+      return isSignedIn()
+        && memberExists(request.auth.uid)
+        && memberData(request.auth.uid).status == 'active'
+        && memberData(request.auth.uid).role in ['super_admin', 'secretary', 'member']
+          ? memberData(request.auth.uid).role
+          : null;
     }
 
     function isSuperAdmin() {

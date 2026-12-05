@@ -14,6 +14,7 @@ import type {
   BootstrapConfigInfo,
   CreditPolicySettings,
   PortalConfigSettings,
+  SuperAdminSuccessionRecord,
 } from '@/types/domain';
 
 export const DEFAULT_CREDIT_POLICY: CreditPolicySettings = {
@@ -144,8 +145,43 @@ export function subscribeBootstrapInfo(
       onData({
         superAdminEmail: data.superAdminEmail ? String(data.superAdminEmail) : undefined,
         claimedByUid: data.claimedByUid ? String(data.claimedByUid) : undefined,
+        bootstrapLocked: Boolean(data.bootstrapLocked),
+        transferredFromUid: data.transferredFromUid ? String(data.transferredFromUid) : undefined,
         claimedAt: data.claimedAt ? toIsoString(data.claimedAt) : undefined,
         updatedAt: data.updatedAt ? toIsoString(data.updatedAt) : undefined,
+      });
+    },
+    (err) => onError?.(err),
+  );
+}
+
+export function subscribeSuccessionRecord(
+  onData: (record: SuperAdminSuccessionRecord | null) => void,
+  onError?: (err: Error) => void,
+): Unsubscribe {
+  const { db } = getFirebaseClient();
+  return onSnapshot(
+    doc(db, COLLECTIONS.SYSTEM_SETTINGS, 'succession'),
+    (snap) => {
+      if (!snap.exists()) {
+        onData(null);
+        return;
+      }
+      const data = snap.data() as Record<string, unknown>;
+      onData({
+        incomingUid: String(data.incomingUid || ''),
+        incomingEmail: String(data.incomingEmail || ''),
+        outgoingUid: String(data.outgoingUid || ''),
+        demoteOutgoingTo:
+          (data.demoteOutgoingTo as SuperAdminSuccessionRecord['demoteOutgoingTo']) || 'keep',
+        status: (data.status as SuperAdminSuccessionRecord['status']) || 'cancelled',
+        nominatedAt: toIsoString(data.nominatedAt),
+        expiresAtMs: Number(data.expiresAtMs || 0),
+        updatedAt: data.updatedAt ? toIsoString(data.updatedAt) : undefined,
+        acceptedByUid: data.acceptedByUid ? String(data.acceptedByUid) : undefined,
+        acceptedAt: data.acceptedAt ? toIsoString(data.acceptedAt) : undefined,
+        cancelledByUid: data.cancelledByUid ? String(data.cancelledByUid) : undefined,
+        cancelledAt: data.cancelledAt ? toIsoString(data.cancelledAt) : undefined,
       });
     },
     (err) => onError?.(err),

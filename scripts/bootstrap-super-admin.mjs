@@ -102,6 +102,7 @@ async function run() {
     {
       superAdminEmail: (user.email || args.email).trim().toLowerCase(),
       claimedByUid: user.uid,
+      bootstrapLocked: true,
       claimedAt: now,
       updatedAt: now,
     },

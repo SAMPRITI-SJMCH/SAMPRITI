@@ -17,16 +17,29 @@ import {
   X,
 } from 'lucide-react';
 import { useAuth } from '@/contexts/AuthContext';
+import { useConfiguration } from '@/contexts/ConfigurationContext';
 import { usePortalData } from '@/contexts/PortalDataContext';
 import { MemberAvatar, RoleBadge } from '@/components/ui/Badges';
+import type { PortalModuleKey, UserRole } from '@/types/domain';
 
-interface NavItem {
-  to: string;
-  label: string;
-  icon: React.ReactNode;
-  badge?: number;
-  roles?: Array<'super_admin' | 'secretary' | 'member'>;
-}
+const MODULE_ICONS: Record<PortalModuleKey, React.ReactNode> = {
+  dashboard: <LayoutDashboard className="h-4 w-4" />,
+  events: <CalendarDays className="h-4 w-4" />,
+  tasks: <CheckSquare className="h-4 w-4" />,
+  members: <Users className="h-4 w-4" />,
+  profile: <UserCircle className="h-4 w-4" />,
+  credits: <Award className="h-4 w-4" />,
+  leaderboard: <Trophy className="h-4 w-4" />,
+  announcements: <Megaphone className="h-4 w-4" />,
+  notifications: <Bell className="h-4 w-4" />,
+  admin: <Settings className="h-4 w-4" />,
+};
+
+const TIER_RANK: Record<UserRole, number> = {
+  member: 1,
+  secretary: 2,
+  super_admin: 3,
+};
 
 export const PortalShell: React.FC<{ children: React.ReactNode }> = ({ children }) => {
   const {
@@ -38,51 +51,46 @@ export const PortalShell: React.FC<{ children: React.ReactNode }> = ({ children 
     signOut,
   } = useAuth();
   const { unreadNotificationsCount, portalConfig, dataErrors } = usePortalData();
+  const { config, isPreviewingDraft, setPreviewMode } = useConfiguration();
   const [mobileOpen, setMobileOpen] = useState(false);
   const [verifyMsg, setVerifyMsg] = useState<string | null>(null);
   const navigate = useNavigate();
 
-  const navItems: NavItem[] = [
-    { to: '/', label: 'Dashboard', icon: <LayoutDashboard className="h-4 w-4" /> },
-    { to: '/events', label: 'Events & Activities', icon: <CalendarDays className="h-4 w-4" /> },
-    { to: '/tasks', label: 'Task Management', icon: <CheckSquare className="h-4 w-4" /> },
-    { to: '/members', label: 'Member Directory', icon: <Users className="h-4 w-4" /> },
-    {
-      to: `/members/${profile?.uid || ''}`,
-      label: 'My Profile',
-      icon: <UserCircle className="h-4 w-4" />,
-    },
-    { to: '/credits', label: 'Performance & Credits', icon: <Award className="h-4 w-4" /> },
-    { to: '/leaderboard', label: 'Leaderboard', icon: <Trophy className="h-4 w-4" /> },
-    { to: '/announcements', label: 'Announcements', icon: <Megaphone className="h-4 w-4" /> },
-    {
-      to: '/notifications',
-      label: 'Notifications',
-      icon: <Bell className="h-4 w-4" />,
-      badge: unreadNotificationsCount,
-    },
-    {
-      to: '/admin',
-      label: 'Admin & Settings',
-      icon: <Settings className="h-4 w-4" />,
-      roles: ['super_admin', 'secretary'],
-    },
-  ];
-
-  const visibleNav = navItems.filter(
-    (item) => !item.roles || item.roles.includes(effectiveRole),
-  );
+  const visibleNav = [...config.navigation.items]
+    .sort((a, b) => a.sortOrder - b.sortOrder)
+    .filter((item) => item.visible && TIER_RANK[effectiveRole] >= TIER_RANK[item.minTier])
+    .map((item) => ({
+      to: item.route.replace('__self__', profile?.uid || ''),
+      label: item.label,
+      icon: MODULE_ICONS[item.moduleKey],
+      badge: item.moduleKey === 'notifications' ? unreadNotificationsCount : undefined,
+      moduleKey: item.moduleKey,
+    }));
 
   const SidebarContent = () => (
-    <div className="flex h-full flex-col bg-navy-900 text-beige-100">
+    <div
+      className="flex h-full flex-col text-beige-100"
+      style={{ backgroundColor: config.branding.theme.primaryColor || '#102542' }}
+    >
       {/* Masthead */}
       <div className="border-b border-navy-800 px-5 py-5">
-        <div className="flex items-center justify-between">
-          <div>
-            <p className="font-serif text-2xl font-bold tracking-wide text-white">SAMPRITI</p>
-            <p className="text-[11px] font-medium uppercase tracking-widest text-beige-300">
-              Journal Society • SJMCH Puri
-            </p>
+        <div className="flex items-center justify-between gap-2">
+          <div className="flex items-center gap-2.5 min-w-0">
+            {config.branding.logoUrl && (
+              <img
+                src={config.branding.logoUrl}
+                alt={config.branding.shortName || config.branding.societyName}
+                className="h-9 w-9 rounded-lg object-cover border border-beige-300/30 bg-white/10 shrink-0"
+              />
+            )}
+            <div className="min-w-0">
+              <p className="font-serif text-2xl font-bold tracking-wide text-white truncate">
+                {config.branding.shortName || config.branding.societyName}
+              </p>
+              <p className="text-[11px] font-medium uppercase tracking-widest text-beige-300 truncate">
+                {config.branding.subtitle}
+              </p>
+            </div>
           </div>
           <button
             type="button"
@@ -93,7 +101,7 @@ export const PortalShell: React.FC<{ children: React.ReactNode }> = ({ children 
           </button>
         </div>
         <div className="mt-3 flex items-center justify-between rounded-lg bg-navy-800/80 px-3 py-1.5 text-[11px] text-beige-200">
-          <span>Cycle: {portalConfig.academicCycle}</span>
+          <span>Cycle: {config.session.academicCycle}</span>
           <Shield className="h-3.5 w-3.5 text-beige-300" />
         </div>
       </div>
@@ -219,6 +227,29 @@ export const PortalShell: React.FC<{ children: React.ReactNode }> = ({ children 
               </button>
             </div>
           </div>
+          {isPreviewingDraft && (
+            <div className="border-t border-amber-300 bg-amber-100 px-4 py-2 text-xs text-amber-950 sm:px-8 flex flex-wrap items-center justify-between gap-2">
+              <span className="font-semibold">
+                Isolated Live Draft Preview Active — changes are visible only in your browser session until published.
+              </span>
+              <div className="flex items-center gap-2">
+                <button
+                  type="button"
+                  onClick={() => navigate('/admin')}
+                  className="btn-secondary py-1 px-2.5 text-xs"
+                >
+                  Open Studio
+                </button>
+                <button
+                  type="button"
+                  onClick={() => setPreviewMode(false)}
+                  className="btn-primary py-1 px-2.5 text-xs"
+                >
+                  Exit Preview
+                </button>
+              </div>
+            </div>
+          )}
           {pendingVerifiedRole && (
             <div className="border-t border-beige-300 bg-beige-100 px-4 py-2.5 text-xs text-navy-900 sm:px-8 flex flex-wrap items-center justify-between gap-2">
               <span>

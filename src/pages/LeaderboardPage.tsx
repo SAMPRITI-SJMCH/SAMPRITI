@@ -2,12 +2,15 @@ import React, { useMemo } from 'react';
 import { Link } from 'react-router-dom';
 import { Trophy } from 'lucide-react';
 import { useAuth } from '@/contexts/AuthContext';
+import { useConfiguration } from '@/contexts/ConfigurationContext';
 import { usePortalData } from '@/contexts/PortalDataContext';
 import { MemberAvatar, RoleBadge } from '@/components/ui/Badges';
 
 export const LeaderboardPage: React.FC = () => {
   const { identity } = useAuth();
   const { members } = usePortalData();
+  const { config } = useConfiguration();
+  const lbConfig = config.workflowAndCredits.leaderboard;
 
   const ranked = useMemo(
     () =>
@@ -17,12 +20,27 @@ export const LeaderboardPage: React.FC = () => {
           if (b.stats.totalCredits !== a.stats.totalCredits) {
             return b.stats.totalCredits - a.stats.totalCredits;
           }
+          if (lbConfig.tieBreaker === 'earliest_joined') {
+            return new Date(a.joinedAt).getTime() - new Date(b.joinedAt).getTime();
+          }
           return b.stats.completedTasks - a.stats.completedTasks;
         }),
-    [members],
+    [members, lbConfig.tieBreaker],
   );
 
-  const topThree = ranked.slice(0, 3);
+  if (!lbConfig.enabled) {
+    return (
+      <div className="portal-card p-10 text-center space-y-2">
+        <Trophy className="mx-auto h-8 w-8 text-navy-400" />
+        <h1 className="font-serif text-2xl font-bold text-navy-900">Leaderboard Paused</h1>
+        <p className="text-sm text-slate-600">
+          Public ranking display is currently hidden in the portal configuration.
+        </p>
+      </div>
+    );
+  }
+
+  const topPodium = ranked.slice(0, lbConfig.podiumSize);
 
   return (
     <div className="space-y-6">
@@ -33,10 +51,10 @@ export const LeaderboardPage: React.FC = () => {
         </p>
       </div>
 
-      {/* Top 3 Podium */}
-      {topThree.length > 0 && (
+      {/* Top Podium */}
+      {topPodium.length > 0 && (
         <div className="grid grid-cols-1 md:grid-cols-3 gap-5">
-          {topThree.map((m, idx) => (
+          {topPodium.map((m, idx) => (
             <Link
               key={m.uid}
               to={`/members/${m.uid}`}
@@ -71,7 +89,8 @@ export const LeaderboardPage: React.FC = () => {
               </div>
 
               <div className={`mt-4 text-xs ${idx === 0 ? 'text-navy-100' : 'text-slate-600'}`}>
-                {m.stats.completedTasks} tasks approved • {m.stats.completionRate}% completion rate
+                {m.stats.completedTasks} tasks approved
+                {lbConfig.showCompletionRate ? ` • ${m.stats.completionRate}% completion rate` : ''}
               </div>
             </Link>
           ))}

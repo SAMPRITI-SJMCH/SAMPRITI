@@ -25,18 +25,18 @@ service cloud.firestore {
       return get(/databases/$(database)/documents/members/$(uid)).data;
     }
 
-    // Firestore members/{uid} status & role are authoritative when the document exists so demotions
-    // and suspensions take effect immediately on Spark, falling back to token claims only if absent.
+    function activeRoleFromData(data) {
+      return data.status == 'active' && data.role in ['super_admin', 'secretary', 'member']
+        ? data.role
+        : null;
+    }
+
+    // Strict active membership authorization: requires an active members/{uid} document.
+    // Never trusts stale Firebase Auth custom claims when a membership doc is absent, suspended, or demoted.
     function effectiveRole() {
-      return !isSignedIn()
-        ? null
-        : memberDocExists(request.auth.uid)
-          ? (memberDocData(request.auth.uid).status == 'active'
-              ? memberDocData(request.auth.uid).role
-              : null)
-          : (('role' in request.auth.token) && request.auth.token.role in ['super_admin', 'secretary', 'member']
-              ? request.auth.token.role
-              : null);
+      return isSignedIn() && memberDocExists(request.auth.uid)
+        ? activeRoleFromData(memberDocData(request.auth.uid))
+        : null;
     }
 
     function isSuperAdmin() {
@@ -48,14 +48,11 @@ service cloud.firestore {
     }
 
     function isStaff() {
-      return isSuperAdmin() || isSecretary();
+      return effectiveRole() in ['super_admin', 'secretary'];
     }
 
     function isActiveMember() {
-      return isSignedIn() && (
-        isStaff() ||
-        (memberDocExists(request.auth.uid) && memberDocData(request.auth.uid).status == 'active')
-      );
+      return effectiveRole() != null;
     }
 
     function bootstrapDocExists() {
@@ -66,78 +63,103 @@ service cloud.firestore {
       return get(/databases/$(database)/documents/system_settings/bootstrap).data;
     }
 
-    // Single-use bootstrap Super Admin claim: locked once claimedByUid is recorded.
+    function bootstrapMatchesUnlocked(bootData) {
+      return !('claimedByUid' in bootData && bootData.claimedByUid != null)
+        && !('bootstrapLocked' in bootData && bootData.bootstrapLocked == true)
+        && ('superAdminEmail' in bootData)
+        && bootData.superAdminEmail is string
+        && bootData.superAdminEmail.lower() == emailLower();
+    }
+
     function isBootstrapSuperAdminCaller() {
       return isEmailVerified()
         && bootstrapDocExists()
-        && ('superAdminEmail' in bootstrapDocData())
-        && bootstrapDocData().superAdminEmail is string
-        && bootstrapDocData().superAdminEmail.lower() == emailLower()
-        && (
-          !('claimedByUid' in bootstrapDocData())
-          || bootstrapDocData().claimedByUid == null
-          || bootstrapDocData().claimedByUid == request.auth.uid
-        );
+        && bootstrapMatchesUnlocked(bootstrapDocData());
     }
 
-    function portalConfigExists() {
-      return exists(/databases/$(database)/documents/system_settings/portal_config);
+    function isBootstrapUnlocked() {
+      return isBootstrapUnlockedData(bootstrapDocData());
     }
 
-    function portalConfigData() {
-      return get(/databases/$(database)/documents/system_settings/portal_config).data;
+    function isBootstrapUnlockedData(bootData) {
+      return !('claimedByUid' in bootData && bootData.claimedByUid != null)
+        && !('bootstrapLocked' in bootData && bootData.bootstrapLocked == true);
     }
 
-    // Secure default: invite_only enrollment unless explicitly opened by Super Admin.
-    function registrationMode() {
-      return portalConfigExists()
-        && ('registrationMode' in portalConfigData())
-        && portalConfigData().registrationMode in ['invite_only', 'open']
-        ? portalConfigData().registrationMode
+    function isCustodianUid(uid) {
+      return bootstrapDocExists()
+        && ('claimedByUid' in bootstrapDocData())
+        && bootstrapDocData().claimedByUid == uid;
+    }
+
+    function successionExists() {
+      return exists(/databases/$(database)/documents/system_settings/succession);
+    }
+
+    function successionData() {
+      return get(/databases/$(database)/documents/system_settings/succession).data;
+    }
+
+    function successionValidData(s) {
+      return s.status == 'pending_acceptance'
+        && s.incomingUid == request.auth.uid
+        && s.outgoingUid != request.auth.uid
+        && s.expiresAtMs is int
+        && request.time.toMillis() <= s.expiresAtMs;
+    }
+
+    function hasValidPendingSuccessionForCaller() {
+      return isSignedIn()
+        && isEmailVerified()
+        && successionExists()
+        && successionValidData(successionData())
+        && isActiveMember();
+    }
+
+    function registrationModeFromConfig(pubData) {
+      return ('session' in pubData) && ('registrationMode' in pubData.session)
+        ? pubData.session.registrationMode
         : 'invite_only';
     }
 
-    function creditPolicyExists() {
-      return exists(/databases/$(database)/documents/system_settings/credit_policy);
+    function registrationMode() {
+      return exists(/databases/$(database)/documents/config_published/sampriti)
+        ? registrationModeFromConfig(get(/databases/$(database)/documents/config_published/sampriti).data)
+        : (exists(/databases/$(database)/documents/system_settings/portal_config)
+            && ('registrationMode' in get(/databases/$(database)/documents/system_settings/portal_config).data)
+            ? get(/databases/$(database)/documents/system_settings/portal_config).data.registrationMode
+            : 'invite_only');
     }
 
-    function creditPolicyData() {
-      return get(/databases/$(database)/documents/system_settings/credit_policy).data;
-    }
-
-    function secretaryCreditCap() {
-      return creditPolicyExists()
-        && ('secretaryMaxAwardPerAction' in creditPolicyData())
-        && (creditPolicyData().secretaryMaxAwardPerAction is int || creditPolicyData().secretaryMaxAwardPerAction is float)
-        ? creditPolicyData().secretaryMaxAwardPerAction
+    function creditCapFromConfig(pubData) {
+      return ('workflowAndCredits' in pubData) && ('secretaryMaxAwardPerAction' in pubData.workflowAndCredits)
+        ? pubData.workflowAndCredits.secretaryMaxAwardPerAction
         : 50;
     }
 
-    function inviteExistsForCaller() {
-      return hasEmail() && exists(/databases/$(database)/documents/member_invites/$(emailLower()));
+    function secretaryCreditCap() {
+      return exists(/databases/$(database)/documents/config_published/sampriti)
+        ? creditCapFromConfig(get(/databases/$(database)/documents/config_published/sampriti).data)
+        : (exists(/databases/$(database)/documents/system_settings/credit_policy)
+            && ('secretaryMaxAwardPerAction' in get(/databases/$(database)/documents/system_settings/credit_policy).data)
+            ? get(/databases/$(database)/documents/system_settings/credit_policy).data.secretaryMaxAwardPerAction
+            : 50);
     }
 
-    function inviteDataForCaller() {
-      return get(/databases/$(database)/documents/member_invites/$(emailLower())).data;
-    }
-
-    function unclaimedOrOwnInviteForCaller() {
-      return inviteExistsForCaller()
+    function inviteValidForRole(inv, requestedRole) {
+      return !('claimedByUid' in inv && inv.claimedByUid != null)
+        && !('revokedAt' in inv && inv.revokedAt != null)
+        && (!('expiresAtMs' in inv) || inv.expiresAtMs == null || request.time.toMillis() <= inv.expiresAtMs)
         && (
-          !('claimedByUid' in inviteDataForCaller())
-          || inviteDataForCaller().claimedByUid == null
-          || inviteDataForCaller().claimedByUid == request.auth.uid
+          (requestedRole == 'member' && inv.role in ['member', 'secretary'])
+          || (requestedRole == 'secretary' && isEmailVerified() && inv.role == 'secretary')
         );
     }
 
-    function allowedInitialRoleForSelf() {
-      return isBootstrapSuperAdminCaller()
-        ? 'super_admin'
-        : unclaimedOrOwnInviteForCaller()
-          ? ((inviteDataForCaller().role == 'member' || isEmailVerified())
-              ? inviteDataForCaller().role
-              : 'member')
-          : 'member';
+    function validUnclaimedInviteForSelf(requestedRole) {
+      return hasEmail()
+        && exists(/databases/$(database)/documents/member_invites/$(emailLower()))
+        && inviteValidForRole(get(/databases/$(database)/documents/member_invites/$(emailLower())).data, requestedRole);
     }
 
     // Members directory documents & private subcollections
@@ -161,48 +183,81 @@ service cloud.firestore {
         && request.auth.uid == uid
         && request.resource.data.uid == uid
         && request.resource.data.status == 'active'
-        && request.resource.data.role == allowedInitialRoleForSelf()
         && request.resource.data.stats.totalCredits == 0
         && request.resource.data.stats.completedTasks == 0
         && !('phone' in request.resource.data)
         && (
-          isBootstrapSuperAdminCaller()
-          || unclaimedOrOwnInviteForCaller()
-          || registrationMode() == 'open'
+          (request.resource.data.role == 'super_admin' && isBootstrapSuperAdminCaller())
+          || validUnclaimedInviteForSelf(request.resource.data.role)
+          || (request.resource.data.role == 'member' && registrationMode() == 'open')
         )
       );
 
       allow update: if (
+        // Super Admin updates (checked first), with rule-enforced custody protection on bootstrap custodian
+        isSuperAdmin()
+        && !(
+          resource.data.role == 'super_admin'
+          && isCustodianUid(uid)
+          && (request.resource.data.role != 'super_admin' || request.resource.data.status != 'active')
+        )
+      ) || (
         // Self editable profile fields (cannot touch role, status, stats, or write PII phone to public doc)
         isSignedIn()
         && request.auth.uid == uid
         && isActiveMember()
         && !request.resource.data.diff(resource.data).affectedKeys().hasAny([
-          'uid', 'role', 'status', 'stats', 'achievements', 'joinedAt'
+          'uid', 'role', 'status', 'stats', 'achievements', 'joinedAt', 'roleRevokedAt'
         ])
         && (
           !request.resource.data.diff(resource.data).affectedKeys().hasAny(['phone'])
           || !('phone' in request.resource.data)
         )
       ) || (
-        // Claim pre-approved invite or single-use bootstrap Super Admin role once email is verified
+        // One-time claim of pre-approved invite or unlocked bootstrap Super Admin after email verification.
+        // Blocked for previously demoted/stepped-down staff (roleRevokedAt set) and never grants super_admin via invite.
         isSignedIn()
         && request.auth.uid == uid
         && isActiveMember()
         && isEmailVerified()
+        && resource.data.role == 'member'
+        && !('roleRevokedAt' in resource.data && resource.data.roleRevokedAt != null)
         && request.resource.data.diff(resource.data).affectedKeys().hasOnly(['role', 'designation', 'updatedAt'])
-        && request.resource.data.role == allowedInitialRoleForSelf()
+        && (
+          (request.resource.data.role == 'super_admin' && isBootstrapSuperAdminCaller())
+          || validUnclaimedInviteForSelf(request.resource.data.role)
+        )
+      ) || (
+        // Atomic verified succession acceptance (for incoming nominee OR outgoing admin step-down)
+        hasValidPendingSuccessionForCaller()
+        && getAfter(/databases/$(database)/documents/system_settings/succession).data.status == 'completed'
+        && getAfter(/databases/$(database)/documents/system_settings/bootstrap).data.claimedByUid == request.auth.uid
+        && getAfter(/databases/$(database)/documents/system_settings/bootstrap).data.bootstrapLocked == true
+        && (
+          (
+            request.auth.uid == uid
+            && request.resource.data.diff(resource.data).affectedKeys().hasOnly(['role', 'status', 'updatedAt'])
+            && request.resource.data.role == 'super_admin'
+            && request.resource.data.status == 'active'
+          ) || (
+            successionData().outgoingUid == uid
+            && successionData().demoteOutgoingTo in ['secretary', 'member']
+            && request.resource.data.diff(resource.data).affectedKeys().hasOnly(['role', 'roleRevokedAt', 'updatedAt'])
+            && request.resource.data.role == successionData().demoteOutgoingTo
+            && getAfter(/databases/$(database)/documents/members/$(request.auth.uid)).data.role == 'super_admin'
+          )
+        )
       ) || (
         // Secretaries can only update stats/achievements during approved task review or bonus issuance within cap
         isSecretary()
         && request.resource.data.diff(resource.data).affectedKeys().hasOnly(['stats', 'achievements', 'updatedAt'])
         && request.resource.data.stats.totalCredits >= resource.data.stats.totalCredits
         && (request.resource.data.stats.totalCredits - resource.data.stats.totalCredits) <= secretaryCreditCap()
-      ) || isSuperAdmin();
+      );
 
       allow delete: if false;
 
-      // Private member contact info (phone, emergency contact) isolated from directory reads
+      // Private member contact info isolated from directory reads
       match /private/{docId} {
         allow read: if isSignedIn() && (request.auth.uid == uid || isStaff());
         allow create, update: if isSignedIn() && (request.auth.uid == uid || isSuperAdmin());
@@ -241,15 +296,22 @@ service cloud.firestore {
       allow delete: if isSuperAdmin();
     }
 
-    // Member pre-invites keyed by lowercase email
+    // Member pre-invites keyed by lowercase email — cannot mint super_admin
     match /member_invites/{emailKey} {
       allow read: if isStaff() || (hasEmail() && emailLower() == emailKey);
-      allow create: if isSuperAdmin() || (
+      allow create: if (
+        isSuperAdmin()
+        && request.resource.data.role in ['member', 'secretary']
+        && !('claimedByUid' in request.resource.data)
+      ) || (
         isSecretary()
         && request.resource.data.role == 'member'
         && !('claimedByUid' in request.resource.data)
       );
-      allow update: if isSuperAdmin() || (
+      allow update: if (
+        isSuperAdmin()
+        && request.resource.data.role in ['member', 'secretary']
+      ) || (
         isSecretary()
         && request.resource.data.role == 'member'
         && !('claimedByUid' in request.resource.data)
@@ -257,10 +319,72 @@ service cloud.firestore {
         hasEmail()
         && emailLower() == emailKey
         && !('claimedByUid' in resource.data && resource.data.claimedByUid != null)
+        && !('revokedAt' in resource.data && resource.data.revokedAt != null)
         && request.resource.data.diff(resource.data).affectedKeys().hasOnly(['claimedByUid', 'claimedAt'])
         && request.resource.data.claimedByUid == request.auth.uid
       );
       allow delete: if isStaff();
+    }
+
+    // Stage 2.1: Versioned Dynamic Configuration Engine
+    match /config_published/{societyId} {
+      allow read: if isActiveMember() || (societyId == 'sampriti' && isSignedIn());
+      allow create, update: if isSuperAdmin()
+        && request.resource.data.societyId == societyId
+        && request.resource.data.publishedByUid == request.auth.uid
+        && request.resource.data.publishedVersionNumber is int
+        && request.resource.data.publishedVersionNumber >= 1
+        && (
+          resource == null
+            ? request.resource.data.publishedVersionNumber == 1
+            : request.resource.data.publishedVersionNumber == resource.data.publishedVersionNumber + 1
+        )
+        && request.resource.data.publishedVersionId is string
+        && getAfter(/databases/$(database)/documents/config_versions/$(request.resource.data.publishedVersionId)).data.versionNumber
+           == request.resource.data.publishedVersionNumber
+        && request.resource.data.workflowAndCredits.secretaryMaxAwardPerAction >= 0
+        && request.resource.data.workflowAndCredits.secretaryMaxAwardPerAction <= 1000
+        && request.resource.data.workflowAndCredits.maxAttachmentSizeMb >= 1
+        && request.resource.data.workflowAndCredits.maxAttachmentSizeMb <= 15
+        && request.resource.data.workflowAndCredits.leaderboard.podiumSize >= 1
+        && request.resource.data.workflowAndCredits.leaderboard.podiumSize <= 10
+        && request.resource.data.session.registrationMode in ['invite_only', 'open'];
+      allow delete: if false;
+    }
+
+    match /config_drafts/{societyId} {
+      allow read: if isStaff();
+      allow create: if isSuperAdmin()
+        && request.resource.data.societyId == societyId;
+      allow update: if (
+        isSuperAdmin()
+        && request.resource.data.societyId == societyId
+      ) || (
+        // Secretaries may prepare non-security draft updates (branding, taxonomy, milestones, display),
+        // but cannot modify security-critical fields (registrationMode, roles, credit caps, upload size bounds).
+        isSecretary()
+        && request.resource.data.societyId == societyId
+        && !request.resource.data.diff(resource.data).affectedKeys().hasAny(['session', 'rolesAndPermissions'])
+        && request.resource.data.workflowAndCredits.secretaryMaxAwardPerAction
+           == resource.data.workflowAndCredits.secretaryMaxAwardPerAction
+        && request.resource.data.workflowAndCredits.maxAttachmentSizeMb
+           == resource.data.workflowAndCredits.maxAttachmentSizeMb
+        && request.resource.data.workflowAndCredits.maxAvatarSizeMb
+           == resource.data.workflowAndCredits.maxAvatarSizeMb
+      );
+      allow delete: if false;
+    }
+
+    match /config_versions/{versionId} {
+      allow read: if isStaff();
+      allow create: if isSuperAdmin()
+        && request.resource.data.publishedByUid == request.auth.uid
+        && request.resource.data.societyId is string
+        && request.resource.data.versionNumber is int
+        && request.resource.data.versionNumber >= 1
+        && getAfter(/databases/$(database)/documents/config_published/$(request.resource.data.societyId)).data.publishedVersionId
+           == versionId;
+      allow update, delete: if false;
     }
 
     // Society teams for task assignments
@@ -376,10 +500,11 @@ service cloud.firestore {
       allow delete: if false;
     }
 
-    // Audit logs — immutable activity stream restricted to active members & authenticated role/uid
+    // Audit logs — immutable activity stream
     match /audit_logs/{logId} {
       allow read: if isSuperAdmin();
-      allow create: if isActiveMember()
+      allow create: if (
+        isActiveMember()
         && request.resource.data.actorUid == request.auth.uid
         && request.resource.data.actorRole == effectiveRole()
         && (
@@ -390,21 +515,125 @@ service cloud.firestore {
             'task.status_updated',
             'task.work_submitted'
           ]
-        );
+        )
+      ) || (
+        // Atomic succession acceptance audit log recorded in incoming nominee's WriteBatch
+        hasValidPendingSuccessionForCaller()
+        && request.resource.data.actorUid == request.auth.uid
+        && request.resource.data.action == 'member.super_admin_succession_accepted'
+        && getAfter(/databases/$(database)/documents/system_settings/succession).data.status == 'completed'
+      );
       allow update, delete: if false;
     }
 
-    // System settings (bootstrap config readable by signed-in callers; writable once by matching verified bootstrap email)
-    match /system_settings/{docId} {
-      allow read: if isActiveMember() || (docId in ['bootstrap', 'portal_config'] && isSignedIn());
-      allow create: if isSuperAdmin();
-      allow update: if isSuperAdmin() || (
-        docId == 'bootstrap'
-        && isBootstrapSuperAdminCaller()
-        && !('claimedByUid' in resource.data && resource.data.claimedByUid != null)
-        && request.resource.data.diff(resource.data).affectedKeys().hasOnly(['claimedByUid', 'claimedAt', 'updatedAt'])
-        && request.resource.data.claimedByUid == request.auth.uid
+    // Two-Step Super Admin Succession governance document
+    match /system_settings/succession {
+      allow read: if isActiveMember() && (
+        isSuperAdmin() || (resource != null && resource.data.incomingUid == request.auth.uid)
       );
+
+      allow create: if isSuperAdmin()
+        && request.resource.data.outgoingUid == request.auth.uid
+        && request.resource.data.incomingUid is string
+        && request.resource.data.incomingUid != request.auth.uid
+        && memberDocExists(request.resource.data.incomingUid)
+        && memberDocData(request.resource.data.incomingUid).status == 'active'
+        && request.resource.data.incomingEmail is string
+        && memberDocData(request.resource.data.incomingUid).email.lower() == request.resource.data.incomingEmail.lower()
+        && request.resource.data.demoteOutgoingTo in ['secretary', 'member', 'keep']
+        && request.resource.data.status == 'pending_acceptance'
+        && request.resource.data.expiresAtMs is int
+        && request.resource.data.expiresAtMs > request.time.toMillis();
+
+      allow update: if (
+        // Replace completed/cancelled/expired succession with a new nomination (prevents concurrent overwrite)
+        isSuperAdmin()
+        && (
+          resource.data.status in ['cancelled', 'completed', 'expired']
+          || request.time.toMillis() > resource.data.expiresAtMs
+        )
+        && request.resource.data.outgoingUid == request.auth.uid
+        && request.resource.data.incomingUid is string
+        && request.resource.data.incomingUid != request.auth.uid
+        && memberDocExists(request.resource.data.incomingUid)
+        && memberDocData(request.resource.data.incomingUid).status == 'active'
+        && request.resource.data.incomingEmail is string
+        && memberDocData(request.resource.data.incomingUid).email.lower() == request.resource.data.incomingEmail.lower()
+        && request.resource.data.demoteOutgoingTo in ['secretary', 'member', 'keep']
+        && request.resource.data.status == 'pending_acceptance'
+        && request.resource.data.expiresAtMs is int
+        && request.resource.data.expiresAtMs > request.time.toMillis()
+      ) || (
+        // Outgoing Super Admin cancels or nominee declines an active nomination
+        (
+          (isSuperAdmin() && resource.data.outgoingUid == request.auth.uid)
+          || (isSignedIn() && resource.data.incomingUid == request.auth.uid)
+        )
+        && resource.data.status == 'pending_acceptance'
+        && request.resource.data.status == 'cancelled'
+        && request.resource.data.cancelledByUid == request.auth.uid
+        && request.resource.data.diff(resource.data).affectedKeys().hasOnly([
+          'status', 'cancelledAt', 'cancelledByUid', 'updatedAt'
+        ])
+      ) || (
+        // Incoming verified nominee accepts custody atomically in WriteBatch
+        hasValidPendingSuccessionForCaller()
+        && request.resource.data.status == 'completed'
+        && request.resource.data.acceptedByUid == request.auth.uid
+        && request.resource.data.diff(resource.data).affectedKeys().hasOnly([
+          'status', 'acceptedByUid', 'acceptedAt', 'updatedAt'
+        ])
+        && getAfter(/databases/$(database)/documents/members/$(request.auth.uid)).data.role == 'super_admin'
+        && getAfter(/databases/$(database)/documents/system_settings/bootstrap).data.claimedByUid == request.auth.uid
+        && getAfter(/databases/$(database)/documents/system_settings/bootstrap).data.bootstrapLocked == true
+        && (
+          resource.data.demoteOutgoingTo == 'keep'
+          || getAfter(/databases/$(database)/documents/members/$(resource.data.outgoingUid)).data.role
+             == resource.data.demoteOutgoingTo
+        )
+      );
+
+      allow delete: if false;
+    }
+
+    // Legacy / Security system_settings documents (excluding succession above)
+    match /system_settings/{docId} {
+      allow read: if docId != 'succession' && (
+        isActiveMember() || (docId in ['bootstrap', 'portal_config'] && isSignedIn())
+      );
+
+      allow create: if docId != 'succession' && isSuperAdmin();
+
+      allow update: if docId != 'succession' && (
+        (
+          isSuperAdmin()
+          && (
+            docId != 'bootstrap'
+            || !('claimedByUid' in resource.data && resource.data.claimedByUid != null)
+          )
+        ) || (
+          docId == 'bootstrap'
+          && isBootstrapSuperAdminCaller()
+          && isBootstrapUnlocked()
+          && request.resource.data.diff(resource.data).affectedKeys().hasOnly([
+            'claimedByUid', 'claimedAt', 'bootstrapLocked', 'updatedAt'
+          ])
+          && request.resource.data.claimedByUid == request.auth.uid
+          && request.resource.data.bootstrapLocked == true
+        ) || (
+          docId == 'bootstrap'
+          && hasValidPendingSuccessionForCaller()
+          && request.resource.data.diff(resource.data).affectedKeys().hasOnly([
+            'superAdminEmail', 'claimedByUid', 'bootstrapLocked', 'transferredFromUid', 'claimedAt', 'updatedAt'
+          ])
+          && request.resource.data.claimedByUid == request.auth.uid
+          && request.resource.data.bootstrapLocked == true
+          && request.resource.data.superAdminEmail is string
+          && request.resource.data.superAdminEmail.lower() == emailLower()
+          && getAfter(/databases/$(database)/documents/system_settings/succession).data.status == 'completed'
+        )
+      );
+
       allow delete: if false;
     }
   }

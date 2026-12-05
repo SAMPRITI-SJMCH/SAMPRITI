@@ -62,15 +62,19 @@ export const syncSelfMemberProfile = onCall(async (request) => {
   if (
     inviteSnap &&
     inviteSnap.exists &&
-    (!inviteSnap.data()?.claimedByUid || inviteSnap.data()?.claimedByUid === uid)
+    !inviteSnap.data()?.claimedByUid &&
+    !inviteSnap.data()?.revokedAt
   ) {
     const inv = inviteSnap.data()!;
-    const invRole = inv.role as UserRole;
-    if (invRole === 'member' || authUser.emailVerified) {
-      matchedRole = invRole;
-      matchedInvite = inv;
-    } else {
-      pendingVerifiedRole = invRole;
+    const expiresAtMs = typeof inv.expiresAtMs === 'number' ? inv.expiresAtMs : null;
+    if (expiresAtMs === null || Date.now() <= expiresAtMs) {
+      const rawInvRole = inv.role as UserRole;
+      if (rawInvRole === 'secretary' && !authUser.emailVerified) {
+        pendingVerifiedRole = 'secretary';
+      } else if (rawInvRole === 'member' || rawInvRole === 'secretary') {
+        matchedRole = rawInvRole;
+        matchedInvite = inv;
+      }
     }
   }
 
@@ -80,6 +84,7 @@ export const syncSelfMemberProfile = onCall(async (request) => {
   const bootstrapClaimedUid = bootstrapSnap.exists && bootstrapSnap.data()?.claimedByUid
     ? String(bootstrapSnap.data()?.claimedByUid)
     : '';
+  const bootstrapLocked = bootstrapSnap.exists && Boolean(bootstrapSnap.data()?.bootstrapLocked);
   const bootstrapEmail = bootstrapDocEmail || (process.env.BOOTSTRAP_SUPER_ADMIN_EMAIL || '').trim().toLowerCase();
 
   if (
@@ -87,17 +92,18 @@ export const syncSelfMemberProfile = onCall(async (request) => {
     normalizedEmail &&
     bootstrapEmail &&
     normalizedEmail === bootstrapEmail &&
-    (!bootstrapClaimedUid || bootstrapClaimedUid === uid)
+    !bootstrapClaimedUid &&
+    !bootstrapLocked
   ) {
     const existingAdmins = await adminDb
       .collection(COLLECTIONS.MEMBERS)
       .where('role', '==', 'super_admin')
       .limit(1)
       .get();
-    if (existingAdmins.empty || bootstrapClaimedUid === uid) {
+    if (existingAdmins.empty) {
       if (authUser.emailVerified) {
         matchedRole = 'super_admin';
-        claimedBootstrap = !bootstrapClaimedUid;
+        claimedBootstrap = true;
       } else {
         pendingVerifiedRole = 'super_admin';
       }
@@ -188,6 +194,7 @@ export const syncSelfMemberProfile = onCall(async (request) => {
         {
           superAdminEmail: bootstrapEmail,
           claimedByUid: uid,
+          bootstrapLocked: true,
           claimedAt: now,
           updatedAt: now,
         },
@@ -215,7 +222,8 @@ export const syncSelfMemberProfile = onCall(async (request) => {
 
   // Upgrade an already-signed-in member if their email was verified or pre-invited afterward
   let currentRole = (existing.role as UserRole) || 'member';
-  if (matchedRole && matchedRole !== currentRole) {
+  const hasRevokedHistory = Boolean(existing.roleRevokedAt);
+  if (matchedRole && matchedRole !== currentRole && currentRole === 'member' && !hasRevokedHistory) {
     currentRole = matchedRole;
     await adminAuth.setCustomUserClaims(uid, {
       ...(authUser.customClaims || {}),
@@ -234,6 +242,7 @@ export const syncSelfMemberProfile = onCall(async (request) => {
         {
           superAdminEmail: bootstrapEmail,
           claimedByUid: uid,
+          bootstrapLocked: true,
           claimedAt: now,
           updatedAt: now,
         },
@@ -441,8 +450,8 @@ export const createMemberInvite = onCall(async (request) => {
   const designation = assertNonEmptyString(payload.designation, 'Designation', 120);
   const role = (payload.role as UserRole) || 'member';
 
-  if (!['super_admin', 'secretary', 'member'].includes(role)) {
-    throw new HttpsError('invalid-argument', 'Invalid role.');
+  if (!['secretary', 'member'].includes(role)) {
+    throw new HttpsError('invalid-argument', 'Invites may only pre-assign member or secretary roles.');
   }
   if (caller.role === 'secretary' && role !== 'member') {
     throw new HttpsError(
@@ -652,11 +661,18 @@ export const assignMemberRole = onCall(async (request) => {
     status: newStatus,
     updatedAt: new Date().toISOString(),
   };
+  if (currentRole !== 'member' && newRole === 'member') {
+    updates.roleRevokedAt = new Date().toISOString();
+  }
   if (typeof payload.designation === 'string' && payload.designation.trim()) {
     updates.designation = payload.designation.trim().slice(0, 120);
   }
 
   await targetRef.update(updates);
+  const targetEmail = String(targetSnap.data()!.email || '').trim().toLowerCase();
+  if (targetEmail && newRole === 'member' && currentRole !== 'member') {
+    await adminDb.collection(COLLECTIONS.MEMBER_INVITES).doc(targetEmail).delete().catch(() => {});
+  }
 
   await dispatchNotifications({
     recipientUids: [targetUid],
@@ -679,37 +695,28 @@ export const assignMemberRole = onCall(async (request) => {
   return { success: true };
 });
 
-/**
- * Super Admin succession: verifies the incoming Super Admin's Firebase Auth emailVerified flag and
- * active membership BEFORE promoting them and optionally stepping down the outgoing Super Admin.
- */
-export const transferSuperAdminSuccession = onCall(async (request) => {
+export const nominateSuperAdminSuccession = onCall(async (request) => {
   const caller = await requireAuthenticatedCaller(request, ['super_admin']);
   const payload = (request.data || {}) as Record<string, unknown>;
   const incomingUid = assertNonEmptyString(payload.incomingUid, 'incomingUid', 128);
   const confirmEmail = assertNonEmptyString(payload.confirmEmail, 'confirmEmail', 180).toLowerCase();
-  const demoteSelfTo =
-    payload.demoteSelfTo === 'secretary' || payload.demoteSelfTo === 'member'
-      ? payload.demoteSelfTo
-      : undefined;
+  const demoteOutgoingTo =
+    payload.demoteOutgoingTo === 'secretary' || payload.demoteOutgoingTo === 'member'
+      ? payload.demoteOutgoingTo
+      : 'keep';
 
   if (incomingUid === caller.uid) {
     throw new HttpsError('invalid-argument', 'Incoming Super Admin must be a different account.');
   }
 
-  const [incomingSnap, incomingAuth] = await Promise.all([
+  const [incomingSnap, incomingAuth, existingSuccession] = await Promise.all([
     adminDb.collection(COLLECTIONS.MEMBERS).doc(incomingUid).get(),
     adminAuth.getUser(incomingUid).catch(() => null),
+    adminDb.collection(COLLECTIONS.SYSTEM_SETTINGS).doc('succession').get(),
   ]);
 
   if (!incomingSnap.exists || !incomingAuth) {
     throw new HttpsError('not-found', 'Incoming Super Admin profile or auth account does not exist.');
-  }
-  if (!incomingAuth.emailVerified) {
-    throw new HttpsError(
-      'failed-precondition',
-      'Incoming Super Admin must verify their email address before assuming ownership.',
-    );
   }
   if (incomingSnap.data()!.status !== 'active') {
     throw new HttpsError('failed-precondition', 'Incoming Super Admin account must be active.');
@@ -718,61 +725,146 @@ export const transferSuperAdminSuccession = onCall(async (request) => {
   if (!incomingEmail || incomingEmail !== confirmEmail) {
     throw new HttpsError('invalid-argument', 'Confirmation email does not match the incoming account.');
   }
+  if (existingSuccession.exists) {
+    const s = existingSuccession.data()!;
+    if (s.status === 'pending_acceptance' && Number(s.expiresAtMs || 0) > Date.now()) {
+      throw new HttpsError('failed-precondition', 'An active succession nomination already exists.');
+    }
+  }
 
   const now = new Date().toISOString();
-  await adminAuth.setCustomUserClaims(incomingUid, {
-    ...(incomingAuth.customClaims || {}),
-    role: 'super_admin',
-  });
-  await adminDb.collection(COLLECTIONS.MEMBERS).doc(incomingUid).update({
-    role: 'super_admin',
-    status: 'active',
+  const ttlHours = Math.min(168, Math.max(1, Number(payload.expiryHours || 72)));
+  const expiresAtMs = Date.now() + ttlHours * 3_600_000;
+
+  await adminDb.collection(COLLECTIONS.SYSTEM_SETTINGS).doc('succession').set({
+    incomingUid,
+    incomingEmail,
+    outgoingUid: caller.uid,
+    demoteOutgoingTo,
+    status: 'pending_acceptance',
+    nominatedAt: now,
+    expiresAtMs,
     updatedAt: now,
   });
-
-  await adminDb.collection(COLLECTIONS.SYSTEM_SETTINGS).doc('bootstrap').set(
-    {
-      superAdminEmail: incomingEmail,
-      claimedByUid: incomingUid,
-      claimedAt: now,
-      updatedAt: now,
-      transferredFromUid: caller.uid,
-    },
-    { merge: true },
-  );
 
   await dispatchNotifications({
     recipientUids: [incomingUid],
     type: 'role_changed',
-    title: 'Super Admin Ownership Transferred',
-    body: 'You are now an active Super Admin for the SAMPRITI Management Portal.',
-    actionRoute: '/settings',
+    title: 'Super Admin Succession Nomination',
+    body: 'You have been nominated as incoming Super Admin. Visit Admin & Settings -> Role Governance to accept.',
+    actionRoute: '/admin',
   });
 
   await writeAuditLog({
     actorUid: caller.uid,
     actorEmail: caller.email,
     actorRole: caller.role,
-    action: 'member.super_admin_succession',
+    action: 'member.super_admin_nominated',
     targetType: 'member',
     targetId: incomingUid,
-    details: { incomingUid, incomingEmail, demoteSelfTo: demoteSelfTo || null },
+    details: { incomingEmail, demoteOutgoingTo, expiresAtMs },
   });
 
-  if (demoteSelfTo) {
-    const outgoingAuth = await adminAuth.getUser(caller.uid);
-    await adminAuth.setCustomUserClaims(caller.uid, {
-      ...(outgoingAuth.customClaims || {}),
-      role: demoteSelfTo,
-    });
-    await adminDb.collection(COLLECTIONS.MEMBERS).doc(caller.uid).update({
-      role: demoteSelfTo,
-      updatedAt: now,
-    });
-    await adminAuth.revokeRefreshTokens(caller.uid);
+  return { success: true, expiresAtMs };
+});
+
+export const cancelSuperAdminSuccession = onCall(async (request) => {
+  if (!request.auth) {
+    throw new HttpsError('unauthenticated', 'Authentication is required.');
+  }
+  const successionRef = adminDb.collection(COLLECTIONS.SYSTEM_SETTINGS).doc('succession');
+  const snap = await successionRef.get();
+  if (!snap.exists || snap.data()!.status !== 'pending_acceptance') {
+    throw new HttpsError('failed-precondition', 'No active succession nomination to cancel.');
+  }
+  const s = snap.data()!;
+  if (s.outgoingUid !== request.auth.uid && s.incomingUid !== request.auth.uid) {
+    throw new HttpsError('permission-denied', 'Only the outgoing or nominated Super Admin can cancel.');
+  }
+  const now = new Date().toISOString();
+  await successionRef.update({
+    status: 'cancelled',
+    cancelledByUid: request.auth.uid,
+    cancelledAt: now,
+    updatedAt: now,
+  });
+  return { success: true };
+});
+
+export const acceptSuperAdminSuccession = onCall(async (request) => {
+  if (!request.auth) {
+    throw new HttpsError('unauthenticated', 'Authentication is required.');
+  }
+  const uid = request.auth.uid;
+  const authUser = await adminAuth.getUser(uid);
+  if (!authUser.emailVerified) {
+    throw new HttpsError('failed-precondition', 'Email verification is required to accept custody.');
   }
 
-  return { success: true, incomingUid };
+  const successionRef = adminDb.collection(COLLECTIONS.SYSTEM_SETTINGS).doc('succession');
+  const snap = await successionRef.get();
+  if (!snap.exists) {
+    throw new HttpsError('not-found', 'Succession nomination does not exist.');
+  }
+  const s = snap.data()!;
+  if (s.status !== 'pending_acceptance' || s.incomingUid !== uid || Date.now() > Number(s.expiresAtMs || 0)) {
+    throw new HttpsError('failed-precondition', 'Succession nomination is invalid or expired.');
+  }
+
+  const outgoingUid = String(s.outgoingUid || '');
+  const demoteOutgoingTo = s.demoteOutgoingTo === 'secretary' || s.demoteOutgoingTo === 'member' ? s.demoteOutgoingTo : 'keep';
+  const incomingEmail = (authUser.email || '').trim().toLowerCase();
+  const now = new Date().toISOString();
+
+  await adminAuth.setCustomUserClaims(uid, { ...(authUser.customClaims || {}), role: 'super_admin' });
+  const batch = adminDb.batch();
+  batch.update(adminDb.collection(COLLECTIONS.MEMBERS).doc(uid), { role: 'super_admin', status: 'active', updatedAt: now });
+  batch.set(
+    adminDb.collection(COLLECTIONS.SYSTEM_SETTINGS).doc('bootstrap'),
+    {
+      superAdminEmail: incomingEmail,
+      claimedByUid: uid,
+      bootstrapLocked: true,
+      transferredFromUid: outgoingUid,
+      claimedAt: now,
+      updatedAt: now,
+    },
+    { merge: true },
+  );
+  if (demoteOutgoingTo !== 'keep') {
+    batch.update(adminDb.collection(COLLECTIONS.MEMBERS).doc(outgoingUid), {
+      role: demoteOutgoingTo,
+      roleRevokedAt: now,
+      updatedAt: now,
+    });
+  }
+  batch.update(successionRef, {
+    status: 'completed',
+    acceptedByUid: uid,
+    acceptedAt: now,
+    updatedAt: now,
+  });
+  await batch.commit();
+
+  if (demoteOutgoingTo !== 'keep') {
+    const outAuth = await adminAuth.getUser(outgoingUid).catch(() => null);
+    if (outAuth) {
+      await adminAuth.setCustomUserClaims(outgoingUid, { ...(outAuth.customClaims || {}), role: demoteOutgoingTo });
+      await adminAuth.revokeRefreshTokens(outgoingUid);
+    }
+  }
+
+  await writeAuditLog({
+    actorUid: uid,
+    actorEmail: authUser.email,
+    actorRole: 'super_admin',
+    action: 'member.super_admin_succession_accepted',
+    targetType: 'member',
+    targetId: uid,
+    details: { outgoingUid, incomingEmail, demoteOutgoingTo },
+  });
+
+  return { success: true, incomingUid: uid };
 });
 
 /**

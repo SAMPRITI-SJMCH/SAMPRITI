@@ -1,144 +1,356 @@
-import React, { useEffect, useState } from 'react';
-import { Shield, Sliders, FileClock, Save } from 'lucide-react';
+import React, { useEffect, useMemo, useState } from 'react';
+import { useLocation, useNavigate } from 'react-router-dom';
+import {
+  Eye,
+  EyeOff,
+  FileClock,
+  History,
+  Palette,
+  RefreshCw,
+  Rocket,
+  Save,
+  Shield,
+  Sliders,
+  Tags,
+} from 'lucide-react';
 import { useAuth } from '@/contexts/AuthContext';
+import { useConfiguration } from '@/contexts/ConfigurationContext';
 import { usePortalData } from '@/contexts/PortalDataContext';
+import { createInitialDraftFromPublished } from '@/config/defaultPortalConfig';
 import { backendApi } from '@/services/functions/backendApi';
 import { RoleBadge } from '@/components/ui/Badges';
-import type { MemberStatus, UserRole } from '@/types/domain';
+import { RolesGovernanceTab } from '@/components/admin/RolesGovernanceTab';
+import { BrandingNavigationTab } from '@/components/admin/BrandingNavigationTab';
+import { TaxonomyConfigTab } from '@/components/admin/TaxonomyConfigTab';
+import { PolicyLeaderboardTab } from '@/components/admin/PolicyLeaderboardTab';
+import { VersionHistoryTab } from '@/components/admin/VersionHistoryTab';
+import type { ConfigurationVersion, DraftPortalConfiguration } from '@/types/domain';
+
+type StudioTab = 'roles' | 'branding' | 'taxonomy' | 'policy' | 'versions' | 'audit';
 
 export const AdminSettingsPage: React.FC = () => {
   const { effectiveRole, identity } = useAuth();
-  const { members, creditPolicy, portalConfig, auditLogs, bootstrapInfo } = usePortalData();
+  const {
+    publishedConfig,
+    hasPublishedDoc,
+    draftConfig,
+    versions,
+    isPreviewingDraft,
+    setPreviewMode,
+    setPreviewDraftOverride,
+  } = useConfiguration();
+  const { members, auditLogs, bootstrapInfo, successionRecord } = usePortalData();
+  const navigate = useNavigate();
+  const location = useLocation();
+
   const isSuperAdmin = effectiveRole === 'super_admin';
+  const isStaff = isSuperAdmin || effectiveRole === 'secretary';
 
-  const [tab, setTab] = useState<'roles' | 'policy' | 'audit'>(isSuperAdmin ? 'roles' : 'policy');
-  const [secretaryMax, setSecretaryMax] = useState(creditPolicy.secretaryMaxAwardPerAction);
-  const [reminderHours, setReminderHours] = useState(creditPolicy.deadlineReminderHoursBefore);
-  const [lowCr, setLowCr] = useState(creditPolicy.defaultLowPriorityCredits);
-  const [medCr, setMedCr] = useState(creditPolicy.defaultMediumPriorityCredits);
-  const [highCr, setHighCr] = useState(creditPolicy.defaultHighPriorityCredits);
-  const [urgentCr, setUrgentCr] = useState(creditPolicy.defaultUrgentPriorityCredits);
-  const [cycle, setCycle] = useState(portalConfig.academicCycle);
-  const [registrationMode, setRegistrationMode] = useState<'invite_only' | 'open'>(
-    portalConfig.registrationMode || 'invite_only',
+  const currentTab: StudioTab = useMemo(() => {
+    const seg = location.pathname.replace(/^\/admin\/?/, '').split('/')[0];
+    if (seg === 'branding' || seg === 'taxonomy' || seg === 'policy' || seg === 'versions' || seg === 'audit') {
+      return seg;
+    }
+    if (seg === 'roles') return 'roles';
+    return isSuperAdmin ? 'roles' : 'branding';
+  }, [location.pathname, isSuperAdmin]);
+
+  const setTab = (tab: StudioTab) => {
+    navigate(`/admin/${tab}`);
+  };
+
+  const [localDraft, setLocalDraft] = useState<DraftPortalConfiguration>(() => draftConfig);
+  const [loadedRevision, setLoadedRevision] = useState<number | null>(
+    draftConfig.draftRevision || null,
   );
-  const [allowSelfEdit, setAllowSelfEdit] = useState(portalConfig.allowSelfProfileEdit);
-
-  const [incomingUid, setIncomingUid] = useState('');
-  const [confirmEmail, setConfirmEmail] = useState('');
-  const [demoteSelfTo, setDemoteSelfTo] = useState<'keep' | 'secretary' | 'member'>('keep');
-
+  const [localDirty, setLocalDirty] = useState(false);
+  const [changeSummary, setChangeSummary] = useState('');
   const [busy, setBusy] = useState(false);
   const [msg, setMsg] = useState<string | null>(null);
   const [err, setErr] = useState<string | null>(null);
 
   useEffect(() => {
-    setSecretaryMax(creditPolicy.secretaryMaxAwardPerAction);
-    setReminderHours(creditPolicy.deadlineReminderHoursBefore);
-    setLowCr(creditPolicy.defaultLowPriorityCredits);
-    setMedCr(creditPolicy.defaultMediumPriorityCredits);
-    setHighCr(creditPolicy.defaultHighPriorityCredits);
-    setUrgentCr(creditPolicy.defaultUrgentPriorityCredits);
-    setCycle(portalConfig.academicCycle);
-    setRegistrationMode(portalConfig.registrationMode || 'invite_only');
-    setAllowSelfEdit(portalConfig.allowSelfProfileEdit);
-  }, [creditPolicy, portalConfig]);
+    if (!localDirty) {
+      setLocalDraft(draftConfig);
+      setLoadedRevision(draftConfig.lastEditedAt ? draftConfig.draftRevision : null);
+    }
+  }, [draftConfig, localDirty]);
 
-  if (effectiveRole === 'member') {
+  useEffect(() => {
+    if (isPreviewingDraft) {
+      setPreviewDraftOverride(localDraft);
+    }
+  }, [isPreviewingDraft, localDraft, setPreviewDraftOverride]);
+
+  if (!isStaff) {
     return (
       <div className="portal-card p-10 text-center text-sm text-rose-700">
-        Administrative controls are restricted to Super Admins and Secretaries.
+        Administrative Studio is restricted to Super Admins and Secretaries.
       </div>
     );
   }
 
-  const handleRoleChange = async (
-    targetUid: string,
-    role: UserRole,
-    status: MemberStatus,
+  const updateLocalDraft = (
+    updater: (prev: DraftPortalConfiguration) => DraftPortalConfiguration,
+    section: string,
   ) => {
+    setLocalDirty(true);
+    setLocalDraft((prev) => {
+      const next = updater(prev);
+      const dirty = Array.from(new Set([...(next.dirtySections || []), section]));
+      return { ...next, dirtySections: dirty };
+    });
+  };
+
+  const handleSaveDraft = async () => {
     setBusy(true);
     setErr(null);
     setMsg(null);
     try {
-      await backendApi.assignMemberRole({ targetUid, role, status });
-      setMsg('Member role updated via Firebase Custom Claims.');
+      const res = await backendApi.saveConfigDraft({
+        draft: localDraft,
+        expectedDraftRevision: loadedRevision,
+        dirtySections: localDraft.dirtySections,
+      });
+      setLoadedRevision(res.draftRevision);
+      setLocalDirty(false);
+      setMsg(`Draft saved (rev ${res.draftRevision}). Ready to preview or publish.`);
     } catch (e) {
-      setErr(e instanceof Error ? e.message : 'Role update failed.');
+      setErr(e instanceof Error ? e.message : 'Unable to save draft.');
     } finally {
       setBusy(false);
     }
   };
 
-  const handleSaveSettings = async (e: React.FormEvent) => {
-    e.preventDefault();
+  const handlePublish = async () => {
     setBusy(true);
     setErr(null);
     setMsg(null);
     try {
-      await backendApi.updateSystemSettings({
-        creditPolicy: {
-          secretaryMaxAwardPerAction: secretaryMax,
-          deadlineReminderHoursBefore: reminderHours,
-          defaultLowPriorityCredits: lowCr,
-          defaultMediumPriorityCredits: medCr,
-          defaultHighPriorityCredits: highCr,
-          defaultUrgentPriorityCredits: urgentCr,
-        },
-        portalConfig: {
-          academicCycle: cycle,
-          registrationMode,
-          allowSelfProfileEdit: allowSelfEdit,
-        },
+      const res = await backendApi.publishConfigChanges({
+        draft: localDraft,
+        expectedBaseVersionNumber: publishedConfig.publishedVersionNumber,
+        changeSummary: changeSummary || 'Updated portal configuration via Admin Studio',
       });
-      setMsg('System settings saved.');
+      setLocalDirty(false);
+      setChangeSummary('');
+      setPreviewMode(false);
+      setMsg(
+        `Published configuration v${res.versionNumber} (${res.versionId}). Live immediately across portal without rebuild.`,
+      );
     } catch (e) {
-      setErr(e instanceof Error ? e.message : 'Failed to save settings.');
+      setErr(e instanceof Error ? e.message : 'Unable to publish configuration.');
     } finally {
       setBusy(false);
     }
   };
+
+  const handleRollback = async (ver: ConfigurationVersion) => {
+    if (
+      !window.confirm(
+        `Roll back live configuration to v${ver.versionNumber} (${ver.changeSummary})? This creates a new forward version.`,
+      )
+    ) {
+      return;
+    }
+    setBusy(true);
+    setErr(null);
+    setMsg(null);
+    try {
+      const res = await backendApi.rollbackConfigVersion({ targetVersionId: ver.id });
+      setLocalDirty(false);
+      setPreviewMode(false);
+      setMsg(`Rolled back cleanly: created live version v${res.versionNumber}.`);
+    } catch (e) {
+      setErr(e instanceof Error ? e.message : 'Rollback failed.');
+    } finally {
+      setBusy(false);
+    }
+  };
+
+  const handleReloadLatest = () => {
+    setLocalDirty(false);
+    setLocalDraft(draftConfig);
+    setLoadedRevision(draftConfig.lastEditedAt ? draftConfig.draftRevision : null);
+    setErr(null);
+    setMsg('Reloaded latest draft state from Firestore.');
+  };
+
+  const handleResetToPublished = () => {
+    setLocalDraft({
+      ...createInitialDraftFromPublished(publishedConfig),
+      draftRevision: draftConfig.draftRevision,
+    });
+    setLocalDirty(true);
+    setMsg('Reset local draft edits to match currently published configuration.');
+  };
+
+  const incomingNominationActive = Boolean(
+    successionRecord &&
+      successionRecord.status === 'pending_acceptance' &&
+      successionRecord.incomingUid === identity?.uid &&
+      successionRecord.expiresAtMs > Date.now(),
+  );
 
   return (
     <div className="space-y-6">
-      <div>
-        <h1 className="font-serif text-3xl font-bold text-navy-900">
-          Administration &amp; Settings
-        </h1>
-        <p className="text-sm text-slate-600">
-          Role governance, credit system rules, portal settings, and immutable audit logs.
-        </p>
+      <div className="flex flex-col lg:flex-row lg:items-center lg:justify-between gap-4">
+        <div>
+          <h1 className="font-serif text-3xl font-bold text-navy-900">
+            Central Administration Studio
+          </h1>
+          <p className="text-sm text-slate-600">
+            Configure branding, taxonomy, policies, roles, and versioned settings live—no code edits
+            or redeployment required.
+          </p>
+        </div>
+        <div className="flex flex-wrap items-center gap-2 text-xs">
+          <span className="rounded-full border border-beige-300 bg-white px-3 py-1 font-mono text-navy-900">
+            Live Version: {hasPublishedDoc ? `v${publishedConfig.publishedVersionNumber}` : 'Default Preset'}
+          </span>
+          <span className="rounded-full border border-beige-300 bg-white px-3 py-1 font-mono text-navy-700">
+            Saved Draft #{loadedRevision ?? 0}
+          </span>
+          {(localDirty || (draftConfig.dirtySections?.length || 0) > 0) && (
+            <span className="rounded-full border border-amber-300 bg-amber-50 px-3 py-1 font-semibold text-amber-900">
+              Unpublished Draft Changes
+            </span>
+          )}
+        </div>
       </div>
 
-      <div className="flex flex-wrap gap-2">
+      {/* Draft -> Preview -> Publish Studio Toolbar */}
+      <div className="portal-card-warm p-4 flex flex-col xl:flex-row xl:items-center justify-between gap-3">
+        <div className="flex flex-wrap items-center gap-2">
+          <button
+            type="button"
+            onClick={() => setPreviewMode(!isPreviewingDraft, !isPreviewingDraft ? localDraft : null)}
+            className={isPreviewingDraft ? 'btn-primary text-xs' : 'btn-secondary text-xs'}
+          >
+            {isPreviewingDraft ? <EyeOff className="h-3.5 w-3.5" /> : <Eye className="h-3.5 w-3.5" />}
+            {isPreviewingDraft ? 'Exit Live Preview' : 'Preview Draft'}
+          </button>
+          <button
+            type="button"
+            disabled={busy}
+            onClick={handleReloadLatest}
+            className="btn-secondary text-xs"
+            title="Reload latest draft from Firestore"
+          >
+            <RefreshCw className="h-3.5 w-3.5" />
+            Reload
+          </button>
+          <button
+            type="button"
+            disabled={busy}
+            onClick={handleResetToPublished}
+            className="btn-ghost text-xs"
+          >
+            Reset to Live
+          </button>
+          <button
+            type="button"
+            disabled={busy}
+            onClick={() => void handleSaveDraft()}
+            className="btn-secondary text-xs"
+          >
+            <Save className="h-3.5 w-3.5" />
+            Save Draft
+          </button>
+        </div>
+
         {isSuperAdmin && (
+          <div className="flex flex-wrap items-center gap-2 flex-1 xl:max-w-lg xl:justify-end">
+            <input
+              value={changeSummary}
+              onChange={(e) => setChangeSummary(e.target.value)}
+              placeholder="Change summary for version history..."
+              className="input-field py-1.5 text-xs flex-1 min-w-[180px]"
+            />
+            <button
+              type="button"
+              disabled={busy}
+              onClick={() => void handlePublish()}
+              className="btn-primary text-xs shrink-0"
+            >
+              <Rocket className="h-3.5 w-3.5" />
+              {busy ? 'Publishing...' : 'Publish Changes'}
+            </button>
+          </div>
+        )}
+      </div>
+
+      {incomingNominationActive && currentTab !== 'roles' && (
+        <div className="rounded-xl border border-navy-800 bg-beige-100 px-4 py-3 text-xs text-navy-900 flex items-center justify-between gap-2">
+          <span>
+            You have a pending Super Admin Succession nomination awaiting your verified acceptance.
+          </span>
+          <button type="button" onClick={() => setTab('roles')} className="btn-primary py-1 px-3 text-xs">
+            Review &amp; Accept
+          </button>
+        </div>
+      )}
+
+      {/* Navigation Sub-Tabs under /admin/* */}
+      <div className="flex flex-wrap gap-2">
+        {(isSuperAdmin || incomingNominationActive) && (
           <button
             type="button"
             onClick={() => setTab('roles')}
             className={`inline-flex items-center gap-2 rounded-xl px-4 py-2 text-xs font-semibold ${
-              tab === 'roles' ? 'bg-navy-800 text-white' : 'bg-white border border-beige-200 text-navy-800'
+              currentTab === 'roles' ? 'bg-navy-800 text-white' : 'bg-white border border-beige-200 text-navy-800'
             }`}
           >
             <Shield className="h-4 w-4" />
-            Role Governance
+            Roles &amp; Succession
           </button>
         )}
         <button
           type="button"
+          onClick={() => setTab('branding')}
+          className={`inline-flex items-center gap-2 rounded-xl px-4 py-2 text-xs font-semibold ${
+            currentTab === 'branding' ? 'bg-navy-800 text-white' : 'bg-white border border-beige-200 text-navy-800'
+          }`}
+        >
+          <Palette className="h-4 w-4" />
+          Branding &amp; Nav
+        </button>
+        <button
+          type="button"
+          onClick={() => setTab('taxonomy')}
+          className={`inline-flex items-center gap-2 rounded-xl px-4 py-2 text-xs font-semibold ${
+            currentTab === 'taxonomy' ? 'bg-navy-800 text-white' : 'bg-white border border-beige-200 text-navy-800'
+          }`}
+        >
+          <Tags className="h-4 w-4" />
+          Categories &amp; Lists
+        </button>
+        <button
+          type="button"
           onClick={() => setTab('policy')}
           className={`inline-flex items-center gap-2 rounded-xl px-4 py-2 text-xs font-semibold ${
-            tab === 'policy' ? 'bg-navy-800 text-white' : 'bg-white border border-beige-200 text-navy-800'
+            currentTab === 'policy' ? 'bg-navy-800 text-white' : 'bg-white border border-beige-200 text-navy-800'
           }`}
         >
           <Sliders className="h-4 w-4" />
-          Credit &amp; Portal Policy
+          Policy &amp; Leaderboard
+        </button>
+        <button
+          type="button"
+          onClick={() => setTab('versions')}
+          className={`inline-flex items-center gap-2 rounded-xl px-4 py-2 text-xs font-semibold ${
+            currentTab === 'versions' ? 'bg-navy-800 text-white' : 'bg-white border border-beige-200 text-navy-800'
+          }`}
+        >
+          <History className="h-4 w-4" />
+          Versions ({versions.length})
         </button>
         {isSuperAdmin && (
           <button
             type="button"
             onClick={() => setTab('audit')}
             className={`inline-flex items-center gap-2 rounded-xl px-4 py-2 text-xs font-semibold ${
-              tab === 'audit' ? 'bg-navy-800 text-white' : 'bg-white border border-beige-200 text-navy-800'
+              currentTab === 'audit' ? 'bg-navy-800 text-white' : 'bg-white border border-beige-200 text-navy-800'
             }`}
           >
             <FileClock className="h-4 w-4" />
@@ -158,297 +370,55 @@ export const AdminSettingsPage: React.FC = () => {
         </div>
       )}
 
-      {tab === 'roles' && isSuperAdmin && (
-        <div className="space-y-6">
-          <div className="portal-card p-6 overflow-x-auto">
-            <h2 className="font-serif text-xl font-bold text-navy-900 mb-4">
-              Appoint Secretaries &amp; Manage Access
-            </h2>
-            <table className="w-full text-left text-xs">
-              <thead>
-                <tr className="border-b border-beige-200 uppercase tracking-wider text-slate-500">
-                  <th className="py-2.5 pr-4">Member</th>
-                  <th className="py-2.5 pr-4">Current Role</th>
-                  <th className="py-2.5 pr-4">Assign Role</th>
-                  <th className="py-2.5">Account Status</th>
-                </tr>
-              </thead>
-              <tbody className="divide-y divide-beige-100">
-                {members.map((m) => (
-                  <tr key={m.uid}>
-                    <td className="py-3 pr-4">
-                      <p className="font-semibold text-navy-900">{m.name}</p>
-                      <p className="text-slate-500">{m.email}</p>
-                    </td>
-                    <td className="py-3 pr-4">
-                      <RoleBadge role={m.role} />
-                    </td>
-                    <td className="py-3 pr-4">
-                      <select
-                        disabled={busy || m.uid === identity?.uid}
-                        value={m.role}
-                        onChange={(e) =>
-                          void handleRoleChange(m.uid, e.target.value as UserRole, m.status)
-                        }
-                        className="input-field py-1.5 w-40 text-xs"
-                      >
-                        <option value="member">Member</option>
-                        <option value="secretary">Secretary</option>
-                        <option value="super_admin">Super Admin</option>
-                      </select>
-                    </td>
-                    <td className="py-3">
-                      <select
-                        disabled={busy || m.uid === identity?.uid}
-                        value={m.status}
-                        onChange={(e) =>
-                          void handleRoleChange(m.uid, m.role, e.target.value as MemberStatus)
-                        }
-                        className="input-field py-1.5 w-32 text-xs"
-                      >
-                        <option value="active">Active</option>
-                        <option value="suspended">Suspended</option>
-                      </select>
-                    </td>
-                  </tr>
-                ))}
-              </tbody>
-            </table>
-          </div>
-
-          <div className="portal-card-warm p-6 space-y-4">
-            <div>
-              <h2 className="font-serif text-xl font-bold text-navy-900">
-                Super Admin Succession &amp; Institutional Ownership
-              </h2>
-              <p className="mt-1 text-xs text-slate-600">
-                Safely hand over Super Admin privileges to a verified active account. The incoming account is
-                promoted and locked to bootstrap settings before any step-down of the current Super Admin.
-              </p>
-              {bootstrapInfo?.superAdminEmail && (
-                <p className="mt-2 rounded-lg border border-beige-300 bg-white px-3 py-2 text-xs text-navy-900">
-                  Institutional Bootstrap Lock:{' '}
-                  <span className="font-mono font-semibold">{bootstrapInfo.superAdminEmail}</span>
-                  {bootstrapInfo.claimedByUid ? ' (Claimed & Locked)' : ' (Unclaimed)'}
-                </p>
-              )}
-            </div>
-
-            <form
-              onSubmit={async (e) => {
-                e.preventDefault();
-                setBusy(true);
-                setErr(null);
-                setMsg(null);
-                try {
-                  await backendApi.transferSuperAdminSuccession({
-                    incomingUid,
-                    confirmEmail,
-                    demoteSelfTo: demoteSelfTo === 'keep' ? undefined : demoteSelfTo,
-                  });
-                  setMsg('Super Admin succession completed cleanly.');
-                  setIncomingUid('');
-                  setConfirmEmail('');
-                } catch (e2) {
-                  setErr(e2 instanceof Error ? e2.message : 'Succession transfer failed.');
-                } finally {
-                  setBusy(false);
-                }
-              }}
-              className="grid grid-cols-1 sm:grid-cols-3 gap-4"
-            >
-              <div>
-                <label className="text-xs font-semibold uppercase text-navy-800">
-                  Incoming Active Member
-                </label>
-                <select
-                  required
-                  value={incomingUid}
-                  onChange={(e) => setIncomingUid(e.target.value)}
-                  className="input-field mt-1 text-xs"
-                >
-                  <option value="">Select active account...</option>
-                  {members
-                    .filter((m) => m.status === 'active' && m.uid !== identity?.uid)
-                    .map((m) => (
-                      <option key={m.uid} value={m.uid}>
-                        {m.name} ({m.email})
-                      </option>
-                    ))}
-                </select>
-              </div>
-              <div>
-                <label className="text-xs font-semibold uppercase text-navy-800">
-                  Confirm Incoming Email
-                </label>
-                <input
-                  required
-                  type="email"
-                  value={confirmEmail}
-                  onChange={(e) => setConfirmEmail(e.target.value)}
-                  placeholder="Verify exact email address"
-                  className="input-field mt-1 text-xs"
-                />
-              </div>
-              <div>
-                <label className="text-xs font-semibold uppercase text-navy-800">
-                  Your Role After Transfer
-                </label>
-                <select
-                  value={demoteSelfTo}
-                  onChange={(e) => setDemoteSelfTo(e.target.value as 'keep' | 'secretary' | 'member')}
-                  className="input-field mt-1 text-xs"
-                >
-                  <option value="keep">Remain Co-Super Admin</option>
-                  <option value="secretary">Step Down to Secretary</option>
-                  <option value="member">Step Down to Member</option>
-                </select>
-              </div>
-              <div className="sm:col-span-3 flex justify-end">
-                <button type="submit" disabled={busy} className="btn-primary text-xs">
-                  <Shield className="h-4 w-4" />
-                  {busy ? 'Transferring...' : 'Execute Verified Succession'}
-                </button>
-              </div>
-            </form>
-          </div>
-        </div>
+      {currentTab === 'roles' && (
+        <RolesGovernanceTab
+          members={members}
+          currentUid={identity?.uid || ''}
+          isSuperAdmin={isSuperAdmin}
+          bootstrapInfo={bootstrapInfo}
+          successionRecord={successionRecord}
+          busy={busy}
+          onActionStart={() => {
+            setBusy(true);
+            setErr(null);
+            setMsg(null);
+          }}
+          onSuccess={(m) => setMsg(m)}
+          onError={(m) => setErr(m)}
+          onActionEnd={() => setBusy(false)}
+        />
       )}
 
-      {tab === 'policy' && (
-        <form onSubmit={handleSaveSettings} className="portal-card p-6 space-y-5">
-          <h2 className="font-serif text-xl font-bold text-navy-900">
-            Credit &amp; Portal Configuration
-          </h2>
-          {!isSuperAdmin && (
-            <p className="text-xs text-amber-800 bg-amber-50 border border-amber-200 rounded-xl p-3">
-              Read-only view: Only Super Admins may modify society-wide credit policies.
-            </p>
-          )}
-          <div className="grid grid-cols-1 sm:grid-cols-2 lg:grid-cols-3 gap-4">
-            <div>
-              <label className="text-xs font-semibold uppercase text-navy-800">
-                Secretary Max Credit Award
-              </label>
-              <input
-                type="number"
-                disabled={!isSuperAdmin}
-                value={secretaryMax}
-                onChange={(e) => setSecretaryMax(Number(e.target.value))}
-                className="input-field mt-1"
-              />
-            </div>
-            <div>
-              <label className="text-xs font-semibold uppercase text-navy-800">
-                Deadline Reminder (Hours Before)
-              </label>
-              <input
-                type="number"
-                disabled={!isSuperAdmin}
-                value={reminderHours}
-                onChange={(e) => setReminderHours(Number(e.target.value))}
-                className="input-field mt-1"
-              />
-            </div>
-            <div>
-              <label className="text-xs font-semibold uppercase text-navy-800">
-                Academic Cycle
-              </label>
-              <input
-                disabled={!isSuperAdmin}
-                value={cycle}
-                onChange={(e) => setCycle(e.target.value)}
-                className="input-field mt-1"
-              />
-            </div>
-            <div>
-              <label className="text-xs font-semibold uppercase text-navy-800">
-                Member Registration Mode
-              </label>
-              <select
-                disabled={!isSuperAdmin}
-                value={registrationMode}
-                onChange={(e) => setRegistrationMode(e.target.value as 'invite_only' | 'open')}
-                className="input-field mt-1"
-              >
-                <option value="invite_only">Invite-Only (Recommended — Requires Pre-Approval)</option>
-                <option value="open">Open Cohort Window (Self-Provision Member)</option>
-              </select>
-            </div>
-            <div>
-              <label className="text-xs font-semibold uppercase text-navy-800">
-                Default Low Priority Credits
-              </label>
-              <input
-                type="number"
-                disabled={!isSuperAdmin}
-                value={lowCr}
-                onChange={(e) => setLowCr(Number(e.target.value))}
-                className="input-field mt-1"
-              />
-            </div>
-            <div>
-              <label className="text-xs font-semibold uppercase text-navy-800">
-                Default Medium Priority Credits
-              </label>
-              <input
-                type="number"
-                disabled={!isSuperAdmin}
-                value={medCr}
-                onChange={(e) => setMedCr(Number(e.target.value))}
-                className="input-field mt-1"
-              />
-            </div>
-            <div>
-              <label className="text-xs font-semibold uppercase text-navy-800">
-                Default High / Urgent Credits
-              </label>
-              <div className="grid grid-cols-2 gap-2 mt-1">
-                <input
-                  type="number"
-                  disabled={!isSuperAdmin}
-                  value={highCr}
-                  onChange={(e) => setHighCr(Number(e.target.value))}
-                  className="input-field"
-                  title="High"
-                />
-                <input
-                  type="number"
-                  disabled={!isSuperAdmin}
-                  value={urgentCr}
-                  onChange={(e) => setUrgentCr(Number(e.target.value))}
-                  className="input-field"
-                  title="Urgent"
-                />
-              </div>
-            </div>
-          </div>
-
-          <label className="inline-flex items-center gap-2 text-xs font-semibold text-navy-800">
-            <input
-              type="checkbox"
-              disabled={!isSuperAdmin}
-              checked={allowSelfEdit}
-              onChange={(e) => setAllowSelfEdit(e.target.checked)}
-            />
-            Allow members to update their own bio, designation, and avatar
-          </label>
-
-          {isSuperAdmin && (
-            <div className="flex justify-end">
-              <button type="submit" disabled={busy} className="btn-primary">
-                <Save className="h-4 w-4" />
-                {busy ? 'Saving...' : 'Save Configuration'}
-              </button>
-            </div>
-          )}
-        </form>
+      {currentTab === 'branding' && (
+        <BrandingNavigationTab draft={localDraft} onChangeDraft={updateLocalDraft} />
       )}
 
-      {tab === 'audit' && isSuperAdmin && (
+      {currentTab === 'taxonomy' && (
+        <TaxonomyConfigTab draft={localDraft} onChangeDraft={updateLocalDraft} />
+      )}
+
+      {currentTab === 'policy' && (
+        <PolicyLeaderboardTab
+          draft={localDraft}
+          isSuperAdmin={isSuperAdmin}
+          onChangeDraft={updateLocalDraft}
+        />
+      )}
+
+      {currentTab === 'versions' && (
+        <VersionHistoryTab
+          versions={versions}
+          activeVersionNumber={publishedConfig.publishedVersionNumber}
+          isSuperAdmin={isSuperAdmin}
+          busy={busy}
+          onRollback={handleRollback}
+        />
+      )}
+
+      {currentTab === 'audit' && isSuperAdmin && (
         <div className="portal-card p-6 overflow-x-auto">
           <h2 className="font-serif text-xl font-bold text-navy-900 mb-4">
-            Immutable Security Audit Logs
+            Immutable Security &amp; Configuration Audit Logs
           </h2>
           <table className="w-full text-left text-xs">
             <thead>

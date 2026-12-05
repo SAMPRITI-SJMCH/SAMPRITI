@@ -3,6 +3,12 @@ import { computeEffectiveEventStatus } from '@/services/db/events.repo';
 import { validateAttachmentFile } from '@/services/storage/storage.service';
 import { DEFAULT_CREDIT_POLICY, DEFAULT_PORTAL_CONFIG } from '@/services/db/admin.repo';
 import { COLLECTIONS, toIsoString } from '@/services/db/collections';
+import {
+  DEFAULT_PUBLISHED_CONFIG,
+  createInitialDraftFromPublished,
+  hydratePublishedConfig,
+  validateConfigurationForPublish,
+} from '@/config/defaultPortalConfig';
 import { assertRoleStatusChangeAllowed } from '@/services/functions/governanceGuards';
 import { APP_CONFIG } from '@/config/app.config';
 
@@ -168,5 +174,65 @@ describe('Governance & Last Active Super Admin Guards', () => {
         activeSuperAdminCount: 1,
       }),
     ).toThrow(/Only Super Admins/i);
+  });
+});
+
+describe('Stage 2.1 Dynamic Configuration Engine & Preview/Validation Logic', () => {
+  it('hydrates from legacy system_settings when unpublished and prefers config_published once live', () => {
+    const prePublish = hydratePublishedConfig(null, {
+      portalConfig: { academicCycle: '2025–2026', registrationMode: 'open' },
+      creditPolicy: { secretaryMaxAwardPerAction: 75 },
+    });
+    expect(prePublish.session.academicCycle).toBe('2025–2026');
+    expect(prePublish.session.registrationMode).toBe('open');
+    expect(prePublish.workflowAndCredits.secretaryMaxAwardPerAction).toBe(75);
+
+    const postPublish = hydratePublishedConfig(
+      {
+        ...DEFAULT_PUBLISHED_CONFIG,
+        publishedVersionNumber: 2,
+        branding: { ...DEFAULT_PUBLISHED_CONFIG.branding, societyName: 'SAMPRITI 2.0' },
+        session: { ...DEFAULT_PUBLISHED_CONFIG.session, academicCycle: '2027–2028', registrationMode: 'invite_only' },
+      },
+      { portalConfig: { academicCycle: '2025–2026', registrationMode: 'open' } },
+    );
+    expect(postPublish.branding.societyName).toBe('SAMPRITI 2.0');
+    expect(postPublish.session.academicCycle).toBe('2027–2028');
+    expect(postPublish.session.registrationMode).toBe('invite_only');
+  });
+
+  it('validates branding, URLs, security bounds, and admin lockout guards before publishing', () => {
+    expect(() => validateConfigurationForPublish(DEFAULT_PUBLISHED_CONFIG)).not.toThrow();
+
+    const badColor = createInitialDraftFromPublished(DEFAULT_PUBLISHED_CONFIG);
+    badColor.branding = {
+      ...badColor.branding,
+      theme: { ...badColor.branding.theme, primaryColor: 'red' },
+    };
+    expect(() => validateConfigurationForPublish(badColor)).toThrow(/hex color/i);
+
+    const badUrl = createInitialDraftFromPublished(DEFAULT_PUBLISHED_CONFIG);
+    badUrl.branding = { ...badUrl.branding, logoUrl: 'javascript:alert(1)' };
+    expect(() => validateConfigurationForPublish(badUrl)).toThrow(/https:\/\//i);
+
+    const overCap = createInitialDraftFromPublished(DEFAULT_PUBLISHED_CONFIG);
+    overCap.workflowAndCredits = { ...overCap.workflowAndCredits, secretaryMaxAwardPerAction: 5000 };
+    expect(() => validateConfigurationForPublish(overCap)).toThrow(/0 and 1000/i);
+
+    const hiddenAdmin = createInitialDraftFromPublished(DEFAULT_PUBLISHED_CONFIG);
+    hiddenAdmin.navigation = {
+      items: hiddenAdmin.navigation.items.map((i) =>
+        i.moduleKey === 'admin' ? { ...i, visible: false } : i,
+      ),
+    };
+    expect(() => validateConfigurationForPublish(hiddenAdmin)).toThrow(/Essential module/i);
+
+    const hiddenMembers = createInitialDraftFromPublished(DEFAULT_PUBLISHED_CONFIG);
+    hiddenMembers.navigation = {
+      items: hiddenMembers.navigation.items.map((i) =>
+        i.moduleKey === 'members' ? { ...i, visible: false } : i,
+      ),
+    };
+    expect(() => validateConfigurationForPublish(hiddenMembers)).toThrow(/Essential module/i);
   });
 });

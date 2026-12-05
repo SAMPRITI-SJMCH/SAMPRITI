@@ -5,6 +5,7 @@ import { sparkBackendApi } from '@/services/functions/sparkFallback';
 import type {
   AttachmentRef,
   CreditPolicySettings,
+  DraftPortalConfiguration,
   EventScheduleItem,
   EventStatus,
   MemberStatus,
@@ -86,11 +87,18 @@ const cloudFunctionsApi = {
     designation?: string;
   }) => callBackend<typeof payload, { success: boolean }>('assignMemberRole', payload),
 
-  transferSuperAdminSuccession: (payload: {
+  nominateSuperAdminSuccession: (payload: {
     incomingUid: string;
     confirmEmail: string;
-    demoteSelfTo?: Extract<UserRole, 'secretary' | 'member'>;
-  }) => callBackend<typeof payload, { success: boolean; incomingUid: string }>('transferSuperAdminSuccession', payload),
+    demoteOutgoingTo: 'secretary' | 'member' | 'keep';
+    expiryHours?: number;
+  }) => callBackend<typeof payload, { success: boolean; expiresAtMs: number }>('nominateSuperAdminSuccession', payload),
+
+  cancelSuperAdminSuccession: () =>
+    callBackend<Record<string, never>, { success: boolean }>('cancelSuperAdminSuccession', {}),
+
+  acceptSuperAdminSuccession: () =>
+    callBackend<Record<string, never>, { success: boolean; incomingUid: string }>('acceptSuperAdminSuccession', {}),
 
   createOrUpdateEvent: (payload: {
     eventId?: string;
@@ -189,6 +197,23 @@ const cloudFunctionsApi = {
     creditPolicy?: Partial<CreditPolicySettings>;
     portalConfig?: Partial<PortalConfigSettings>;
   }) => callBackend<typeof payload, { success: boolean }>('updateSystemSettings', payload),
+
+  saveConfigDraft: (payload: {
+    draft: DraftPortalConfiguration;
+    expectedDraftRevision: number | null;
+    dirtySections?: string[];
+  }) => sparkBackendApi.saveConfigDraft(payload),
+
+  publishConfigChanges: (payload: {
+    draft: DraftPortalConfiguration;
+    expectedBaseVersionNumber: number;
+    changeSummary: string;
+  }) => sparkBackendApi.publishConfigChanges(payload),
+
+  rollbackConfigVersion: (payload: {
+    targetVersionId: string;
+    reason?: string;
+  }) => sparkBackendApi.rollbackConfigVersion(payload),
 
   registerFcmToken: (payload: { token: string; userAgent: string }) =>
     callBackend<typeof payload, { success: boolean }>('registerFcmToken', payload),

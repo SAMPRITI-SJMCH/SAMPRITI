@@ -3,6 +3,7 @@ import { Link } from 'react-router-dom';
 import { Check, MailCheck, Search, Trash2, UserCheck, UserPlus, X } from 'lucide-react';
 import { USE_CLOUD_FUNCTIONS } from '@/config/firebase.config';
 import { useAuth } from '@/contexts/AuthContext';
+import { useConfiguration } from '@/contexts/ConfigurationContext';
 import { usePortalData } from '@/contexts/PortalDataContext';
 import { backendApi } from '@/services/functions/backendApi';
 import { MemberAvatar, RoleBadge } from '@/components/ui/Badges';
@@ -11,6 +12,7 @@ import type { UserRole } from '@/types/domain';
 export const MembersDirectoryPage: React.FC = () => {
   const { effectiveRole } = useAuth();
   const { members, memberInvites, enrollmentRequests } = usePortalData();
+  const { config } = useConfiguration();
   const isStaff = effectiveRole === 'super_admin' || effectiveRole === 'secretary';
   const [requestRoles, setRequestRoles] = useState<Record<string, 'member' | 'secretary'>>({});
   const [reviewingUid, setReviewingUid] = useState<string | null>(null);
@@ -22,7 +24,9 @@ export const MembersDirectoryPage: React.FC = () => {
   const [mode, setMode] = useState<'invite' | 'direct'>('invite');
   const [name, setName] = useState('');
   const [email, setEmail] = useState('');
-  const [designation, setDesignation] = useState('Editorial Member');
+  const [designation, setDesignation] = useState(
+    config.taxonomy.defaultDesignations[0] || 'Editorial Member',
+  );
   const [batchOrDepartment, setBatchOrDepartment] = useState('');
   const [role, setRole] = useState<UserRole>('member');
   const [tempPassword, setTempPassword] = useState('');
@@ -386,10 +390,16 @@ export const MembersDirectoryPage: React.FC = () => {
               <label className="text-xs font-semibold uppercase text-navy-800">Designation</label>
               <input
                 required
+                list="sampriti-designations"
                 value={designation}
                 onChange={(e) => setDesignation(e.target.value)}
                 className="input-field mt-1"
               />
+              <datalist id="sampriti-designations">
+                {config.taxonomy.defaultDesignations.map((d) => (
+                  <option key={d} value={d} />
+                ))}
+              </datalist>
             </div>
 
             <div>
@@ -414,10 +424,7 @@ export const MembersDirectoryPage: React.FC = () => {
               >
                 <option value="member">Member</option>
                 {effectiveRole === 'super_admin' && (
-                  <>
-                    <option value="secretary">Secretary</option>
-                    <option value="super_admin">Super Admin</option>
-                  </>
+                  <option value="secretary">Secretary</option>
                 )}
               </select>
             </div>

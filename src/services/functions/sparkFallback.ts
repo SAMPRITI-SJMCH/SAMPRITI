@@ -14,15 +14,24 @@ import {
 } from 'firebase/firestore';
 import { getFirebaseClient } from '@/services/firebase/client';
 import { COLLECTIONS } from '@/services/db/collections';
-import { DEFAULT_CREDIT_POLICY, DEFAULT_PORTAL_CONFIG } from '@/services/db/admin.repo';
+import { DEFAULT_CREDIT_POLICY } from '@/services/db/admin.repo';
+import {
+  SAMPRITI_SOCIETY_ID,
+  createInitialDraftFromPublished,
+  hydratePublishedConfig,
+  validateConfigurationForPublish,
+} from '@/config/defaultPortalConfig';
 import { assertRoleStatusChangeAllowed } from '@/services/functions/governanceGuards';
 import type {
   AttachmentRef,
+  ConfigurationVersion,
   CreditPolicySettings,
+  DraftPortalConfiguration,
   EventScheduleItem,
   EventStatus,
   MemberStatus,
   PortalConfigSettings,
+  PublishedPortalConfiguration,
   SocietyAnnouncement,
   SocietyEvent,
   TaskPriority,
@@ -55,20 +64,47 @@ async function getCallerRole(uid: string): Promise<UserRole> {
   return (snap.data().role as UserRole) || 'member';
 }
 
-async function getCreditPolicySpark(): Promise<CreditPolicySettings> {
+async function getEffectivePublishedConfigSpark(): Promise<PublishedPortalConfiguration> {
   const { db } = getFirebaseClient();
-  const snap = await getDoc(doc(db, COLLECTIONS.SYSTEM_SETTINGS, 'credit_policy')).catch(() => null);
-  return snap && snap.exists()
-    ? { ...DEFAULT_CREDIT_POLICY, ...(snap.data() as Partial<CreditPolicySettings>) }
-    : DEFAULT_CREDIT_POLICY;
+  const [pubSnap, creditSnap, portalSnap] = await Promise.all([
+    getDoc(doc(db, COLLECTIONS.CONFIG_PUBLISHED, SAMPRITI_SOCIETY_ID)).catch(() => null),
+    getDoc(doc(db, COLLECTIONS.SYSTEM_SETTINGS, 'credit_policy')).catch(() => null),
+    getDoc(doc(db, COLLECTIONS.SYSTEM_SETTINGS, 'portal_config')).catch(() => null),
+  ]);
+  return hydratePublishedConfig(
+    pubSnap && pubSnap.exists() ? (pubSnap.data() as Partial<PublishedPortalConfiguration>) : null,
+    {
+      creditPolicy:
+        creditSnap && creditSnap.exists() ? (creditSnap.data() as Partial<CreditPolicySettings>) : null,
+      portalConfig:
+        portalSnap && portalSnap.exists() ? (portalSnap.data() as Partial<PortalConfigSettings>) : null,
+    },
+  );
+}
+
+async function getCreditPolicySpark(): Promise<CreditPolicySettings> {
+  const cfg = await getEffectivePublishedConfigSpark();
+  return {
+    secretaryMaxAwardPerAction: cfg.workflowAndCredits.secretaryMaxAwardPerAction,
+    defaultLowPriorityCredits: cfg.workflowAndCredits.defaultLowPriorityCredits,
+    defaultMediumPriorityCredits: cfg.workflowAndCredits.defaultMediumPriorityCredits,
+    defaultHighPriorityCredits: cfg.workflowAndCredits.defaultHighPriorityCredits,
+    defaultUrgentPriorityCredits: cfg.workflowAndCredits.defaultUrgentPriorityCredits,
+    deadlineReminderHoursBefore: cfg.workflowAndCredits.deadlineReminderHoursBefore,
+    achievementMilestones: cfg.workflowAndCredits.achievementMilestones,
+  };
 }
 
 async function getPortalConfigSpark(): Promise<PortalConfigSettings> {
-  const { db } = getFirebaseClient();
-  const snap = await getDoc(doc(db, COLLECTIONS.SYSTEM_SETTINGS, 'portal_config')).catch(() => null);
-  return snap && snap.exists()
-    ? { ...DEFAULT_PORTAL_CONFIG, ...(snap.data() as Partial<PortalConfigSettings>) }
-    : DEFAULT_PORTAL_CONFIG;
+  const cfg = await getEffectivePublishedConfigSpark();
+  return {
+    societyName: cfg.branding.societyName,
+    institutionName: cfg.branding.institutionName,
+    academicCycle: cfg.session.academicCycle,
+    registrationMode: cfg.session.registrationMode,
+    allowSelfProfileEdit: cfg.session.allowSelfProfileEdit,
+    enablePushNotifications: cfg.session.enablePushNotifications,
+  };
 }
 
 async function writeAudit(params: {
@@ -76,7 +112,7 @@ async function writeAudit(params: {
   actorEmail?: string | null;
   actorRole: UserRole;
   action: string;
-  targetType: 'member' | 'task' | 'submission' | 'event' | 'credit' | 'announcement' | 'settings' | 'enrollment';
+  targetType: 'member' | 'task' | 'submission' | 'event' | 'credit' | 'announcement' | 'settings' | 'enrollment' | 'config';
   targetId: string;
   details: Record<string, unknown>;
 }) {
@@ -245,10 +281,11 @@ export const sparkBackendApi = {
       const bootData = bootstrapSnap.data();
       const bootEmail = String(bootData.superAdminEmail || '').trim().toLowerCase();
       const claimedByUid = bootData.claimedByUid ? String(bootData.claimedByUid) : '';
-      if (bootEmail && bootEmail === normalizedEmail && (!claimedByUid || claimedByUid === user.uid)) {
+      const bootstrapLocked = Boolean(bootData.bootstrapLocked);
+      if (bootEmail && bootEmail === normalizedEmail && !claimedByUid && !bootstrapLocked) {
         if (user.emailVerified) {
           matchedRole = 'super_admin';
-          claimedBootstrap = !claimedByUid;
+          claimedBootstrap = true;
         } else {
           pendingVerifiedRole = 'super_admin';
         }
@@ -259,15 +296,19 @@ export const sparkBackendApi = {
       !matchedRole &&
       inviteSnap &&
       inviteSnap.exists() &&
-      (!inviteSnap.data().claimedByUid || inviteSnap.data().claimedByUid === user.uid)
+      !inviteSnap.data().claimedByUid &&
+      !inviteSnap.data().revokedAt
     ) {
       const inv = inviteSnap.data();
-      const invRole = inv.role as UserRole;
-      if (invRole === 'member' || user.emailVerified) {
-        matchedRole = invRole;
-        matchedInvite = inv;
-      } else {
-        pendingVerifiedRole = invRole;
+      const expiresAtMs = typeof inv.expiresAtMs === 'number' ? inv.expiresAtMs : null;
+      if (expiresAtMs === null || Date.now() <= expiresAtMs) {
+        const rawInvRole = inv.role as UserRole;
+        if (rawInvRole === 'secretary' && !user.emailVerified) {
+          pendingVerifiedRole = 'secretary';
+        } else if (rawInvRole === 'member' || rawInvRole === 'secretary') {
+          matchedRole = rawInvRole;
+          matchedInvite = inv;
+        }
       }
     }
 
@@ -338,6 +379,7 @@ export const sparkBackendApi = {
       if (claimedBootstrap) {
         await updateDoc(bootstrapRef, {
           claimedByUid: user.uid,
+          bootstrapLocked: true,
           claimedAt: now,
           updatedAt: now,
         }).catch(() => {});
@@ -362,7 +404,8 @@ export const sparkBackendApi = {
     }
 
     let currentRole = (existing.role as UserRole) || 'member';
-    if (matchedRole && matchedRole !== currentRole) {
+    const hasRevokedHistory = Boolean(existing.roleRevokedAt);
+    if (matchedRole && matchedRole !== currentRole && currentRole === 'member' && !hasRevokedHistory) {
       currentRole = matchedRole;
       await updateDoc(memberRef, {
         role: matchedRole,
@@ -375,6 +418,7 @@ export const sparkBackendApi = {
       if (claimedBootstrap) {
         await updateDoc(bootstrapRef, {
           claimedByUid: user.uid,
+          bootstrapLocked: true,
           claimedAt: now,
           updatedAt: now,
         }).catch(() => {});
@@ -553,6 +597,9 @@ export const sparkBackendApi = {
     const user = getCallerIdentity();
     const { db } = getFirebaseClient();
     const callerRole = await getCallerRole(user.uid);
+    if (payload.role === 'super_admin') {
+      throw new Error('Super Admin role cannot be assigned via email invites; use verified two-step succession.');
+    }
     const email = payload.email.trim().toLowerCase();
 
     await setDoc(doc(db, COLLECTIONS.MEMBER_INVITES, email), {
@@ -667,9 +714,16 @@ export const sparkBackendApi = {
       status: nextStatus,
       updatedAt: new Date().toISOString(),
     };
+    if (currentRole !== 'member' && payload.role === 'member') {
+      updates.roleRevokedAt = new Date().toISOString();
+    }
     if (payload.designation) updates.designation = payload.designation;
 
     await updateDoc(targetRef, updates);
+    const targetEmail = String(targetSnap.data().email || '').trim().toLowerCase();
+    if (targetEmail && payload.role === 'member' && currentRole !== 'member') {
+      await deleteDoc(doc(db, COLLECTIONS.MEMBER_INVITES, targetEmail)).catch(() => {});
+    }
     await dispatchInAppNotifications({
       recipientUids: [payload.targetUid],
       type: 'role_changed',
@@ -689,25 +743,30 @@ export const sparkBackendApi = {
     return { success: true };
   },
 
-  async transferSuperAdminSuccession(payload: {
+  async nominateSuperAdminSuccession(payload: {
     incomingUid: string;
     confirmEmail: string;
-    demoteSelfTo?: Extract<UserRole, 'secretary' | 'member'>;
+    demoteOutgoingTo: 'secretary' | 'member' | 'keep';
+    expiryHours?: number;
   }) {
     const user = getCallerIdentity();
     const { db } = getFirebaseClient();
     const callerRole = await getCallerRole(user.uid);
     if (callerRole !== 'super_admin') {
-      throw new Error('Only the active Super Admin can perform Super Admin succession.');
+      throw new Error('Only an active Super Admin can initiate Super Admin succession.');
     }
     if (payload.incomingUid === user.uid) {
       throw new Error('Select a different active member as the incoming Super Admin.');
     }
 
     const incomingRef = doc(db, COLLECTIONS.MEMBERS, payload.incomingUid);
-    const incomingSnap = await getDoc(incomingRef);
+    const successionRef = doc(db, COLLECTIONS.SYSTEM_SETTINGS, 'succession');
+    const [incomingSnap, existingSuccession] = await Promise.all([
+      getDoc(incomingRef),
+      getDoc(successionRef),
+    ]);
     if (!incomingSnap.exists()) {
-      throw new Error('Incoming Super Admin must first sign in to verify their account and create a member profile.');
+      throw new Error('Incoming Super Admin must first sign in and activate a member profile.');
     }
     const incomingData = incomingSnap.data();
     if (incomingData.status !== 'active') {
@@ -717,59 +776,153 @@ export const sparkBackendApi = {
     if (!incomingEmail || incomingEmail !== payload.confirmEmail.trim().toLowerCase()) {
       throw new Error('Confirmation email does not match the selected member account.');
     }
+    if (existingSuccession.exists()) {
+      const sData = existingSuccession.data();
+      if (sData.status === 'pending_acceptance' && Number(sData.expiresAtMs || 0) > Date.now()) {
+        throw new Error('An active pending succession nomination already exists. Cancel it before creating another.');
+      }
+    }
 
     const now = new Date().toISOString();
-    // Step 1: Promote incoming Super Admin first so at least one active Super Admin always exists
-    await updateDoc(incomingRef, {
-      role: 'super_admin',
-      status: 'active',
+    const ttlHours = Math.min(168, Math.max(1, payload.expiryHours || 72));
+    const expiresAtMs = Date.now() + ttlHours * 3_600_000;
+
+    await setDoc(successionRef, {
+      incomingUid: payload.incomingUid,
+      incomingEmail,
+      outgoingUid: user.uid,
+      demoteOutgoingTo: payload.demoteOutgoingTo,
+      status: 'pending_acceptance',
+      nominatedAt: now,
+      expiresAtMs,
       updatedAt: now,
-    });
-
-    // Step 2: Update single-use bootstrap metadata to bind institutional ownership
-    await setDoc(
-      doc(db, COLLECTIONS.SYSTEM_SETTINGS, 'bootstrap'),
-      {
-        superAdminEmail: incomingEmail,
-        claimedByUid: payload.incomingUid,
-        claimedAt: now,
-        updatedAt: now,
-        transferredFromUid: user.uid,
-      },
-      { merge: true },
-    );
-
-    await writeAudit({
-      actorUid: user.uid,
-      actorEmail: user.email,
-      actorRole: callerRole,
-      action: 'member.super_admin_succession',
-      targetType: 'member',
-      targetId: payload.incomingUid,
-      details: {
-        incomingUid: payload.incomingUid,
-        incomingEmail,
-        demoteSelfTo: payload.demoteSelfTo || null,
-      },
     });
 
     await dispatchInAppNotifications({
       recipientUids: [payload.incomingUid],
       type: 'role_changed',
-      title: 'Super Admin Ownership Transferred',
-      body: 'You are now an active Super Admin for the SAMPRITI Management Portal.',
-      actionRoute: '/settings',
+      title: 'Super Admin Succession Nomination',
+      body: 'You have been nominated as incoming Super Admin. Visit Admin & Settings -> Role Governance to verify your email and accept ownership.',
+      actionRoute: '/admin',
     });
 
-    // Step 3: Only step down current Super Admin after incoming Super Admin is verified active
-    if (payload.demoteSelfTo) {
-      await updateDoc(doc(db, COLLECTIONS.MEMBERS, user.uid), {
-        role: payload.demoteSelfTo,
+    await writeAudit({
+      actorUid: user.uid,
+      actorEmail: user.email,
+      actorRole: callerRole,
+      action: 'member.super_admin_nominated',
+      targetType: 'member',
+      targetId: payload.incomingUid,
+      details: { incomingEmail, demoteOutgoingTo: payload.demoteOutgoingTo, expiresAtMs },
+    });
+
+    return { success: true, expiresAtMs };
+  },
+
+  async cancelSuperAdminSuccession() {
+    const user = getCallerIdentity();
+    const { db } = getFirebaseClient();
+    const callerRole = await getCallerRole(user.uid);
+    const successionRef = doc(db, COLLECTIONS.SYSTEM_SETTINGS, 'succession');
+    const now = new Date().toISOString();
+    await updateDoc(successionRef, {
+      status: 'cancelled',
+      cancelledByUid: user.uid,
+      cancelledAt: now,
+      updatedAt: now,
+    });
+    await writeAudit({
+      actorUid: user.uid,
+      actorEmail: user.email,
+      actorRole: callerRole,
+      action: 'member.super_admin_nomination_cancelled',
+      targetType: 'settings',
+      targetId: 'succession',
+      details: {},
+    }).catch(() => {});
+    return { success: true };
+  },
+
+  async acceptSuperAdminSuccession() {
+    const user = getCallerIdentity();
+    await user.reload();
+    if (!user.emailVerified) {
+      throw new Error('Please verify your email address before accepting Super Admin custody.');
+    }
+    const { db } = getFirebaseClient();
+    const successionRef = doc(db, COLLECTIONS.SYSTEM_SETTINGS, 'succession');
+    const bootstrapRef = doc(db, COLLECTIONS.SYSTEM_SETTINGS, 'bootstrap');
+    const successionSnap = await getDoc(successionRef);
+    if (!successionSnap.exists()) {
+      throw new Error('No succession nomination found.');
+    }
+    const sData = successionSnap.data();
+    if (sData.status !== 'pending_acceptance') {
+      throw new Error('Succession nomination is no longer active.');
+    }
+    if (String(sData.incomingUid) !== user.uid) {
+      throw new Error('You are not the nominated incoming Super Admin.');
+    }
+    if (Date.now() > Number(sData.expiresAtMs || 0)) {
+      throw new Error('This succession nomination has expired.');
+    }
+
+    const outgoingUid = String(sData.outgoingUid || '');
+    const incomingEmail = (user.email || String(sData.incomingEmail || '')).trim().toLowerCase();
+    const demoteOutgoingTo = String(sData.demoteOutgoingTo || 'keep') as 'secretary' | 'member' | 'keep';
+    const now = new Date().toISOString();
+
+    const batch = writeBatch(db);
+    batch.update(doc(db, COLLECTIONS.MEMBERS, user.uid), {
+      role: 'super_admin',
+      status: 'active',
+      updatedAt: now,
+    });
+    batch.update(bootstrapRef, {
+      superAdminEmail: incomingEmail,
+      claimedByUid: user.uid,
+      bootstrapLocked: true,
+      transferredFromUid: outgoingUid,
+      claimedAt: now,
+      updatedAt: now,
+    });
+    if (demoteOutgoingTo === 'secretary' || demoteOutgoingTo === 'member') {
+      batch.update(doc(db, COLLECTIONS.MEMBERS, outgoingUid), {
+        role: demoteOutgoingTo,
+        roleRevokedAt: now,
         updatedAt: now,
       });
     }
+    batch.update(successionRef, {
+      status: 'completed',
+      acceptedByUid: user.uid,
+      acceptedAt: now,
+      updatedAt: now,
+    });
+    const auditRef = doc(collection(db, COLLECTIONS.AUDIT_LOGS));
+    batch.set(auditRef, {
+      actorUid: user.uid,
+      actorEmail: user.email || '',
+      actorRole: 'super_admin',
+      action: 'member.super_admin_succession_accepted',
+      targetType: 'member',
+      targetId: user.uid,
+      details: { outgoingUid, incomingEmail, demoteOutgoingTo },
+      createdAt: now,
+    });
 
-    return { success: true, incomingUid: payload.incomingUid };
+    await batch.commit();
+
+    const outgoingSnap = await getDoc(doc(db, COLLECTIONS.MEMBERS, outgoingUid)).catch(() => null);
+    const outgoingEmail = outgoingSnap?.exists()
+      ? String(outgoingSnap.data().email || '').trim().toLowerCase()
+      : '';
+    await Promise.all([
+      deleteDoc(doc(db, COLLECTIONS.MEMBER_INVITES, incomingEmail)).catch(() => {}),
+      outgoingEmail ? deleteDoc(doc(db, COLLECTIONS.MEMBER_INVITES, outgoingEmail)).catch(() => {}) : Promise.resolve(),
+    ]);
+
+    return { success: true, incomingUid: user.uid };
   },
 
   async createOrUpdateEvent(payload: {
@@ -1483,6 +1636,263 @@ export const sparkBackendApi = {
       details: {},
     });
     return { success: true };
+  },
+
+  async saveConfigDraft(payload: {
+    draft: DraftPortalConfiguration;
+    expectedDraftRevision: number | null;
+    dirtySections?: string[];
+  }): Promise<{ draftRevision: number }> {
+    const user = getCallerIdentity();
+    const { db } = getFirebaseClient();
+    const [callerRole, callerSnap] = await Promise.all([
+      getCallerRole(user.uid),
+      getDoc(doc(db, COLLECTIONS.MEMBERS, user.uid)),
+    ]);
+    if (callerRole !== 'super_admin' && callerRole !== 'secretary') {
+      throw new Error('Only staff can save configuration drafts.');
+    }
+
+    const callerName = callerSnap.exists() ? String(callerSnap.data().name || '') : user.email || 'Staff';
+    const draftRef = doc(db, COLLECTIONS.CONFIG_DRAFTS, SAMPRITI_SOCIETY_ID);
+    const now = new Date().toISOString();
+
+    const nextRevision = await runTransaction(db, async (tx) => {
+      const existingSnap = await tx.get(draftRef);
+      if (existingSnap.exists()) {
+        const liveRevision = Number(existingSnap.data().draftRevision || 0);
+        if (payload.expectedDraftRevision !== null && liveRevision !== payload.expectedDraftRevision) {
+          throw new Error(
+            'Draft conflict detected: another administrator modified or published changes. Reload the latest draft before saving.',
+          );
+        }
+        const computedRevision = liveRevision + 1;
+        const baseData = existingSnap.data() as DraftPortalConfiguration;
+        const nextDraft: DraftPortalConfiguration = {
+          ...payload.draft,
+          societyId: SAMPRITI_SOCIETY_ID,
+          draftRevision: computedRevision,
+          lastEditedByUid: user.uid,
+          lastEditedByName: callerName,
+          lastEditedAt: now,
+          dirtySections: payload.dirtySections || payload.draft.dirtySections || ['updated'],
+          ...(callerRole === 'secretary'
+            ? {
+                session: baseData.session,
+                rolesAndPermissions: baseData.rolesAndPermissions,
+                workflowAndCredits: {
+                  ...payload.draft.workflowAndCredits,
+                  secretaryMaxAwardPerAction: baseData.workflowAndCredits.secretaryMaxAwardPerAction,
+                  maxAttachmentSizeMb: baseData.workflowAndCredits.maxAttachmentSizeMb,
+                  maxAvatarSizeMb: baseData.workflowAndCredits.maxAvatarSizeMb,
+                },
+              }
+            : {}),
+        };
+        tx.set(draftRef, nextDraft);
+        return computedRevision;
+      }
+
+      if (callerRole !== 'super_admin') {
+        throw new Error('Only a Super Admin can initialize the first configuration draft.');
+      }
+      const nextDraft: DraftPortalConfiguration = {
+        ...payload.draft,
+        societyId: SAMPRITI_SOCIETY_ID,
+        draftRevision: 1,
+        lastEditedByUid: user.uid,
+        lastEditedByName: callerName,
+        lastEditedAt: now,
+        dirtySections: payload.dirtySections || ['initialized'],
+      };
+      tx.set(draftRef, nextDraft);
+      return 1;
+    });
+
+    return { draftRevision: nextRevision };
+  },
+
+  async publishConfigChanges(payload: {
+    draft: DraftPortalConfiguration;
+    expectedBaseVersionNumber: number;
+    changeSummary: string;
+  }): Promise<{ versionId: string; versionNumber: number }> {
+    const user = getCallerIdentity();
+    const { db } = getFirebaseClient();
+    const [callerRole, callerSnap] = await Promise.all([
+      getCallerRole(user.uid),
+      getDoc(doc(db, COLLECTIONS.MEMBERS, user.uid)),
+    ]);
+    if (callerRole !== 'super_admin') {
+      throw new Error('Only a Super Admin can publish configuration changes.');
+    }
+
+    validateConfigurationForPublish(payload.draft);
+    const summary = payload.changeSummary.trim().slice(0, 300) || 'Configuration published';
+    const publisherName = callerSnap.exists() ? String(callerSnap.data().name || '') : user.email || 'Super Admin';
+    const publishedRef = doc(db, COLLECTIONS.CONFIG_PUBLISHED, SAMPRITI_SOCIETY_ID);
+    const draftRef = doc(db, COLLECTIONS.CONFIG_DRAFTS, SAMPRITI_SOCIETY_ID);
+    const livePublishedSnap = await getDoc(publishedRef);
+    const liveVersionNumber = livePublishedSnap.exists()
+      ? Number(livePublishedSnap.data().publishedVersionNumber || 0)
+      : 0;
+
+    if (liveVersionNumber !== payload.expectedBaseVersionNumber) {
+      throw new Error(
+        `Version conflict: live configuration is now at v${liveVersionNumber}, while your workspace is based on v${payload.expectedBaseVersionNumber}. Reload before publishing.`,
+      );
+    }
+
+    const nextVersionNumber = liveVersionNumber + 1;
+    const versionId = `${SAMPRITI_SOCIETY_ID}_v${String(nextVersionNumber).padStart(4, '0')}`;
+    const now = new Date().toISOString();
+
+    const publishedSnapshot: PublishedPortalConfiguration = {
+      schemaVersion: payload.draft.schemaVersion || 1,
+      societyId: SAMPRITI_SOCIETY_ID,
+      publishedVersionId: versionId,
+      publishedVersionNumber: nextVersionNumber,
+      publishedAt: now,
+      publishedByUid: user.uid,
+      publishedByName: publisherName,
+      branding: payload.draft.branding,
+      session: payload.draft.session,
+      taxonomy: payload.draft.taxonomy,
+      rolesAndPermissions: payload.draft.rolesAndPermissions,
+      workflowAndCredits: payload.draft.workflowAndCredits,
+      navigation: payload.draft.navigation,
+    };
+
+    const versionRecord: Omit<ConfigurationVersion, 'id'> = {
+      societyId: SAMPRITI_SOCIETY_ID,
+      versionNumber: nextVersionNumber,
+      changeSummary: summary,
+      publishedAt: now,
+      publishedByUid: user.uid,
+      publishedByName: publisherName,
+      snapshot: publishedSnapshot,
+    };
+
+    const updatedDraft: DraftPortalConfiguration = {
+      ...publishedSnapshot,
+      draftRevision: Number(payload.draft.draftRevision || 0) + 1,
+      baseVersionNumber: nextVersionNumber,
+      lastEditedByUid: user.uid,
+      lastEditedByName: publisherName,
+      lastEditedAt: now,
+      dirtySections: [],
+    };
+
+    const batch = writeBatch(db);
+    batch.set(doc(db, COLLECTIONS.CONFIG_VERSIONS, versionId), versionRecord);
+    batch.set(publishedRef, publishedSnapshot);
+    batch.set(draftRef, updatedDraft);
+    await batch.commit();
+
+    await writeAudit({
+      actorUid: user.uid,
+      actorEmail: user.email,
+      actorRole: callerRole,
+      action: 'config.published',
+      targetType: 'config',
+      targetId: versionId,
+      details: { versionNumber: nextVersionNumber, changeSummary: summary },
+    });
+
+    return { versionId, versionNumber: nextVersionNumber };
+  },
+
+  async rollbackConfigVersion(payload: {
+    targetVersionId: string;
+    reason?: string;
+  }): Promise<{ versionId: string; versionNumber: number }> {
+    const user = getCallerIdentity();
+    const { db } = getFirebaseClient();
+    const [callerRole, callerSnap] = await Promise.all([
+      getCallerRole(user.uid),
+      getDoc(doc(db, COLLECTIONS.MEMBERS, user.uid)),
+    ]);
+    if (callerRole !== 'super_admin') {
+      throw new Error('Only a Super Admin can roll back published configurations.');
+    }
+
+    const [targetSnap, livePublishedSnap] = await Promise.all([
+      getDoc(doc(db, COLLECTIONS.CONFIG_VERSIONS, payload.targetVersionId)),
+      getDoc(doc(db, COLLECTIONS.CONFIG_PUBLISHED, SAMPRITI_SOCIETY_ID)),
+    ]);
+    if (!targetSnap.exists()) {
+      throw new Error('Target configuration version does not exist.');
+    }
+
+    const targetVersion = targetSnap.data() as Omit<ConfigurationVersion, 'id'>;
+    const restoredSnapshot = targetVersion.snapshot;
+    validateConfigurationForPublish(restoredSnapshot);
+
+    const liveVersionNumber = livePublishedSnap.exists()
+      ? Number(livePublishedSnap.data().publishedVersionNumber || 0)
+      : 0;
+    const nextVersionNumber = liveVersionNumber + 1;
+    const newVersionId = `${SAMPRITI_SOCIETY_ID}_v${String(nextVersionNumber).padStart(4, '0')}`;
+    const publisherName = callerSnap.exists() ? String(callerSnap.data().name || '') : user.email || 'Super Admin';
+    const now = new Date().toISOString();
+    const summary =
+      payload.reason?.trim().slice(0, 300) ||
+      `Rolled back to v${targetVersion.versionNumber} (${targetVersion.changeSummary})`;
+
+    const nextPublished: PublishedPortalConfiguration = {
+      ...restoredSnapshot,
+      societyId: SAMPRITI_SOCIETY_ID,
+      publishedVersionId: newVersionId,
+      publishedVersionNumber: nextVersionNumber,
+      publishedAt: now,
+      publishedByUid: user.uid,
+      publishedByName: publisherName,
+    };
+
+    const nextVersionRecord: Omit<ConfigurationVersion, 'id'> = {
+      societyId: SAMPRITI_SOCIETY_ID,
+      versionNumber: nextVersionNumber,
+      changeSummary: summary,
+      publishedAt: now,
+      publishedByUid: user.uid,
+      publishedByName: publisherName,
+      rolledBackFromVersionId: payload.targetVersionId,
+      snapshot: nextPublished,
+    };
+
+    const draftSnap = await getDoc(doc(db, COLLECTIONS.CONFIG_DRAFTS, SAMPRITI_SOCIETY_ID));
+    const currentDraftRev = draftSnap.exists() ? Number(draftSnap.data().draftRevision || 0) : 0;
+    const resetDraft: DraftPortalConfiguration = {
+      ...createInitialDraftFromPublished(nextPublished),
+      draftRevision: currentDraftRev + 1,
+      baseVersionNumber: nextVersionNumber,
+      lastEditedByUid: user.uid,
+      lastEditedByName: publisherName,
+      lastEditedAt: now,
+      dirtySections: [],
+    };
+
+    const batch = writeBatch(db);
+    batch.set(doc(db, COLLECTIONS.CONFIG_VERSIONS, newVersionId), nextVersionRecord);
+    batch.set(doc(db, COLLECTIONS.CONFIG_PUBLISHED, SAMPRITI_SOCIETY_ID), nextPublished);
+    batch.set(doc(db, COLLECTIONS.CONFIG_DRAFTS, SAMPRITI_SOCIETY_ID), resetDraft);
+    await batch.commit();
+
+    await writeAudit({
+      actorUid: user.uid,
+      actorEmail: user.email,
+      actorRole: callerRole,
+      action: 'config.rolled_back',
+      targetType: 'config',
+      targetId: newVersionId,
+      details: {
+        versionNumber: nextVersionNumber,
+        rolledBackFromVersionId: payload.targetVersionId,
+        targetVersionNumber: targetVersion.versionNumber,
+      },
+    });
+
+    return { versionId: newVersionId, versionNumber: nextVersionNumber };
   },
 
   async registerFcmToken(payload: { token: string; userAgent: string }) {

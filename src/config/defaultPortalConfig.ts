@@ -1,0 +1,310 @@
+import { DEFAULT_CREDIT_POLICY, DEFAULT_PORTAL_CONFIG } from '@/services/db/admin.repo';
+import type {
+  CreditPolicySettings,
+  DraftPortalConfiguration,
+  PortalConfigSettings,
+  PublishedPortalConfiguration,
+} from '@/types/domain';
+
+export const SAMPRITI_SOCIETY_ID = 'sampriti';
+
+export const DEFAULT_PUBLISHED_CONFIG: PublishedPortalConfiguration = {
+  schemaVersion: 1,
+  societyId: SAMPRITI_SOCIETY_ID,
+  publishedVersionId: 'sampriti_default',
+  publishedVersionNumber: 0,
+  publishedAt: '2026-01-01T00:00:00.000Z',
+  publishedByUid: 'system',
+  publishedByName: 'System Defaults',
+  branding: {
+    societyName: 'SAMPRITI',
+    shortName: 'SAMPRITI',
+    subtitle: 'Journal Society • SJMCH Puri',
+    institutionName: 'Shri Jagannath Medical College and Hospital, Puri',
+    contactEmail: '',
+    websiteUrl: 'https://sampriti.live',
+    logoUrl: '',
+    faviconUrl: '',
+    theme: {
+      primaryColor: '#102542',
+      accentColor: '#D8C39E',
+      surfaceColor: '#F7F3EA',
+    },
+  },
+  session: {
+    academicCycle: DEFAULT_PORTAL_CONFIG.academicCycle,
+    registrationMode: 'invite_only',
+    allowSelfProfileEdit: true,
+    enablePushNotifications: true,
+  },
+  taxonomy: {
+    eventCategories: [
+      { id: 'journal_release', label: 'Journal Release', enabled: true, sortOrder: 1 },
+      { id: 'workshop', label: 'Workshop', enabled: true, sortOrder: 2 },
+      { id: 'editorial_meet', label: 'Editorial Meet', enabled: true, sortOrder: 3 },
+      { id: 'symposium', label: 'Symposium', enabled: true, sortOrder: 4 },
+      { id: 'general', label: 'General', enabled: true, sortOrder: 5 },
+    ],
+    announcementCategories: [
+      { id: 'general', label: 'General', badgeTone: 'navy', enabled: true, sortOrder: 1 },
+      { id: 'editorial', label: 'Editorial', badgeTone: 'amber', enabled: true, sortOrder: 2 },
+      { id: 'event', label: 'Event', badgeTone: 'emerald', enabled: true, sortOrder: 3 },
+      { id: 'urgent', label: 'Urgent', badgeTone: 'rose', enabled: true, sortOrder: 4 },
+    ],
+    defaultVenues: ['SJMCH Auditorium, Puri', 'Central Lecture Theatre', 'Library Seminar Hall'],
+    defaultDesignations: [
+      'Editorial Member',
+      'Senior Editor',
+      'Proofreading Lead',
+      'Design & Layout Lead',
+      'Society Secretary',
+      'Super Admin / Chief Editor',
+    ],
+  },
+  rolesAndPermissions: {
+    customRoleLabels: {
+      super_admin: 'Super Admin',
+      secretary: 'Secretary',
+      member: 'Member',
+    },
+  },
+  workflowAndCredits: {
+    secretaryMaxAwardPerAction: DEFAULT_CREDIT_POLICY.secretaryMaxAwardPerAction,
+    deadlineReminderHoursBefore: DEFAULT_CREDIT_POLICY.deadlineReminderHoursBefore,
+    defaultLowPriorityCredits: DEFAULT_CREDIT_POLICY.defaultLowPriorityCredits,
+    defaultMediumPriorityCredits: DEFAULT_CREDIT_POLICY.defaultMediumPriorityCredits,
+    defaultHighPriorityCredits: DEFAULT_CREDIT_POLICY.defaultHighPriorityCredits,
+    defaultUrgentPriorityCredits: DEFAULT_CREDIT_POLICY.defaultUrgentPriorityCredits,
+    maxAttachmentSizeMb: 15,
+    maxAvatarSizeMb: 5,
+    leaderboard: {
+      enabled: true,
+      podiumSize: 3,
+      showCompletionRate: true,
+      tieBreaker: 'completed_tasks',
+    },
+    achievementMilestones: DEFAULT_CREDIT_POLICY.achievementMilestones.map((m) => ({
+      ...m,
+      enabled: true,
+    })),
+  },
+  navigation: {
+    items: [
+      { moduleKey: 'dashboard', label: 'Dashboard', route: '/', visible: true, minTier: 'member', sortOrder: 1 },
+      { moduleKey: 'events', label: 'Events & Activities', route: '/events', visible: true, minTier: 'member', sortOrder: 2 },
+      { moduleKey: 'tasks', label: 'Task Management', route: '/tasks', visible: true, minTier: 'member', sortOrder: 3 },
+      { moduleKey: 'members', label: 'Member Directory', route: '/members', visible: true, minTier: 'member', sortOrder: 4 },
+      { moduleKey: 'profile', label: 'My Profile', route: '/members/__self__', visible: true, minTier: 'member', sortOrder: 5 },
+      { moduleKey: 'credits', label: 'Performance & Credits', route: '/credits', visible: true, minTier: 'member', sortOrder: 6 },
+      { moduleKey: 'leaderboard', label: 'Leaderboard', route: '/leaderboard', visible: true, minTier: 'member', sortOrder: 7 },
+      { moduleKey: 'announcements', label: 'Announcements', route: '/announcements', visible: true, minTier: 'member', sortOrder: 8 },
+      { moduleKey: 'notifications', label: 'Notifications', route: '/notifications', visible: true, minTier: 'member', sortOrder: 9 },
+      { moduleKey: 'admin', label: 'Admin Studio', route: '/admin', visible: true, minTier: 'secretary', sortOrder: 10 },
+    ],
+  },
+};
+
+export function hydratePublishedConfig(
+  rawPublished: Partial<PublishedPortalConfiguration> | null,
+  legacy?: {
+    creditPolicy?: Partial<CreditPolicySettings> | null;
+    portalConfig?: Partial<PortalConfigSettings> | null;
+  },
+): PublishedPortalConfiguration {
+  const base = DEFAULT_PUBLISHED_CONFIG;
+
+  if (!rawPublished) {
+    // Hydrate seamlessly from legacy system_settings only until first publish of config_published/sampriti
+    return {
+      ...base,
+      session: {
+        ...base.session,
+        academicCycle: legacy?.portalConfig?.academicCycle || base.session.academicCycle,
+        registrationMode: legacy?.portalConfig?.registrationMode || base.session.registrationMode,
+        allowSelfProfileEdit:
+          legacy?.portalConfig?.allowSelfProfileEdit !== undefined
+            ? Boolean(legacy.portalConfig.allowSelfProfileEdit)
+            : base.session.allowSelfProfileEdit,
+        enablePushNotifications:
+          legacy?.portalConfig?.enablePushNotifications !== undefined
+            ? Boolean(legacy.portalConfig.enablePushNotifications)
+            : base.session.enablePushNotifications,
+      },
+      workflowAndCredits: {
+        ...base.workflowAndCredits,
+        secretaryMaxAwardPerAction:
+          legacy?.creditPolicy?.secretaryMaxAwardPerAction ??
+          base.workflowAndCredits.secretaryMaxAwardPerAction,
+        deadlineReminderHoursBefore:
+          legacy?.creditPolicy?.deadlineReminderHoursBefore ??
+          base.workflowAndCredits.deadlineReminderHoursBefore,
+        defaultLowPriorityCredits:
+          legacy?.creditPolicy?.defaultLowPriorityCredits ??
+          base.workflowAndCredits.defaultLowPriorityCredits,
+        defaultMediumPriorityCredits:
+          legacy?.creditPolicy?.defaultMediumPriorityCredits ??
+          base.workflowAndCredits.defaultMediumPriorityCredits,
+        defaultHighPriorityCredits:
+          legacy?.creditPolicy?.defaultHighPriorityCredits ??
+          base.workflowAndCredits.defaultHighPriorityCredits,
+        defaultUrgentPriorityCredits:
+          legacy?.creditPolicy?.defaultUrgentPriorityCredits ??
+          base.workflowAndCredits.defaultUrgentPriorityCredits,
+        achievementMilestones:
+          legacy?.creditPolicy?.achievementMilestones?.map((m) => ({ ...m, enabled: true })) ||
+          base.workflowAndCredits.achievementMilestones,
+      },
+    };
+  }
+
+  return {
+    ...base,
+    ...rawPublished,
+    branding: {
+      ...base.branding,
+      ...(rawPublished.branding || {}),
+      theme: {
+        ...base.branding.theme,
+        ...(rawPublished.branding?.theme || {}),
+      },
+    },
+    session: {
+      ...base.session,
+      ...(rawPublished.session || {}),
+    },
+    taxonomy: {
+      eventCategories:
+        Array.isArray(rawPublished.taxonomy?.eventCategories) &&
+        rawPublished.taxonomy.eventCategories.length > 0
+          ? rawPublished.taxonomy.eventCategories
+          : base.taxonomy.eventCategories,
+      announcementCategories:
+        Array.isArray(rawPublished.taxonomy?.announcementCategories) &&
+        rawPublished.taxonomy.announcementCategories.length > 0
+          ? rawPublished.taxonomy.announcementCategories
+          : base.taxonomy.announcementCategories,
+      defaultVenues:
+        Array.isArray(rawPublished.taxonomy?.defaultVenues) &&
+        rawPublished.taxonomy.defaultVenues.length > 0
+          ? rawPublished.taxonomy.defaultVenues
+          : base.taxonomy.defaultVenues,
+      defaultDesignations:
+        Array.isArray(rawPublished.taxonomy?.defaultDesignations) &&
+        rawPublished.taxonomy.defaultDesignations.length > 0
+          ? rawPublished.taxonomy.defaultDesignations
+          : base.taxonomy.defaultDesignations,
+    },
+    rolesAndPermissions: {
+      customRoleLabels: {
+        ...base.rolesAndPermissions.customRoleLabels,
+        ...(rawPublished.rolesAndPermissions?.customRoleLabels || {}),
+      },
+    },
+    workflowAndCredits: {
+      ...base.workflowAndCredits,
+      ...(rawPublished.workflowAndCredits || {}),
+      leaderboard: {
+        ...base.workflowAndCredits.leaderboard,
+        ...(rawPublished.workflowAndCredits?.leaderboard || {}),
+      },
+      achievementMilestones:
+        Array.isArray(rawPublished.workflowAndCredits?.achievementMilestones)
+          ? rawPublished.workflowAndCredits.achievementMilestones
+          : base.workflowAndCredits.achievementMilestones,
+    },
+    navigation: {
+      items:
+        Array.isArray(rawPublished.navigation?.items) && rawPublished.navigation.items.length > 0
+          ? rawPublished.navigation.items
+          : base.navigation.items,
+    },
+  };
+}
+
+export function createInitialDraftFromPublished(
+  published: PublishedPortalConfiguration,
+): DraftPortalConfiguration {
+  return {
+    ...published,
+    draftRevision: 1,
+    baseVersionNumber: published.publishedVersionNumber || 0,
+    dirtySections: [],
+  };
+}
+
+const HEX_COLOR_RE = /^#[0-9a-fA-F]{6}$/;
+
+function isSafeHttpOrRelativeUrl(url?: string): boolean {
+  if (!url || !url.trim()) return true;
+  const trimmed = url.trim();
+  if (trimmed.startsWith('/')) return true;
+  try {
+    const parsed = new URL(trimmed);
+    return parsed.protocol === 'https:' || parsed.protocol === 'http:';
+  } catch {
+    return false;
+  }
+}
+
+export function validateConfigurationForPublish(cfg: PublishedPortalConfiguration): void {
+  if (!cfg.branding.societyName.trim()) {
+    throw new Error('Society name is required.');
+  }
+  if (!cfg.branding.subtitle.trim()) {
+    throw new Error('Society subtitle is required.');
+  }
+  if (!cfg.branding.institutionName.trim()) {
+    throw new Error('Institution name is required.');
+  }
+  if (
+    !HEX_COLOR_RE.test(cfg.branding.theme.primaryColor) ||
+    !HEX_COLOR_RE.test(cfg.branding.theme.accentColor) ||
+    !HEX_COLOR_RE.test(cfg.branding.theme.surfaceColor)
+  ) {
+    throw new Error('Theme colors must be valid 6-digit hex color codes (e.g., #102542).');
+  }
+  if (
+    !isSafeHttpOrRelativeUrl(cfg.branding.logoUrl) ||
+    !isSafeHttpOrRelativeUrl(cfg.branding.faviconUrl) ||
+    !isSafeHttpOrRelativeUrl(cfg.branding.websiteUrl)
+  ) {
+    throw new Error('Branding URLs must use https://, http://, or a relative path.');
+  }
+  if (!cfg.session.academicCycle.trim()) {
+    throw new Error('Academic cycle is required.');
+  }
+  if (cfg.session.registrationMode !== 'invite_only' && cfg.session.registrationMode !== 'open') {
+    throw new Error('Invalid registrationMode.');
+  }
+
+  const wc = cfg.workflowAndCredits;
+  if (!Number.isFinite(wc.secretaryMaxAwardPerAction) || wc.secretaryMaxAwardPerAction < 0 || wc.secretaryMaxAwardPerAction > 1000) {
+    throw new Error('Secretary max award per action must be between 0 and 1000.');
+  }
+  if (!Number.isFinite(wc.deadlineReminderHoursBefore) || wc.deadlineReminderHoursBefore < 1 || wc.deadlineReminderHoursBefore > 336) {
+    throw new Error('Deadline reminder window must be between 1 and 336 hours.');
+  }
+  if (!Number.isFinite(wc.maxAttachmentSizeMb) || wc.maxAttachmentSizeMb < 1 || wc.maxAttachmentSizeMb > 15) {
+    throw new Error('Max attachment size must be between 1 MB and 15 MB.');
+  }
+  if (!Number.isFinite(wc.maxAvatarSizeMb) || wc.maxAvatarSizeMb < 1 || wc.maxAvatarSizeMb > 5) {
+    throw new Error('Max avatar size must be between 1 MB and 5 MB.');
+  }
+  if (!Number.isFinite(wc.leaderboard.podiumSize) || wc.leaderboard.podiumSize < 1 || wc.leaderboard.podiumSize > 10) {
+    throw new Error('Leaderboard podium size must be between 1 and 10.');
+  }
+  if (!cfg.taxonomy.eventCategories.some((c) => c.enabled)) {
+    throw new Error('At least one event category must remain enabled.');
+  }
+  if (!cfg.taxonomy.announcementCategories.some((c) => c.enabled)) {
+    throw new Error('At least one announcement category must remain enabled.');
+  }
+  const essentialModules = ['dashboard', 'members', 'admin'] as const;
+  for (const mod of essentialModules) {
+    if (!cfg.navigation.items.some((i) => i.moduleKey === mod && i.visible)) {
+      throw new Error(
+        `Essential module "${mod}" cannot be hidden so recovery, enrollment approvals, and administration remain accessible.`,
+      );
+    }
+  }
+}

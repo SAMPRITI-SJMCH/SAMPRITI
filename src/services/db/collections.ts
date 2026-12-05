@@ -13,6 +13,9 @@ export const COLLECTIONS = {
   NOTIFICATIONS: 'notifications',
   AUDIT_LOGS: 'audit_logs',
   SYSTEM_SETTINGS: 'system_settings',
+  CONFIG_PUBLISHED: 'config_published',
+  CONFIG_DRAFTS: 'config_drafts',
+  CONFIG_VERSIONS: 'config_versions',
 } as const;
 
 export function toIsoString(value: unknown, fallback = ''): string {

@@ -10,6 +10,7 @@ import {
   X,
 } from 'lucide-react';
 import { useAuth } from '@/contexts/AuthContext';
+import { useConfiguration } from '@/contexts/ConfigurationContext';
 import { usePortalData } from '@/contexts/PortalDataContext';
 import { backendApi } from '@/services/functions/backendApi';
 import { uploadEventAsset } from '@/services/storage/storage.service';
@@ -19,7 +20,15 @@ import type { AttachmentRef, EventScheduleItem, EventStatus, SocietyEvent } from
 export const EventsPage: React.FC = () => {
   const { effectiveRole, identity } = useAuth();
   const { events, members, tasks } = usePortalData();
+  const { config } = useConfiguration();
   const canManage = effectiveRole === 'super_admin' || effectiveRole === 'secretary';
+  const enabledEventCategories = config.taxonomy.eventCategories
+    .filter((c) => c.enabled)
+    .sort((a, b) => a.sortOrder - b.sortOrder);
+  const categoryLabelMap = useMemo(
+    () => new Map(config.taxonomy.eventCategories.map((c) => [c.id, c.label])),
+    [config.taxonomy.eventCategories],
+  );
 
   const [filter, setFilter] = useState<'all' | EventStatus>('all');
   const [selectedEvent, setSelectedEvent] = useState<SocietyEvent | null>(null);
@@ -51,8 +60,8 @@ export const EventsPage: React.FC = () => {
     setEditingId(undefined);
     setTitle('');
     setDescription('');
-    setCategory('journal_release');
-    setVenue('SJMCH Auditorium, Puri');
+    setCategory(enabledEventCategories[0]?.id || 'journal_release');
+    setVenue(config.taxonomy.defaultVenues[0] || 'SJMCH Auditorium, Puri');
     setStartAt('');
     setEndAt('');
     setManualOverride(false);
@@ -203,7 +212,7 @@ export const EventsPage: React.FC = () => {
               <div className="p-5 flex-1">
                 <div className="flex items-center justify-between gap-2">
                   <span className="text-[11px] font-bold uppercase tracking-wider text-navy-600">
-                    {ev.category.replace('_', ' ')}
+                    {categoryLabelMap.get(ev.category) || ev.category.replace('_', ' ')}
                   </span>
                   <EventStatusBadge status={ev.status} />
                 </div>
@@ -434,24 +443,33 @@ export const EventsPage: React.FC = () => {
                 <label className="text-xs font-semibold uppercase text-navy-800">Category</label>
                 <select
                   value={category}
-                  onChange={(e) => setCategory(e.target.value as SocietyEvent['category'])}
+                  onChange={(e) => setCategory(e.target.value)}
                   className="input-field mt-1"
                 >
-                  <option value="journal_release">Journal Release</option>
-                  <option value="editorial_meet">Editorial Meet</option>
-                  <option value="workshop">Workshop</option>
-                  <option value="symposium">Symposium</option>
-                  <option value="general">General</option>
+                  {enabledEventCategories.map((c) => (
+                    <option key={c.id} value={c.id}>
+                      {c.label}
+                    </option>
+                  ))}
+                  {!enabledEventCategories.some((c) => c.id === category) && (
+                    <option value={category}>{categoryLabelMap.get(category) || category}</option>
+                  )}
                 </select>
               </div>
               <div>
                 <label className="text-xs font-semibold uppercase text-navy-800">Venue</label>
                 <input
                   required
+                  list="sampriti-venues"
                   value={venue}
                   onChange={(e) => setVenue(e.target.value)}
                   className="input-field mt-1"
                 />
+                <datalist id="sampriti-venues">
+                  {config.taxonomy.defaultVenues.map((v) => (
+                    <option key={v} value={v} />
+                  ))}
+                </datalist>
               </div>
               <div>
                 <label className="text-xs font-semibold uppercase text-navy-800">Start</label>

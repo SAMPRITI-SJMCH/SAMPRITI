@@ -1,5 +1,6 @@
 import React, { createContext, useContext, useEffect, useState } from 'react';
 import { useAuth } from '@/contexts/AuthContext';
+import { useConfiguration } from '@/contexts/ConfigurationContext';
 import {
   subscribeAllMembers,
   subscribeEnrollmentRequests,
@@ -11,11 +12,9 @@ import { subscribeCreditTransactions } from '@/services/db/credits.repo';
 import { subscribeAnnouncements } from '@/services/db/announcements.repo';
 import { subscribeNotificationsForUser } from '@/services/db/notifications.repo';
 import {
-  DEFAULT_CREDIT_POLICY,
-  DEFAULT_PORTAL_CONFIG,
   subscribeAuditLogs,
   subscribeBootstrapInfo,
-  subscribeSystemSettings,
+  subscribeSuccessionRecord,
 } from '@/services/db/admin.repo';
 import type {
   AuditLogEntry,
@@ -31,6 +30,7 @@ import type {
   SocietyEvent,
   SocietyTask,
   SocietyTeam,
+  SuperAdminSuccessionRecord,
   TaskSubmission,
 } from '@/types/domain';
 
@@ -39,6 +39,7 @@ interface PortalDataContextValue {
   memberInvites: MemberInvite[];
   enrollmentRequests: EnrollmentRequest[];
   bootstrapInfo: BootstrapConfigInfo | null;
+  successionRecord: SuperAdminSuccessionRecord | null;
   events: SocietyEvent[];
   tasks: SocietyTask[];
   teams: SocietyTeam[];
@@ -57,11 +58,13 @@ const PortalDataContext = createContext<PortalDataContextValue | null>(null);
 
 export const PortalDataProvider: React.FC<{ children: React.ReactNode }> = ({ children }) => {
   const { gateState, identity, effectiveRole } = useAuth();
+  const { creditPolicy, portalConfig } = useConfiguration();
 
   const [members, setMembers] = useState<MemberProfile[]>([]);
   const [memberInvites, setMemberInvites] = useState<MemberInvite[]>([]);
   const [enrollmentRequests, setEnrollmentRequests] = useState<EnrollmentRequest[]>([]);
   const [bootstrapInfo, setBootstrapInfo] = useState<BootstrapConfigInfo | null>(null);
+  const [successionRecord, setSuccessionRecord] = useState<SuperAdminSuccessionRecord | null>(null);
   const [events, setEvents] = useState<SocietyEvent[]>([]);
   const [tasks, setTasks] = useState<SocietyTask[]>([]);
   const [teams, setTeams] = useState<SocietyTeam[]>([]);
@@ -70,8 +73,6 @@ export const PortalDataProvider: React.FC<{ children: React.ReactNode }> = ({ ch
   const [announcements, setAnnouncements] = useState<SocietyAnnouncement[]>([]);
   const [notifications, setNotifications] = useState<PortalNotification[]>([]);
   const [auditLogs, setAuditLogs] = useState<AuditLogEntry[]>([]);
-  const [creditPolicy, setCreditPolicy] = useState<CreditPolicySettings>(DEFAULT_CREDIT_POLICY);
-  const [portalConfig, setPortalConfig] = useState<PortalConfigSettings>(DEFAULT_PORTAL_CONFIG);
   const [dataErrors, setDataErrors] = useState<string[]>([]);
 
   useEffect(() => {
@@ -80,6 +81,7 @@ export const PortalDataProvider: React.FC<{ children: React.ReactNode }> = ({ ch
       setMemberInvites([]);
       setEnrollmentRequests([]);
       setBootstrapInfo(null);
+      setSuccessionRecord(null);
       setEvents([]);
       setTasks([]);
       setTeams([]);
@@ -114,15 +116,6 @@ export const PortalDataProvider: React.FC<{ children: React.ReactNode }> = ({ ch
     );
     unsubs.push(subscribeAnnouncements(setAnnouncements, pushError('announcements')));
     unsubs.push(subscribeNotificationsForUser(identity.uid, setNotifications, pushError('notifications')));
-    unsubs.push(
-      subscribeSystemSettings(
-        ({ creditPolicy: cp, portalConfig: pc }) => {
-          setCreditPolicy(cp);
-          setPortalConfig(pc);
-        },
-        pushError('system_settings'),
-      ),
-    );
 
     if (effectiveRole === 'super_admin' || effectiveRole === 'secretary') {
       unsubs.push(subscribeMemberInvites(setMemberInvites, pushError('member_invites')));
@@ -140,6 +133,12 @@ export const PortalDataProvider: React.FC<{ children: React.ReactNode }> = ({ ch
       setBootstrapInfo(null);
     }
 
+    unsubs.push(
+      subscribeSuccessionRecord(setSuccessionRecord, () => {
+        setSuccessionRecord(null);
+      }),
+    );
+
     return () => {
       unsubs.forEach((u) => u());
     };
@@ -154,6 +153,7 @@ export const PortalDataProvider: React.FC<{ children: React.ReactNode }> = ({ ch
         memberInvites,
         enrollmentRequests,
         bootstrapInfo,
+        successionRecord,
         events,
         tasks,
         teams,

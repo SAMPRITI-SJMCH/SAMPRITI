@@ -102,4 +102,20 @@ describe('Storage Security Rules — Spark Cross-Service & Claims Support', () =
       }),
     );
   });
+
+  it('denies Storage access when an active members/{uid} record is absent even with super_admin custom claims', async () => {
+    const phantomStorage = testEnv
+      .authenticatedContext('no_member_doc_uid', { role: 'super_admin' })
+      .storage();
+    await assertFails(
+      uploadBytes(ref(phantomStorage, 'events/evt1/documents/forged.pdf'), samplePdf, {
+        contentType: 'application/pdf',
+      }),
+    );
+    await assertFails(
+      uploadBytes(ref(phantomStorage, 'profiles/no_member_doc_uid/avatar.png'), sampleImage, {
+        contentType: 'image/png',
+      }),
+    );
+  });
 });

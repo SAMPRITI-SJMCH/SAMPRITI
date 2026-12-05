@@ -2,6 +2,7 @@ import React, { useEffect, useState } from 'react';
 import { BrowserRouter, Navigate, Route, Routes } from 'react-router-dom';
 import { APP_CONFIG } from '@/config/app.config';
 import { AuthProvider, useAuth } from '@/contexts/AuthContext';
+import { ConfigurationProvider } from '@/contexts/ConfigurationContext';
 import { PortalDataProvider } from '@/contexts/PortalDataContext';
 import { subscribeForegroundPushMessages } from '@/services/messaging/fcm.service';
 import {
@@ -84,7 +85,7 @@ const ProtectedPortalRoutes: React.FC = () => {
           <Route path="/announcements" element={<AnnouncementsPage />} />
           <Route path="/notifications" element={<NotificationsPage />} />
           <Route
-            path="/admin"
+            path="/admin/*"
             element={
               effectiveRole === 'super_admin' || effectiveRole === 'secretary' ? (
                 <AdminSettingsPage />
@@ -107,7 +108,9 @@ const ProtectedPortalRoutes: React.FC = () => {
 export const App: React.FC = () => (
   <BrowserRouter basename={APP_CONFIG.basePath}>
     <AuthProvider>
-      <ProtectedPortalRoutes />
+      <ConfigurationProvider>
+        <ProtectedPortalRoutes />
+      </ConfigurationProvider>
     </AuthProvider>
   </BrowserRouter>
 );

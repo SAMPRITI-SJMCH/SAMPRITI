@@ -1,6 +1,7 @@
 import React, { useState } from 'react';
 import { Megaphone, Pin, Plus, Trash2, X } from 'lucide-react';
 import { useAuth } from '@/contexts/AuthContext';
+import { useConfiguration } from '@/contexts/ConfigurationContext';
 import { usePortalData } from '@/contexts/PortalDataContext';
 import { backendApi } from '@/services/functions/backendApi';
 import type { SocietyAnnouncement } from '@/types/domain';
@@ -8,12 +9,18 @@ import type { SocietyAnnouncement } from '@/types/domain';
 export const AnnouncementsPage: React.FC = () => {
   const { effectiveRole, identity } = useAuth();
   const { announcements, events } = usePortalData();
+  const { config } = useConfiguration();
   const isStaff = effectiveRole === 'super_admin' || effectiveRole === 'secretary';
+  const enabledAnnouncementCategories = config.taxonomy.announcementCategories
+    .filter((c) => c.enabled)
+    .sort((a, b) => a.sortOrder - b.sortOrder);
 
   const [showModal, setShowModal] = useState(false);
   const [title, setTitle] = useState('');
   const [body, setBody] = useState('');
-  const [category, setCategory] = useState<SocietyAnnouncement['category']>('general');
+  const [category, setCategory] = useState<SocietyAnnouncement['category']>(
+    enabledAnnouncementCategories[0]?.id || 'general',
+  );
   const [eventId, setEventId] = useState('');
   const [pinned, setPinned] = useState(false);
   const [busy, setBusy] = useState(false);
@@ -160,13 +167,14 @@ export const AnnouncementsPage: React.FC = () => {
                 <label className="text-xs font-semibold uppercase text-navy-800">Category</label>
                 <select
                   value={category}
-                  onChange={(e) => setCategory(e.target.value as SocietyAnnouncement['category'])}
+                  onChange={(e) => setCategory(e.target.value)}
                   className="input-field mt-1"
                 >
-                  <option value="general">General</option>
-                  <option value="editorial">Editorial</option>
-                  <option value="event">Event</option>
-                  <option value="urgent">Urgent</option>
+                  {enabledAnnouncementCategories.map((c) => (
+                    <option key={c.id} value={c.id}>
+                      {c.label}
+                    </option>
+                  ))}
                 </select>
               </div>
               <div>
