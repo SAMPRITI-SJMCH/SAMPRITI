@@ -42,6 +42,11 @@ beforeEach(async () => {
     await setDoc(doc(db, 'members', 'mem1'), { uid: 'mem1', role: 'member', status: 'active' });
     await setDoc(doc(db, 'members', 'mem2'), { uid: 'mem2', role: 'member', status: 'active' });
     await setDoc(doc(db, 'members', 'susp1'), { uid: 'susp1', role: 'member', status: 'suspended' });
+    await setDoc(doc(db, 'tasks', 'task1'), {
+      title: 'Seeded Storage Test Task',
+      assignedTo: ['mem1'],
+      creditValue: 20,
+    });
   });
 });
 
@@ -181,6 +186,105 @@ describe('Storage Security Rules — Spark Cross-Service & Claims Support', () =
       uploadBytes(ref(memStorage, 'events/evt_custom/documents/revoked.pdf'), samplePdf, {
         contentType: 'application/pdf',
       }),
+    );
+  });
+
+  it('enforces workflow attachment MIME allowlist and blocks unassigned task file uploads', async () => {
+    await testEnv.withSecurityRulesDisabled(async (ctx) => {
+      await setDoc(doc(ctx.firestore(), 'tasks', 'photo_only_task'), {
+        title: 'Campus Photography Contest Task',
+        assignedTo: ['mem1'],
+        creditValue: 20,
+        workflowSnapshot: {
+          submissionRequirements: {
+            allowedAttachmentTypes: ['image'],
+          },
+        },
+      });
+    });
+
+    const mem1Storage = testEnv.authenticatedContext('mem1').storage();
+    const mem2Storage = testEnv.authenticatedContext('mem2').storage();
+
+    // mem1 CAN upload PNG image for photography workflow
+    await assertSucceeds(
+      uploadBytes(ref(mem1Storage, 'task_submissions/photo_only_task/mem1/entry.png'), sampleImage, {
+        contentType: 'image/png',
+      }),
+    );
+    // mem1 CANNOT upload PDF when workflow allows only ['image']
+    await assertFails(
+      uploadBytes(ref(mem1Storage, 'task_submissions/photo_only_task/mem1/wrong.pdf'), samplePdf, {
+        contentType: 'application/pdf',
+      }),
+    );
+    // Unassigned mem2 CANNOT upload into photo_only_task or non-existent task
+    await assertFails(
+      uploadBytes(ref(mem2Storage, 'task_submissions/photo_only_task/mem2/unassigned.png'), sampleImage, {
+        contentType: 'image/png',
+      }),
+    );
+    await assertFails(
+      uploadBytes(ref(mem1Storage, 'task_submissions/nonexistent_task/mem1/orphan.pdf'), samplePdf, {
+        contentType: 'application/pdf',
+      }),
+    );
+  });
+
+  it('enforces opaque uploadKey isolation for anonymous competition entries without UID paths', async () => {
+    await testEnv.withSecurityRulesDisabled(async (ctx) => {
+      const db = ctx.firestore();
+      await setDoc(doc(db, 'members', 'judge1'), { uid: 'judge1', role: 'member', status: 'active' });
+      await setDoc(doc(db, 'events', 'comp_blind'), {
+        title: 'Blind Essay Contest',
+        publicationStatus: 'published',
+        isCompetition: true,
+        roundRules: {
+          round_1: {
+            scoringStatus: 'scoring_open',
+            assignedJudges: { judge1: true },
+            assignedJudgeList: ['judge1'],
+            anonymousJudging: true,
+          },
+        },
+      });
+      await setDoc(doc(db, 'event_registrations', 'comp_blind__mem1'), {
+        eventId: 'comp_blind',
+        uid: 'mem1',
+        status: 'approved',
+        uploadKey: 'uk_opaque_991',
+      });
+    });
+
+    const mem1Storage = testEnv.authenticatedContext('mem1').storage();
+    const mem2Storage = testEnv.authenticatedContext('mem2').storage();
+    const judgeStorage = testEnv.authenticatedContext('judge1').storage();
+
+    // Rejects UID-based path (would leak participant identity!) or mismatched uploadKey
+    await assertFails(
+      uploadBytes(ref(mem1Storage, 'competition_entries/comp_blind/round_1/mem1/leak.pdf'), samplePdf, {
+        contentType: 'application/pdf',
+      }),
+    );
+    await assertFails(
+      uploadBytes(ref(mem1Storage, 'competition_entries/comp_blind/round_1/uk_wrong/bad.pdf'), samplePdf, {
+        contentType: 'application/pdf',
+      }),
+    );
+
+    // Succeeds via opaque uploadKey; assigned judge can read without seeing UID; unassigned peer cannot read
+    await assertSucceeds(
+      uploadBytes(
+        ref(mem1Storage, 'competition_entries/comp_blind/round_1/uk_opaque_991/blind_submission_1.pdf'),
+        samplePdf,
+        { contentType: 'application/pdf' },
+      ),
+    );
+    await assertSucceeds(
+      getBytes(ref(judgeStorage, 'competition_entries/comp_blind/round_1/uk_opaque_991/blind_submission_1.pdf')),
+    );
+    await assertFails(
+      getBytes(ref(mem2Storage, 'competition_entries/comp_blind/round_1/uk_opaque_991/blind_submission_1.pdf')),
     );
   });
 });

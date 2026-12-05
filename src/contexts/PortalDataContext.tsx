@@ -17,10 +17,20 @@ import {
   subscribeActiveSessionPointer,
 } from '@/services/db/sessions.repo';
 import { subscribeRoleDefinitions } from '@/services/db/roles.repo';
+import { subscribeWorkflowTemplates, subscribeWorkflowVersions } from '@/services/db/workflows.repo';
 import {
-  subscribeWorkflowTemplates,
-  subscribeWorkflowVersions,
-} from '@/services/db/workflows.repo';
+  subscribeCompetitionEntries,
+  subscribeCompetitionResults,
+  subscribeEventEntryLinks,
+  subscribeEventRegistrations,
+  subscribeEventTemplates,
+  subscribeFormDefinitions,
+  subscribeFormResponses,
+  subscribeFormVersions,
+  subscribeJudgeScores,
+  subscribeJudgingRubrics,
+  subscribeRubricVersions,
+} from '@/services/db/competitions.repo';
 import {
   resolveEffectivePermissions,
   type EffectivePermissionMap,
@@ -35,15 +45,26 @@ import type {
   ActiveSessionPointer,
   AuditLogEntry,
   BootstrapConfigInfo,
+  CompetitionEntry,
+  CompetitionResult,
   CreditPolicySettings,
   CreditTransaction,
   CustomRoleDefinition,
   EnrollmentRequest,
+  EventEntryLink,
+  EventRegistration,
+  EventTemplate,
+  FormDefinition,
+  FormResponse,
+  FormVersion,
+  JudgeScore,
+  JudgingRubric,
   MemberInvite,
   MemberProfile,
   PermissionKey,
   PortalConfigSettings,
   PortalNotification,
+  RubricVersion,
   SocietyAnnouncement,
   SocietyEvent,
   SocietyTask,
@@ -61,6 +82,17 @@ interface PortalDataContextValue {
   hasPermission: (perm: PermissionKey) => boolean;
   workflowTemplates: WorkflowTemplate[];
   workflowVersions: WorkflowVersion[];
+  eventTemplates: EventTemplate[];
+  formDefinitions: FormDefinition[];
+  formVersions: FormVersion[];
+  formResponses: FormResponse[];
+  eventRegistrations: EventRegistration[];
+  competitionEntries: CompetitionEntry[];
+  eventEntryLinks: EventEntryLink[];
+  judgingRubrics: JudgingRubric[];
+  rubricVersions: RubricVersion[];
+  judgeScores: JudgeScore[];
+  competitionResults: CompetitionResult[];
   memberInvites: MemberInvite[];
   enrollmentRequests: EnrollmentRequest[];
   bootstrapInfo: BootstrapConfigInfo | null;
@@ -101,6 +133,17 @@ export const PortalDataProvider: React.FC<{ children: React.ReactNode }> = ({ ch
   const [roleDefinitions, setRoleDefinitions] = useState<CustomRoleDefinition[]>([]);
   const [workflowTemplates, setWorkflowTemplates] = useState<WorkflowTemplate[]>([]);
   const [workflowVersions, setWorkflowVersions] = useState<WorkflowVersion[]>([]);
+  const [eventTemplates, setEventTemplates] = useState<EventTemplate[]>([]);
+  const [formDefinitions, setFormDefinitions] = useState<FormDefinition[]>([]);
+  const [formVersions, setFormVersions] = useState<FormVersion[]>([]);
+  const [formResponses, setFormResponses] = useState<FormResponse[]>([]);
+  const [eventRegistrations, setEventRegistrations] = useState<EventRegistration[]>([]);
+  const [competitionEntries, setCompetitionEntries] = useState<CompetitionEntry[]>([]);
+  const [eventEntryLinks, setEventEntryLinks] = useState<EventEntryLink[]>([]);
+  const [judgingRubrics, setJudgingRubrics] = useState<JudgingRubric[]>([]);
+  const [rubricVersions, setRubricVersions] = useState<RubricVersion[]>([]);
+  const [judgeScores, setJudgeScores] = useState<JudgeScore[]>([]);
+  const [competitionResults, setCompetitionResults] = useState<CompetitionResult[]>([]);
   const [memberInvites, setMemberInvites] = useState<MemberInvite[]>([]);
   const [enrollmentRequests, setEnrollmentRequests] = useState<EnrollmentRequest[]>([]);
   const [bootstrapInfo, setBootstrapInfo] = useState<BootstrapConfigInfo | null>(null);
@@ -150,6 +193,11 @@ export const PortalDataProvider: React.FC<{ children: React.ReactNode }> = ({ ch
     unsubs.push(subscribeRoleDefinitions(setRoleDefinitions, () => setRoleDefinitions([])));
     unsubs.push(subscribeWorkflowTemplates(setWorkflowTemplates, () => setWorkflowTemplates([])));
     unsubs.push(subscribeWorkflowVersions(setWorkflowVersions, () => setWorkflowVersions([])));
+    unsubs.push(subscribeEventTemplates(setEventTemplates, () => setEventTemplates([])));
+    unsubs.push(subscribeFormDefinitions(setFormDefinitions, () => setFormDefinitions([])));
+    unsubs.push(subscribeFormVersions(setFormVersions, () => setFormVersions([])));
+    unsubs.push(subscribeJudgingRubrics(setJudgingRubrics, () => setJudgingRubrics([])));
+    unsubs.push(subscribeRubricVersions(setRubricVersions, () => setRubricVersions([])));
     unsubs.push(subscribeEvents(setEvents, pushError('events')));
     unsubs.push(subscribeTeams(setTeams, pushError('teams')));
     unsubs.push(subscribeAnnouncements(setAnnouncements, pushError('announcements')));
@@ -208,6 +256,7 @@ export const PortalDataProvider: React.FC<{ children: React.ReactNode }> = ({ ch
   const canReadDirectoryAdmin = Boolean(
     myPermissions['member_directory.manage'] || myPermissions['membership.approve'],
   );
+  const canManageEvents = Boolean(myPermissions['events.manage']);
 
   useEffect(() => {
     if (gateState !== 'authenticated' || !identity) {
@@ -216,6 +265,12 @@ export const PortalDataProvider: React.FC<{ children: React.ReactNode }> = ({ ch
       setCreditTransactions([]);
       setMemberInvites([]);
       setEnrollmentRequests([]);
+      setFormResponses([]);
+      setEventRegistrations([]);
+      setCompetitionEntries([]);
+      setEventEntryLinks([]);
+      setJudgeScores([]);
+      setCompetitionResults([]);
       return;
     }
 
@@ -234,6 +289,38 @@ export const PortalDataProvider: React.FC<{ children: React.ReactNode }> = ({ ch
         canReadAllCredits ? { maxItems: 200 } : { memberUid: identity.uid, maxItems: 100 },
         setCreditTransactions,
         pushError('credit_transactions'),
+      ),
+    );
+    unsubs.push(
+      subscribeFormResponses(canManageEvents, identity.uid, setFormResponses, pushError('form_responses')),
+    );
+    unsubs.push(
+      subscribeEventRegistrations(
+        canManageEvents,
+        identity.uid,
+        setEventRegistrations,
+        pushError('event_registrations'),
+      ),
+    );
+    unsubs.push(
+      subscribeCompetitionEntries(
+        canManageEvents,
+        identity.uid,
+        setCompetitionEntries,
+        pushError('competition_entries'),
+      ),
+    );
+    unsubs.push(
+      subscribeEventEntryLinks(canManageEvents, setEventEntryLinks, pushError('event_entry_links')),
+    );
+    unsubs.push(
+      subscribeJudgeScores(canManageEvents, identity.uid, setJudgeScores, pushError('judge_scores')),
+    );
+    unsubs.push(
+      subscribeCompetitionResults(
+        canManageEvents,
+        setCompetitionResults,
+        pushError('competition_results'),
       ),
     );
 
@@ -255,6 +342,7 @@ export const PortalDataProvider: React.FC<{ children: React.ReactNode }> = ({ ch
     canReadAllSubmissions,
     canReadAllCredits,
     canReadDirectoryAdmin,
+    canManageEvents,
   ]);
 
   const activeSession = useMemo(
@@ -328,6 +416,17 @@ export const PortalDataProvider: React.FC<{ children: React.ReactNode }> = ({ ch
         hasPermission,
         workflowTemplates,
         workflowVersions,
+        eventTemplates,
+        formDefinitions,
+        formVersions,
+        formResponses,
+        eventRegistrations,
+        competitionEntries,
+        eventEntryLinks,
+        judgingRubrics,
+        rubricVersions,
+        judgeScores,
+        competitionResults,
         memberInvites,
         enrollmentRequests,
         bootstrapInfo,

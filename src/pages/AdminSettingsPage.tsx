@@ -38,6 +38,9 @@ import { VersionHistoryTab } from '@/components/admin/VersionHistoryTab';
 import { AcademicSessionsTab } from '@/components/admin/AcademicSessionsTab';
 import { RolePermissionDesigner } from '@/components/admin/RolePermissionDesigner';
 import { WorkflowDesignerTab } from '@/components/admin/WorkflowDesignerTab';
+import { EventCompetitionStudioTab } from '@/components/admin/EventCompetitionStudioTab';
+import { FormBuilderTab } from '@/components/admin/FormBuilderTab';
+import { JudgingResultsStudioTab } from '@/components/admin/JudgingResultsStudioTab';
 import { ConfirmActionModal } from '@/components/admin/ConfirmActionModal';
 import type { ConfigurationVersion, DraftPortalConfiguration } from '@/types/domain';
 
@@ -134,6 +137,16 @@ export const AdminSettingsPage: React.FC = () => {
     hasPermission,
     workflowTemplates,
     workflowVersions,
+    events,
+    eventTemplates,
+    formDefinitions,
+    formVersions,
+    formResponses,
+    eventRegistrations,
+    competitionEntries,
+    judgingRubrics,
+    judgeScores,
+    competitionResults,
     enrollmentRequests,
     auditLogs,
     bootstrapInfo,
@@ -146,11 +159,13 @@ export const AdminSettingsPage: React.FC = () => {
   const location = useLocation();
 
   const isSuperAdmin = effectiveRole === 'super_admin';
+  const canManageEvents = hasPermission('events.manage');
   const canEditDraft = isSuperAdmin || effectiveRole === 'secretary' || hasPermission('config.edit_draft');
   const isStaff = isSuperAdmin || effectiveRole === 'secretary' || canEditDraft;
 
   const [membersSubTab, setMembersSubTab] = useState<'roles_matrix' | 'custody'>('roles_matrix');
   const [workflowSubTab, setWorkflowSubTab] = useState<'designer' | 'policy'>('designer');
+  const [eventsSubTab, setEventsSubTab] = useState<'builder' | 'forms' | 'judging' | 'taxonomy'>('builder');
 
   const currentSection: StudioSection = useMemo(() => {
     const seg = location.pathname.replace(/^\/admin\/?/, '').split('/')[0];
@@ -329,7 +344,7 @@ export const AdminSettingsPage: React.FC = () => {
 
   const showPublishingToolbar =
     currentSection === 'branding' ||
-    currentSection === 'events' ||
+    (currentSection === 'events' && eventsSubTab === 'taxonomy') ||
     (currentSection === 'workflows' && workflowSubTab === 'policy');
 
   return (
@@ -736,7 +751,82 @@ export const AdminSettingsPage: React.FC = () => {
 
           {/* EVENTS & COMPETITIONS */}
           {currentSection === 'events' && (
-            <TaxonomyConfigTab draft={localDraft} onChangeDraft={updateLocalDraft} />
+            <div className="space-y-5">
+              <div className="inline-flex flex-wrap rounded-xl border border-beige-300 bg-white p-1 text-xs gap-1">
+                {[
+                  { id: 'builder' as const, label: 'Event & Competition Studio' },
+                  { id: 'forms' as const, label: 'Dynamic Forms & Responses' },
+                  { id: 'judging' as const, label: 'Participants, Rubrics & Results' },
+                  { id: 'taxonomy' as const, label: 'Categories, Venues & Roles' },
+                ].map((tab) => (
+                  <button
+                    key={tab.id}
+                    type="button"
+                    onClick={() => setEventsSubTab(tab.id)}
+                    className={`rounded-lg px-3.5 py-1.5 font-semibold transition ${
+                      eventsSubTab === tab.id
+                        ? 'bg-navy-900 text-white'
+                        : 'text-navy-800 hover:bg-beige-100'
+                    }`}
+                  >
+                    {tab.label}
+                  </button>
+                ))}
+              </div>
+
+              {eventsSubTab === 'builder' && (
+                <EventCompetitionStudioTab
+                  events={events}
+                  eventTemplates={eventTemplates}
+                  formDefinitions={formDefinitions}
+                  judgingRubrics={judgingRubrics}
+                  members={members}
+                  config={publishedConfig}
+                  canManage={canManageEvents}
+                  busy={busy}
+                  onActionStart={() => { setBusy(true); setMsg(null); setErr(null); }}
+                  onSuccess={(m) => setMsg(m)}
+                  onError={(m) => setErr(m)}
+                  onActionEnd={() => setBusy(false)}
+                />
+              )}
+
+              {eventsSubTab === 'forms' && (
+                <FormBuilderTab
+                  formDefinitions={formDefinitions}
+                  formVersions={formVersions}
+                  formResponses={formResponses}
+                  canManage={canManageEvents}
+                  busy={busy}
+                  onActionStart={() => { setBusy(true); setMsg(null); setErr(null); }}
+                  onSuccess={(m) => setMsg(m)}
+                  onError={(m) => setErr(m)}
+                  onActionEnd={() => setBusy(false)}
+                />
+              )}
+
+              {eventsSubTab === 'judging' && (
+                <JudgingResultsStudioTab
+                  events={events}
+                  eventRegistrations={eventRegistrations}
+                  competitionEntries={competitionEntries}
+                  judgingRubrics={judgingRubrics}
+                  judgeScores={judgeScores}
+                  competitionResults={competitionResults}
+                  canManage={canManageEvents}
+                  canAwardCredits={hasPermission('credits.award')}
+                  busy={busy}
+                  onActionStart={() => { setBusy(true); setMsg(null); setErr(null); }}
+                  onSuccess={(m) => setMsg(m)}
+                  onError={(m) => setErr(m)}
+                  onActionEnd={() => setBusy(false)}
+                />
+              )}
+
+              {eventsSubTab === 'taxonomy' && (
+                <TaxonomyConfigTab draft={localDraft} onChangeDraft={updateLocalDraft} />
+              )}
+            </div>
           )}
 
           {/* WORKFLOWS & CREDITS */}

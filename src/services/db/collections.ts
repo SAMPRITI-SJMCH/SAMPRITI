@@ -20,6 +20,19 @@ export const COLLECTIONS = {
   ROLE_DEFINITIONS: 'role_definitions',
   WORKFLOW_TEMPLATES: 'workflow_templates',
   WORKFLOW_VERSIONS: 'workflow_versions',
+  EVENT_TEMPLATES: 'event_templates',
+  EVENT_SLOTS: 'event_slots',
+  PUBLIC_EVENTS: 'public_events',
+  FORM_DEFINITIONS: 'form_definitions',
+  FORM_VERSIONS: 'form_versions',
+  FORM_RESPONSES: 'form_responses',
+  EVENT_REGISTRATIONS: 'event_registrations',
+  COMPETITION_ENTRIES: 'competition_entries',
+  EVENT_ENTRY_LINKS: 'event_entry_links',
+  JUDGING_RUBRICS: 'judging_rubrics',
+  RUBRIC_VERSIONS: 'rubric_versions',
+  JUDGE_SCORES: 'judge_scores',
+  COMPETITION_RESULTS: 'competition_results',
 } as const;
 
 export function toIsoString(value: unknown, fallback = ''): string {

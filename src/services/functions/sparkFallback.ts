@@ -37,6 +37,7 @@ import {
   canUserReviewStage,
   getInitialStage,
   resolveStageForTaskProgress,
+  withWorkflowRuleIndex,
 } from '@/config/defaultWorkflows';
 import { assertRoleStatusChangeAllowed } from '@/services/functions/governanceGuards';
 import type {
@@ -76,7 +77,7 @@ async function sha256Hex(input: string): Promise<string> {
     .slice(0, 24);
 }
 
-function getCallerIdentity() {
+export function getCallerIdentity() {
   const { auth } = getFirebaseClient();
   const user = auth.currentUser;
   if (!user) {
@@ -85,7 +86,7 @@ function getCallerIdentity() {
   return user;
 }
 
-async function getCallerRole(uid: string): Promise<UserRole> {
+export async function getCallerRole(uid: string): Promise<UserRole> {
   const { db } = getFirebaseClient();
   const snap = await getDoc(doc(db, COLLECTIONS.MEMBERS, uid));
   if (!snap.exists()) return 'member';
@@ -126,7 +127,7 @@ async function getCallerAuthContextSpark(uid: string): Promise<{
   return { role, customRoleId, permissions };
 }
 
-async function assertCallerPermissionSpark(uid: string, perm: PermissionKey, errorMsg?: string) {
+export async function assertCallerPermissionSpark(uid: string, perm: PermissionKey, errorMsg?: string) {
   const ctx = await getCallerAuthContextSpark(uid);
   if (!ctx.permissions[perm]) {
     throw new Error(errorMsg || `Permission "${perm}" is required for this action.`);
@@ -152,7 +153,7 @@ async function getEffectivePublishedConfigSpark(): Promise<PublishedPortalConfig
   );
 }
 
-async function getCreditPolicySpark(): Promise<CreditPolicySettings> {
+export async function getCreditPolicySpark(): Promise<CreditPolicySettings> {
   const cfg = await getEffectivePublishedConfigSpark();
   return {
     secretaryMaxAwardPerAction: cfg.workflowAndCredits.secretaryMaxAwardPerAction,
@@ -177,7 +178,7 @@ async function getPortalConfigSpark(): Promise<PortalConfigSettings> {
   };
 }
 
-async function getActiveSessionContextSpark(): Promise<{
+export async function getActiveSessionContextSpark(): Promise<{
   sessionId?: string;
   sessionLabel?: string;
   configVersionId?: string;
@@ -204,7 +205,7 @@ async function getActiveSessionContextSpark(): Promise<{
   };
 }
 
-async function writeAudit(params: {
+export async function writeAudit(params: {
   actorUid: string;
   actorEmail?: string | null;
   actorRole: UserRole;
@@ -221,7 +222,9 @@ async function writeAudit(params: {
   | 'config'
   | 'session'
   | 'role'
-  | 'workflow';
+  | 'workflow'
+  | 'form'
+  | 'competition';
   targetId: string;
   details: Record<string, unknown>;
 }) {
@@ -240,7 +243,7 @@ async function writeAudit(params: {
   });
 }
 
-async function dispatchInAppNotifications(params: {
+export async function dispatchInAppNotifications(params: {
   recipientUids: string[];
   type: string;
   title: string;
@@ -272,15 +275,19 @@ async function dispatchInAppNotifications(params: {
 async function recalculateMemberStatsSpark(uid: string): Promise<void> {
   const { db } = getFirebaseClient();
   const memberRef = doc(db, COLLECTIONS.MEMBERS, uid);
-  const [memberSnap, tasksSnap, txSnap, eventsSnap, policySnap] = await Promise.all([
+  const [memberSnap, tasksSnap, eventsSnap, policySnap] = await Promise.all([
     getDoc(memberRef),
     getDocs(query(collection(db, COLLECTIONS.TASKS), where('assignedTo', 'array-contains', uid))),
-    getDocs(query(collection(db, COLLECTIONS.CREDIT_TRANSACTIONS), where('memberUid', '==', uid))),
     getDocs(query(collection(db, COLLECTIONS.EVENTS), where('organizerUids', 'array-contains', uid))),
     getDoc(doc(db, COLLECTIONS.SYSTEM_SETTINGS, 'credit_policy')),
   ]);
 
   if (!memberSnap.exists()) return;
+  const currentStats = (memberSnap.data().stats || {}) as Record<string, unknown>;
+  const existingTotalCredits = Math.max(0, Number(currentStats.totalCredits || 0));
+  const existingLastCreditTxId = currentStats.lastCreditTxId
+    ? String(currentStats.lastCreditTxId)
+    : undefined;
 
   let completedTasks = 0;
   let pendingTasks = 0;
@@ -305,12 +312,6 @@ async function recalculateMemberStatsSpark(uid: string): Promise<void> {
   const totalTasks = completedTasks + pendingTasks;
   const completionRate = totalTasks > 0 ? Math.round((completedTasks / totalTasks) * 100) : 0;
 
-  let totalCredits = 0;
-  txSnap.docs.forEach((d) => {
-    totalCredits += Number(d.data().amount || 0);
-  });
-  totalCredits = Math.max(0, totalCredits);
-
   const policy = policySnap.exists()
     ? { ...DEFAULT_CREDIT_POLICY, ...(policySnap.data() as Partial<CreditPolicySettings>) }
     : DEFAULT_CREDIT_POLICY;
@@ -323,7 +324,7 @@ async function recalculateMemberStatsSpark(uid: string): Promise<void> {
 
   for (const milestone of policy.achievementMilestones || []) {
     if (existingCodes.has(milestone.badgeCode)) continue;
-    const meetsCredits = milestone.minCredits !== undefined && totalCredits >= milestone.minCredits;
+    const meetsCredits = milestone.minCredits !== undefined && existingTotalCredits >= milestone.minCredits;
     const meetsTasks =
       milestone.minCompletedTasks !== undefined && completedTasks >= milestone.minCompletedTasks;
     if (meetsCredits || meetsTasks) {
@@ -339,12 +340,13 @@ async function recalculateMemberStatsSpark(uid: string): Promise<void> {
 
   await updateDoc(memberRef, {
     stats: {
-      totalCredits,
+      totalCredits: existingTotalCredits,
       completedTasks,
       pendingTasks,
       overdueTasks,
       completionRate,
       eventsParticipated: eventsSnap.size,
+      ...(existingLastCreditTxId ? { lastCreditTxId: existingLastCreditTxId } : {}),
     },
     achievements: existingAchievements,
     updatedAt: nowIso,
@@ -1501,91 +1503,98 @@ export const sparkBackendApi = {
   }) {
     const user = getCallerIdentity();
     const { db } = getFirebaseClient();
-    const [taskSnap, memberSnap] = await Promise.all([
-      getDoc(doc(db, COLLECTIONS.TASKS, payload.taskId)),
-      getDoc(doc(db, COLLECTIONS.MEMBERS, user.uid)),
-    ]);
-    if (!taskSnap.exists()) throw new Error('Task not found.');
-    const taskData = taskSnap.data();
-    if (taskData.sessionId) {
-      const sesSnap = await getDoc(doc(db, COLLECTIONS.ACADEMIC_SESSIONS, String(taskData.sessionId)));
-      if (sesSnap.exists() && sesSnap.data().status === 'archived') {
-        throw new Error('New submissions cannot be created against archived academic session tasks.');
-      }
-    }
-    const state = (taskData.assigneeStates || {})[user.uid];
-    if (!state) throw new Error('Not assigned to this task.');
-    if (state.status === 'approved' || state.status === 'rejected') {
-      throw new Error('This assignment is already finalized.');
-    }
-
-    const wfSnapshot = taskData.workflowSnapshot as WorkflowTemplateDefinition | undefined;
-    if (wfSnapshot) {
-      const reqs = wfSnapshot.submissionRequirements;
-      const trimmedSummary = payload.summary.trim();
-      if (reqs.requireSummary && trimmedSummary.length < (reqs.minSummaryLength || 0)) {
-        throw new Error(
-          `Workflow "${wfSnapshot.name}" requires a submission summary of at least ${reqs.minSummaryLength} characters.`,
-        );
-      }
-      if (reqs.requireAttachment && payload.attachments.length === 0) {
-        throw new Error(`Workflow "${wfSnapshot.name}" requires at least one uploaded file attachment.`);
-      }
-      if (reqs.requireExternalLink && (!payload.externalLinks || payload.externalLinks.length === 0)) {
-        throw new Error(`Workflow "${wfSnapshot.name}" requires at least one external reference link.`);
-      }
-      if (reqs.checklistPrompt && !payload.checklistAcknowledged) {
-        throw new Error('Please acknowledge the workflow submission checklist before submitting.');
-      }
-    }
-
-    const submitStage = resolveStageForTaskProgress(wfSnapshot, 'submitted');
-    const memberName = memberSnap.exists() ? String(memberSnap.data().name) : user.email || 'Member';
-    const now = new Date().toISOString();
+    const taskRef = doc(db, COLLECTIONS.TASKS, payload.taskId);
+    const memberRef = doc(db, COLLECTIONS.MEMBERS, user.uid);
     const subRef = doc(collection(db, COLLECTIONS.TASK_SUBMISSIONS));
 
-    await setDoc(subRef, {
-      taskId: payload.taskId,
-      taskTitle: String(taskData.title || ''),
-      ...(taskData.workflowVersionId ? { workflowVersionId: String(taskData.workflowVersionId) } : {}),
-      ...(submitStage ? { stageId: submitStage.id, stageLabel: submitStage.label } : {}),
-      ...(payload.checklistAcknowledged !== undefined
-        ? { checklistAcknowledged: Boolean(payload.checklistAcknowledged) }
-        : {}),
-      memberUid: user.uid,
-      memberName,
-      teamName: taskData.teamName ? String(taskData.teamName) : '',
-      isTeamLeaderSubmission: taskData.leaderUid === user.uid,
-      status: 'submitted',
-      summary: payload.summary.trim(),
-      externalLinks: payload.externalLinks || [],
-      attachments: payload.attachments,
-      submittedAt: now,
-      updatedAt: now,
-    });
-
-    const history = Array.isArray(state.history) ? [...state.history] : [];
-    history.push({
-      status: 'submitted',
-      actorUid: user.uid,
-      actorName: memberName,
-      note: submitStage ? `Submitted (${submitStage.label})` : 'Work submitted for review',
-      timestamp: now,
-    });
-
-    await updateDoc(taskSnap.ref, {
-      [`assigneeStates.${user.uid}.status`]: 'submitted',
-      ...(submitStage
-        ? {
-          [`assigneeStates.${user.uid}.currentStageId`]: submitStage.id,
-          [`assigneeStates.${user.uid}.currentStageLabel`]: submitStage.label,
+    const submitResult = await runTransaction(db, async (tx) => {
+      const [taskSnap, memberSnap] = await Promise.all([tx.get(taskRef), tx.get(memberRef)]);
+      if (!taskSnap.exists()) throw new Error('Task not found.');
+      const taskData = taskSnap.data();
+      if (taskData.sessionId) {
+        const sesSnap = await tx.get(doc(db, COLLECTIONS.ACADEMIC_SESSIONS, String(taskData.sessionId)));
+        if (sesSnap.exists() && sesSnap.data().status === 'archived') {
+          throw new Error('New submissions cannot be created against archived academic session tasks.');
         }
-        : {}),
-      [`assigneeStates.${user.uid}.submittedAt`]: now,
-      [`assigneeStates.${user.uid}.updatedAt`]: now,
-      [`assigneeStates.${user.uid}.latestSubmissionId`]: subRef.id,
-      [`assigneeStates.${user.uid}.history`]: history,
-      updatedAt: now,
+      }
+      const state = (taskData.assigneeStates || {})[user.uid];
+      if (!state) throw new Error('Not assigned to this task.');
+      if (state.status === 'approved' || state.status === 'rejected') {
+        throw new Error('This assignment is already finalized.');
+      }
+
+      const wfSnapshot = taskData.workflowSnapshot as WorkflowTemplateDefinition | undefined;
+      if (wfSnapshot) {
+        const reqs = wfSnapshot.submissionRequirements;
+        const trimmedSummary = payload.summary.trim();
+        if (reqs.requireSummary && trimmedSummary.length < (reqs.minSummaryLength || 0)) {
+          throw new Error(
+            `Workflow "${wfSnapshot.name}" requires a submission summary of at least ${reqs.minSummaryLength} characters.`,
+          );
+        }
+        if (reqs.requireAttachment && payload.attachments.length === 0) {
+          throw new Error(`Workflow "${wfSnapshot.name}" requires at least one uploaded file attachment.`);
+        }
+        if (reqs.requireExternalLink && (!payload.externalLinks || payload.externalLinks.length === 0)) {
+          throw new Error(`Workflow "${wfSnapshot.name}" requires at least one external reference link.`);
+        }
+        if (reqs.checklistPrompt && !payload.checklistAcknowledged) {
+          throw new Error('Please acknowledge the workflow submission checklist before submitting.');
+        }
+      }
+
+      const submitStage = resolveStageForTaskProgress(wfSnapshot, 'submitted');
+      const memberName = memberSnap.exists() ? String(memberSnap.data().name) : user.email || 'Member';
+      const now = new Date().toISOString();
+
+      tx.set(subRef, {
+        taskId: payload.taskId,
+        taskTitle: String(taskData.title || ''),
+        ...(taskData.workflowVersionId ? { workflowVersionId: String(taskData.workflowVersionId) } : {}),
+        ...(submitStage ? { stageId: submitStage.id, stageLabel: submitStage.label } : {}),
+        ...(payload.checklistAcknowledged !== undefined
+          ? { checklistAcknowledged: Boolean(payload.checklistAcknowledged) }
+          : {}),
+        memberUid: user.uid,
+        memberName,
+        teamName: taskData.teamName ? String(taskData.teamName) : '',
+        isTeamLeaderSubmission: taskData.leaderUid === user.uid,
+        status: 'submitted',
+        summary: payload.summary.trim(),
+        externalLinks: payload.externalLinks || [],
+        attachments: payload.attachments,
+        submittedAt: now,
+        updatedAt: now,
+      });
+
+      const history = Array.isArray(state.history) ? [...state.history] : [];
+      history.push({
+        status: 'submitted',
+        actorUid: user.uid,
+        actorName: memberName,
+        note: submitStage ? `Submitted (${submitStage.label})` : 'Work submitted for review',
+        timestamp: now,
+      });
+
+      tx.update(taskRef, {
+        [`assigneeStates.${user.uid}.status`]: 'submitted',
+        ...(submitStage
+          ? {
+            [`assigneeStates.${user.uid}.currentStageId`]: submitStage.id,
+            [`assigneeStates.${user.uid}.currentStageLabel`]: submitStage.label,
+          }
+          : {}),
+        [`assigneeStates.${user.uid}.submittedAt`]: now,
+        [`assigneeStates.${user.uid}.updatedAt`]: now,
+        [`assigneeStates.${user.uid}.latestSubmissionId`]: subRef.id,
+        [`assigneeStates.${user.uid}.history`]: history,
+        updatedAt: now,
+      });
+
+      return {
+        memberName,
+        taskTitle: String(taskData.title || ''),
+      };
     });
 
     const staffSnap = await getDocs(
@@ -1594,8 +1603,8 @@ export const sparkBackendApi = {
     await dispatchInAppNotifications({
       recipientUids: staffSnap.docs.map((d) => d.id).filter((id) => id !== user.uid),
       type: 'submission_received',
-      title: `Submission Ready: ${taskData.title}`,
-      body: `${memberName} submitted work for review.`,
+      title: `Submission Ready: ${submitResult.taskTitle}`,
+      body: `${submitResult.memberName} submitted work for review.`,
       actionRoute: '/tasks',
     });
 
@@ -1672,6 +1681,9 @@ export const sparkBackendApi = {
         timestamp: now,
       });
 
+      const memberRef = doc(db, COLLECTIONS.MEMBERS, memberUid);
+      const memberTargetSnap = await tx.get(memberRef);
+
       let creditsAwarded = 0;
       let transactionId: string | undefined;
 
@@ -1699,7 +1711,7 @@ export const sparkBackendApi = {
             `Award limit capped at ${creditPolicy.secretaryMaxAwardPerAction} credits per action for non-Super-Admin roles.`,
           );
         }
-        transactionId = deterministicTxId;
+        transactionId = creditsAwarded > 0 ? deterministicTxId : undefined;
 
         if (creditsAwarded > 0) {
           const effectiveSessionId =
@@ -1735,7 +1747,9 @@ export const sparkBackendApi = {
         reviewedByName: reviewerName,
         reviewedAt: now,
         reviewNotes: payload.reviewNotes,
-        ...(payload.decision === 'approved' ? { creditsAwarded, creditTransactionId: transactionId } : {}),
+        ...(payload.decision === 'approved'
+          ? { creditsAwarded, ...(transactionId ? { creditTransactionId: transactionId } : {}) }
+          : {}),
         updatedAt: now,
       });
 
@@ -1753,16 +1767,60 @@ export const sparkBackendApi = {
         ...(payload.decision === 'approved'
           ? {
             [`assigneeStates.${memberUid}.creditsAwarded`]: creditsAwarded,
-            [`assigneeStates.${memberUid}.creditAwardedTxId`]: transactionId,
+            ...(transactionId ? { [`assigneeStates.${memberUid}.creditAwardedTxId`]: transactionId } : {}),
           }
           : {}),
         updatedAt: now,
       });
 
+      if (payload.decision === 'approved' && memberTargetSnap.exists()) {
+        const curStats = (memberTargetSnap.data().stats || {}) as Record<string, unknown>;
+        const prevCredits = Number(curStats.totalCredits || 0);
+        const newCredits = prevCredits + creditsAwarded;
+        const prevCompleted = Number(curStats.completedTasks || 0);
+        const newCompleted = state.status !== 'approved' ? prevCompleted + 1 : prevCompleted;
+        const prevPending = Number(curStats.pendingTasks || 0);
+        const newPending = state.status !== 'approved' ? Math.max(0, prevPending - 1) : prevPending;
+        const totalTaskCount = newCompleted + newPending;
+        const completionRate = totalTaskCount > 0 ? Math.round((newCompleted / totalTaskCount) * 100) : 0;
+
+        const existingAchievements = Array.isArray(memberTargetSnap.data().achievements)
+          ? [...memberTargetSnap.data().achievements]
+          : [];
+        const existingCodes = new Set(existingAchievements.map((a: Record<string, unknown>) => String(a.badgeCode)));
+        for (const milestone of creditPolicy.achievementMilestones || []) {
+          if (existingCodes.has(milestone.badgeCode)) continue;
+          const meetsCredits = milestone.minCredits !== undefined && newCredits >= milestone.minCredits;
+          const meetsTasks =
+            milestone.minCompletedTasks !== undefined && newCompleted >= milestone.minCompletedTasks;
+          if (meetsCredits || meetsTasks) {
+            existingAchievements.push({
+              id: `${milestone.badgeCode}_${Date.now()}`,
+              badgeCode: milestone.badgeCode,
+              title: milestone.title,
+              description: milestone.description,
+              earnedAt: now,
+            });
+          }
+        }
+
+        tx.update(memberRef, {
+          stats: {
+            ...curStats,
+            totalCredits: newCredits,
+            completedTasks: newCompleted,
+            pendingTasks: newPending,
+            completionRate,
+            ...(transactionId ? { lastCreditTxId: transactionId } : {}),
+          },
+          achievements: existingAchievements,
+          updatedAt: now,
+        });
+      }
+
       return { memberUid, taskTitle: String(taskData.title || ''), creditsAwarded, transactionId };
     });
 
-    await recalculateMemberStatsSpark(txResult.memberUid);
     await dispatchInAppNotifications({
       recipientUids: [txResult.memberUid],
       type: payload.decision === 'approved' ? 'submission_approved' : 'submission_revision',
@@ -1815,28 +1873,66 @@ export const sparkBackendApi = {
       }
     }
     const txRef = doc(collection(db, COLLECTIONS.CREDIT_TRANSACTIONS));
-    const memberSnap = await getDoc(doc(db, COLLECTIONS.MEMBERS, payload.memberUid));
-    if (!memberSnap.exists()) throw new Error('Member not found.');
+    const memberRef = doc(db, COLLECTIONS.MEMBERS, payload.memberUid);
+    const now = new Date().toISOString();
 
-    await setDoc(txRef, {
-      memberUid: payload.memberUid,
-      memberName: String(memberSnap.data().name || ''),
-      type: payload.type,
-      amount: signedAmount,
-      ...(payload.eventId ? { eventId: payload.eventId } : {}),
-      reason: payload.reason.trim(),
-      issuedByUid: user.uid,
-      issuedByRole: callerRole,
-      ...(activeContext.sessionId ? { sessionId: activeContext.sessionId } : {}),
-      ...(activeContext.sessionLabel ? { sessionLabel: activeContext.sessionLabel } : {}),
-      ...(activeContext.configVersionId ? { configVersionId: activeContext.configVersionId } : {}),
-      ...(activeContext.configVersionNumber
-        ? { configVersionNumber: activeContext.configVersionNumber }
-        : {}),
-      createdAt: new Date().toISOString(),
+    await runTransaction(db, async (tx) => {
+      const memberSnap = await tx.get(memberRef);
+      if (!memberSnap.exists()) throw new Error('Member not found.');
+      const curStats = (memberSnap.data().stats || {}) as Record<string, unknown>;
+      const prevTotal = Number(curStats.totalCredits || 0);
+      const nextTotal = Math.max(0, prevTotal + signedAmount);
+      const completedTasks = Number(curStats.completedTasks || 0);
+
+      const existingAchievements = Array.isArray(memberSnap.data().achievements)
+        ? [...memberSnap.data().achievements]
+        : [];
+      const existingCodes = new Set(existingAchievements.map((a: Record<string, unknown>) => String(a.badgeCode)));
+      for (const milestone of policy.achievementMilestones || []) {
+        if (existingCodes.has(milestone.badgeCode)) continue;
+        const meetsCredits = milestone.minCredits !== undefined && nextTotal >= milestone.minCredits;
+        const meetsTasks =
+          milestone.minCompletedTasks !== undefined && completedTasks >= milestone.minCompletedTasks;
+        if (meetsCredits || meetsTasks) {
+          existingAchievements.push({
+            id: `${milestone.badgeCode}_${Date.now()}`,
+            badgeCode: milestone.badgeCode,
+            title: milestone.title,
+            description: milestone.description,
+            earnedAt: now,
+          });
+        }
+      }
+
+      tx.set(txRef, {
+        memberUid: payload.memberUid,
+        memberName: String(memberSnap.data().name || ''),
+        type: payload.type,
+        amount: signedAmount,
+        ...(payload.eventId ? { eventId: payload.eventId } : {}),
+        reason: payload.reason.trim(),
+        issuedByUid: user.uid,
+        issuedByRole: callerRole,
+        ...(activeContext.sessionId ? { sessionId: activeContext.sessionId } : {}),
+        ...(activeContext.sessionLabel ? { sessionLabel: activeContext.sessionLabel } : {}),
+        ...(activeContext.configVersionId ? { configVersionId: activeContext.configVersionId } : {}),
+        ...(activeContext.configVersionNumber
+          ? { configVersionNumber: activeContext.configVersionNumber }
+          : {}),
+        createdAt: now,
+      });
+
+      tx.update(memberRef, {
+        stats: {
+          ...curStats,
+          totalCredits: nextTotal,
+          lastCreditTxId: txRef.id,
+        },
+        achievements: existingAchievements,
+        updatedAt: now,
+      });
     });
 
-    await recalculateMemberStatsSpark(payload.memberUid);
     await dispatchInAppNotifications({
       recipientUids: [payload.memberUid],
       type: 'credit_adjusted',
@@ -2739,26 +2835,32 @@ export const sparkBackendApi = {
     }
 
     const now = new Date().toISOString();
-    const assigneesSnap = await getDocs(
-      query(collection(db, COLLECTIONS.MEMBERS), where('customRoleId', '==', payload.roleId)),
-    );
-
-    const batch = writeBatch(db);
-    batch.update(roleRef, {
+    // 1. Archive role definition immediately so firestore.rules revokes privileges across ALL members instantly.
+    await updateDoc(roleRef, {
       status: 'archived',
       archivedAt: now,
       archivedByUid: user.uid,
       updatedAt: now,
     });
-    assigneesSnap.docs.forEach((mDoc) => {
-      batch.update(mDoc.ref, {
-        customRoleId: null,
-        customRoleName: null,
-        customRoleBadgeColor: null,
-        updatedAt: now,
+
+    // 2. Clear denormalized member fields in safe chunks below Firestore's 500-op WriteBatch limit.
+    const assigneesSnap = await getDocs(
+      query(collection(db, COLLECTIONS.MEMBERS), where('customRoleId', '==', payload.roleId)),
+    );
+    const CHUNK_SIZE = 400;
+    for (let i = 0; i < assigneesSnap.docs.length; i += CHUNK_SIZE) {
+      const chunk = assigneesSnap.docs.slice(i, i + CHUNK_SIZE);
+      const batch = writeBatch(db);
+      chunk.forEach((mDoc) => {
+        batch.update(mDoc.ref, {
+          customRoleId: null,
+          customRoleName: null,
+          customRoleBadgeColor: null,
+          updatedAt: now,
+        });
       });
-    });
-    await batch.commit();
+      await batch.commit();
+    }
 
     await writeAudit({
       actorUid: user.uid,
@@ -2855,26 +2957,27 @@ export const sparkBackendApi = {
     for (const item of BUILTIN_WORKFLOW_TEMPLATES) {
       if (existingIds.has(item.id)) continue;
       const versionId = `${item.id}_v0001`;
+      const indexedDef = withWorkflowRuleIndex(item.definition);
       batch.set(doc(db, COLLECTIONS.WORKFLOW_VERSIONS, versionId), {
         templateId: item.id,
-        templateName: item.definition.name,
+        templateName: indexedDef.name,
         versionNumber: 1,
         changeSummary: 'Initial built-in workflow template',
-        definition: item.definition,
+        definition: indexedDef,
         publishedAt: now,
         publishedByUid: user.uid,
         publishedByName: publisherName,
       });
       batch.set(doc(db, COLLECTIONS.WORKFLOW_TEMPLATES, item.id), {
         id: item.id,
-        name: item.definition.name,
-        description: item.definition.description,
-        category: item.definition.category,
+        name: indexedDef.name,
+        description: indexedDef.description,
+        category: indexedDef.category,
         status: 'published',
-        draft: item.definition,
+        draft: indexedDef,
         latestVersionNumber: 1,
         latestPublishedVersionId: versionId,
-        latestPublishedDefinition: item.definition,
+        latestPublishedDefinition: indexedDef,
         createdByUid: user.uid,
         createdAt: now,
         updatedAt: now,
@@ -2923,6 +3026,7 @@ export const sparkBackendApi = {
     }
 
     assertValidWorkflowDefinition(payload.definition);
+    const normalizedDef = withWorkflowRuleIndex(payload.definition);
 
     const ref = doc(db, COLLECTIONS.WORKFLOW_TEMPLATES, cleanId);
     const existing = await getDoc(ref);
@@ -2934,11 +3038,11 @@ export const sparkBackendApi = {
       }
       await setDoc(ref, {
         id: cleanId,
-        name: payload.definition.name.trim(),
-        description: payload.definition.description.trim(),
-        category: payload.definition.category.trim(),
+        name: normalizedDef.name,
+        description: normalizedDef.description,
+        category: normalizedDef.category,
         status: 'draft',
-        draft: payload.definition,
+        draft: normalizedDef,
         latestVersionNumber: 0,
         createdByUid: user.uid,
         createdAt: now,
@@ -2949,10 +3053,10 @@ export const sparkBackendApi = {
         throw new Error('Archived workflow templates cannot be edited. Duplicate it to a new template instead.');
       }
       await updateDoc(ref, {
-        name: payload.definition.name.trim(),
-        description: payload.definition.description.trim(),
-        category: payload.definition.category.trim(),
-        draft: payload.definition,
+        name: normalizedDef.name,
+        description: normalizedDef.description,
+        category: normalizedDef.category,
+        draft: normalizedDef,
         updatedAt: now,
       });
     }
@@ -2986,6 +3090,7 @@ export const sparkBackendApi = {
     }
 
     assertValidWorkflowDefinition(payload.definition);
+    const normalizedDef = withWorkflowRuleIndex(payload.definition);
 
     const cleanId = payload.templateId
       .trim()
@@ -3003,10 +3108,10 @@ export const sparkBackendApi = {
     const batch = writeBatch(db);
     batch.set(doc(db, COLLECTIONS.WORKFLOW_VERSIONS, versionId), {
       templateId: cleanId,
-      templateName: payload.definition.name.trim(),
+      templateName: normalizedDef.name,
       versionNumber: nextVersion,
       changeSummary: payload.changeSummary?.trim().slice(0, 240) || `Published v${nextVersion}`,
-      definition: payload.definition,
+      definition: normalizedDef,
       publishedAt: now,
       publishedByUid: user.uid,
       publishedByName: publisherName,
@@ -3014,14 +3119,14 @@ export const sparkBackendApi = {
 
     if (templateSnap.exists()) {
       batch.update(templateRef, {
-        name: payload.definition.name.trim(),
-        description: payload.definition.description.trim(),
-        category: payload.definition.category.trim(),
+        name: normalizedDef.name,
+        description: normalizedDef.description,
+        category: normalizedDef.category,
         status: 'published',
-        draft: payload.definition,
+        draft: normalizedDef,
         latestVersionNumber: nextVersion,
         latestPublishedVersionId: versionId,
-        latestPublishedDefinition: payload.definition,
+        latestPublishedDefinition: normalizedDef,
         publishedAt: now,
         publishedByUid: user.uid,
         updatedAt: now,
@@ -3029,14 +3134,14 @@ export const sparkBackendApi = {
     } else {
       batch.set(templateRef, {
         id: cleanId,
-        name: payload.definition.name.trim(),
-        description: payload.definition.description.trim(),
-        category: payload.definition.category.trim(),
+        name: normalizedDef.name,
+        description: normalizedDef.description,
+        category: normalizedDef.category,
         status: 'published',
-        draft: payload.definition,
+        draft: normalizedDef,
         latestVersionNumber: nextVersion,
         latestPublishedVersionId: versionId,
-        latestPublishedDefinition: payload.definition,
+        latestPublishedDefinition: normalizedDef,
         createdByUid: user.uid,
         createdAt: now,
         updatedAt: now,
@@ -3079,6 +3184,7 @@ export const sparkBackendApi = {
     }
     const targetVer = verSnap.data() as Omit<WorkflowVersion, 'id'>;
     assertValidWorkflowDefinition(targetVer.definition);
+    const normalizedDef = withWorkflowRuleIndex(targetVer.definition);
 
     const templateRef = doc(db, COLLECTIONS.WORKFLOW_TEMPLATES, targetVer.templateId);
     const templateSnap = await getDoc(templateRef);
@@ -3091,24 +3197,24 @@ export const sparkBackendApi = {
     const batch = writeBatch(db);
     batch.set(doc(db, COLLECTIONS.WORKFLOW_VERSIONS, newVersionId), {
       templateId: targetVer.templateId,
-      templateName: targetVer.definition.name,
+      templateName: normalizedDef.name,
       versionNumber: nextVersion,
       changeSummary: `Rolled back to v${targetVer.versionNumber} (${targetVer.changeSummary})`,
-      definition: targetVer.definition,
+      definition: normalizedDef,
       rolledBackFromVersionId: payload.targetVersionId,
       publishedAt: now,
       publishedByUid: user.uid,
       publishedByName: publisherName,
     });
     batch.update(templateRef, {
-      name: targetVer.definition.name,
-      description: targetVer.definition.description,
-      category: targetVer.definition.category,
+      name: normalizedDef.name,
+      description: normalizedDef.description,
+      category: normalizedDef.category,
       status: 'published',
-      draft: targetVer.definition,
+      draft: normalizedDef,
       latestVersionNumber: nextVersion,
       latestPublishedVersionId: newVersionId,
-      latestPublishedDefinition: targetVer.definition,
+      latestPublishedDefinition: normalizedDef,
       publishedAt: now,
       publishedByUid: user.uid,
       updatedAt: now,

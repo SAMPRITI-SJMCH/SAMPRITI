@@ -69,6 +69,7 @@ export interface MemberStats {
   overdueTasks: number;
   completionRate: number;
   eventsParticipated: number;
+  lastCreditTxId?: string;
 }
 
 export interface MemberProfile {
@@ -113,10 +114,114 @@ export type EventStatus = 'upcoming' | 'ongoing' | 'completed';
 
 export interface EventScheduleItem {
   id: string;
+  dayLabel?: string;
   timeLabel: string;
   title: string;
   speakerOrLead?: string;
   notes?: string;
+}
+
+export type EventFormat = 'offline' | 'online' | 'hybrid';
+export type EventVisibility = 'internal' | 'public';
+export type EventPublicationStatus = 'draft' | 'published' | 'archived';
+export type ParticipationMode = 'individual' | 'team' | 'both';
+export type ScoreAggregationMethod = 'weighted_sum' | 'average_total' | 'weighted_average';
+export type TieBreakerMethod =
+  | 'highest_weighted_criterion'
+  | 'lowest_variance'
+  | 'earlier_submission'
+  | 'manual_tiebreak';
+export type RoundScoringStatus = 'draft' | 'scoring_open' | 'scoring_locked' | 'finalized';
+
+export interface JudgingCriterion {
+  id: string;
+  title: string;
+  description?: string;
+  maxMarks: number;
+  weightPercent: number;
+}
+
+export interface JudgingRubricDefinition {
+  name: string;
+  description: string;
+  criteria: JudgingCriterion[];
+  criterionMaxMarks: Record<string, number>;
+  criterionWeights: Record<string, number>;
+  maxRawScore: number;
+  maxWeightedScore: number;
+}
+
+export interface JudgingRubric {
+  id: string;
+  name: string;
+  description: string;
+  status: 'draft' | 'published' | 'archived';
+  draft: JudgingRubricDefinition;
+  latestVersionNumber: number;
+  latestPublishedVersionId?: string;
+  latestPublishedDefinition?: JudgingRubricDefinition;
+  sessionId?: string;
+  sessionLabel?: string;
+  configVersionId?: string;
+  configVersionNumber?: number;
+  createdByUid: string;
+  createdAt: string;
+  updatedAt: string;
+}
+
+export interface RubricVersion {
+  id: string;
+  rubricId: string;
+  rubricName: string;
+  versionNumber: number;
+  changeSummary: string;
+  definition: JudgingRubricDefinition;
+  sessionId?: string;
+  sessionLabel?: string;
+  configVersionId?: string;
+  configVersionNumber?: number;
+  publishedAt: string;
+  publishedByUid: string;
+  publishedByName: string;
+}
+
+export interface CompetitionRoundRuleIndex {
+  scoringStatus: RoundScoringStatus;
+  assignedJudges: Record<string, boolean>;
+  assignedJudgeList: string[];
+  anonymousJudging: boolean;
+  maxRawScore: number;
+  maxWeightedScore: number;
+}
+
+export interface CompetitionRoundConfig {
+  id: string;
+  name: string;
+  sortOrder: number;
+  description?: string;
+  submissionRequired: boolean;
+  submissionDeadline?: string;
+  anonymousJudging: boolean;
+  rubricId?: string;
+  rubricVersionId?: string;
+  rubricVersionNumber?: number;
+  rubricSnapshot?: JudgingRubricDefinition;
+  assignedJudgeUids: string[];
+  aggregationMethod: ScoreAggregationMethod;
+  tieBreakerMethod: TieBreakerMethod;
+  qualificationThreshold?: number;
+  maxQualifiers?: number;
+  scoringStatus: RoundScoringStatus;
+}
+
+export interface EventCreditPolicy {
+  participationCredits: number;
+  attendanceCredits: number;
+  winnerCredits: number;
+  runnerUpCredits: number;
+  thirdPlaceCredits: number;
+  maxAwardCredits?: number;
+  autoAwardOnPublish?: boolean;
 }
 
 export interface AttachmentRef {
@@ -125,8 +230,49 @@ export interface AttachmentRef {
   url: string;
   contentType: string;
   sizeBytes: number;
-  uploadedByUid: string;
+  uploadedByUid?: string;
   uploadedAt: string;
+}
+
+export interface EventSlot {
+  eventId: string;
+  participantLimit: number;
+  enableWaitlist: boolean;
+  reservedCount: number;
+  lastRegId?: string;
+  publicationStatus: EventPublicationStatus;
+  sessionId?: string;
+  updatedAt: string;
+}
+
+export interface PublicEventProjection {
+  id: string;
+  title: string;
+  description: string;
+  category: string;
+  venue: string;
+  format: EventFormat;
+  isMultiDay: boolean;
+  isCompetition: boolean;
+  participationMode: ParticipationMode;
+  teamSizeMin: number;
+  teamSizeMax: number;
+  eligibilityNotes?: string;
+  participantLimit?: number;
+  enableWaitlist: boolean;
+  registrationOpenAt?: string;
+  registrationCloseAt?: string;
+  rulesAndInstructions?: string;
+  startAt: string;
+  endAt: string;
+  status: EventStatus;
+  publicRegistrationEnabled: boolean;
+  sessionId?: string;
+  sessionLabel?: string;
+  configVersionId?: string;
+  configVersionNumber?: number;
+  publishedAt: string;
+  updatedAt: string;
 }
 
 export interface SocietyEvent {
@@ -135,6 +281,32 @@ export interface SocietyEvent {
   description: string;
   category: string;
   venue: string;
+  format?: EventFormat;
+  meetingLink?: string;
+  isMultiDay?: boolean;
+  visibility?: EventVisibility;
+  publicationStatus?: EventPublicationStatus;
+  isCompetition?: boolean;
+  participationMode?: ParticipationMode;
+  teamSizeMin?: number;
+  teamSizeMax?: number;
+  eligibilityNotes?: string;
+  participantLimit?: number;
+  enableWaitlist?: boolean;
+  registrationOpenAt?: string;
+  registrationCloseAt?: string;
+  registrationOpenMs?: number;
+  registrationCloseMs?: number;
+  rulesAndInstructions?: string;
+  templateId?: string;
+  registrationFormId?: string;
+  submissionFormId?: string;
+  feedbackFormId?: string;
+  attendanceFormId?: string;
+  judgingFormId?: string;
+  rounds?: CompetitionRoundConfig[];
+  roundRules?: Record<string, CompetitionRoundRuleIndex>;
+  creditPolicy?: EventCreditPolicy;
   startAt: string;
   endAt: string;
   status: EventStatus;
@@ -265,7 +437,8 @@ export type CreditTransactionType =
   | 'task_reward'
   | 'admin_bonus'
   | 'admin_deduction'
-  | 'event_contribution';
+  | 'event_contribution'
+  | 'competition_award';
 
 export interface CreditTransaction {
   id: string;
@@ -315,6 +488,7 @@ export type NotificationType =
   | 'credit_adjusted'
   | 'announcement'
   | 'event_update'
+  | 'competition_result'
   | 'role_changed';
 
 export interface PortalNotification {
@@ -347,7 +521,9 @@ export interface AuditLogEntry {
     | 'config'
     | 'session'
     | 'role'
-    | 'workflow';
+    | 'workflow'
+    | 'form'
+    | 'competition';
   targetId: string;
   details: Record<string, unknown>;
   createdAt: string;
@@ -675,6 +851,14 @@ export interface WorkflowCreditRule {
   trigger: 'on_final_approval' | 'none';
 }
 
+export interface WorkflowRuleIndex {
+  allowedTransitions: Record<string, WorkflowActorRule>;
+  secretaryAllowedDecisions: Record<string, boolean>;
+  customRoleAllowedByDecision: Record<string, Record<string, boolean>>;
+  requireNotesDecisions: Record<string, boolean>;
+  allowCreditAward: boolean;
+}
+
 export interface WorkflowTemplateDefinition {
   name: string;
   description: string;
@@ -683,6 +867,7 @@ export interface WorkflowTemplateDefinition {
   transitions: WorkflowTransitionConfig[];
   submissionRequirements: WorkflowSubmissionRequirements;
   creditRule: WorkflowCreditRule;
+  ruleIndex?: WorkflowRuleIndex;
 }
 
 export type WorkflowTemplateStatus = 'draft' | 'published' | 'archived';
@@ -717,4 +902,327 @@ export interface WorkflowVersion {
   publishedByUid: string;
   publishedByName: string;
   rolledBackFromVersionId?: string;
+}
+
+// Stage 2.4 Event Templates, Dynamic Forms, Registrations, Entries, Scores & Results
+
+export interface EventTemplateDefinition {
+  name: string;
+  description: string;
+  category: string;
+  format: EventFormat;
+  isMultiDay: boolean;
+  isCompetition: boolean;
+  visibility: EventVisibility;
+  participationMode: ParticipationMode;
+  teamSizeMin: number;
+  teamSizeMax: number;
+  participantLimit: number;
+  enableWaitlist: boolean;
+  defaultVenue: string;
+  eligibilityNotes: string;
+  rulesAndInstructions: string;
+  defaultRounds: CompetitionRoundConfig[];
+  creditPolicy: EventCreditPolicy;
+}
+
+export interface EventTemplate {
+  id: string;
+  name: string;
+  description: string;
+  category: string;
+  status: 'draft' | 'published' | 'archived';
+  isStarterPreset?: boolean;
+  definition: EventTemplateDefinition;
+  createdByUid: string;
+  createdAt: string;
+  updatedAt: string;
+}
+
+export type FormPurpose = 'registration' | 'submission' | 'feedback' | 'attendance' | 'judging';
+
+export type FormFieldType =
+  | 'short_text'
+  | 'long_text'
+  | 'email'
+  | 'phone'
+  | 'number'
+  | 'date'
+  | 'dropdown'
+  | 'multiple_choice'
+  | 'checkboxes'
+  | 'file_upload'
+  | 'consent'
+  | 'section_heading';
+
+export interface FormFieldValidation {
+  minLength?: number;
+  maxLength?: number;
+  minValue?: number;
+  maxValue?: number;
+  allowedFileTypes?: Array<'pdf' | 'doc' | 'image' | 'text'>;
+  maxFileSizeMb?: number;
+  patternHint?: string;
+}
+
+export interface FormFieldConfig {
+  id: string;
+  type: FormFieldType;
+  label: string;
+  helpText?: string;
+  placeholder?: string;
+  required: boolean;
+  options?: string[];
+  validation?: FormFieldValidation;
+  containsPersonalData?: boolean;
+  sortOrder: number;
+}
+
+export interface FormSchemaDefinition {
+  title: string;
+  description: string;
+  purpose: FormPurpose;
+  collectMinimalPiiOnly: boolean;
+  retentionDays: number;
+  fields: FormFieldConfig[];
+}
+
+export interface FormDefinition {
+  id: string;
+  title: string;
+  description: string;
+  purpose: FormPurpose;
+  eventId?: string;
+  status: 'draft' | 'published' | 'archived';
+  draft: FormSchemaDefinition;
+  latestVersionNumber: number;
+  latestPublishedVersionId?: string;
+  latestPublishedSchema?: FormSchemaDefinition;
+  sessionId?: string;
+  sessionLabel?: string;
+  configVersionId?: string;
+  configVersionNumber?: number;
+  createdByUid: string;
+  createdAt: string;
+  updatedAt: string;
+  publishedAt?: string;
+  publishedByUid?: string;
+}
+
+export interface FormVersion {
+  id: string;
+  formId: string;
+  formTitle: string;
+  purpose: FormPurpose;
+  versionNumber: number;
+  changeSummary: string;
+  schema: FormSchemaDefinition;
+  sessionId?: string;
+  sessionLabel?: string;
+  configVersionId?: string;
+  configVersionNumber?: number;
+  publishedAt: string;
+  publishedByUid: string;
+  publishedByName: string;
+}
+
+export interface FormResponse {
+  id: string;
+  formId: string;
+  formTitle: string;
+  formVersionId: string;
+  formVersionNumber: number;
+  purpose: FormPurpose;
+  eventId?: string;
+  roundId?: string;
+  respondentUid: string;
+  respondentName: string;
+  participantCode?: string;
+  answers: Record<string, unknown>;
+  attachments?: AttachmentRef[];
+  retentionExpiresAt?: string;
+  sessionId?: string;
+  sessionLabel?: string;
+  configVersionId?: string;
+  configVersionNumber?: number;
+  createdAt: string;
+}
+
+export type RegistrationStatus =
+  | 'pending'
+  | 'approved'
+  | 'rejected'
+  | 'waitlisted'
+  | 'withdrawn'
+  | 'eliminated';
+
+export type AttendanceStatus = 'unmarked' | 'present' | 'absent' | 'excused';
+
+export interface TeamMemberEntry {
+  uid?: string;
+  name: string;
+  email?: string;
+  participantCode: string;
+  isLeader?: boolean;
+}
+
+export interface EventRegistration {
+  id: string;
+  eventId: string;
+  eventTitle: string;
+  uid: string;
+  memberName: string;
+  memberEmail: string;
+  participantCode: string;
+  uploadKey?: string;
+  registrationType: 'individual' | 'team';
+  teamName?: string;
+  teamMembers?: TeamMemberEntry[];
+  status: RegistrationStatus;
+  attendanceStatus: AttendanceStatus;
+  attendanceMarkedAt?: string;
+  attendanceMarkedByUid?: string;
+  qualifiedRoundIds: string[];
+  eliminatedInRoundId?: string;
+  formId?: string;
+  formVersionId?: string;
+  formVersionNumber?: number;
+  answers: Record<string, unknown>;
+  reviewNote?: string;
+  reviewedByUid?: string;
+  reviewedAt?: string;
+  sessionId?: string;
+  createdAt: string;
+  updatedAt: string;
+}
+
+export interface CompetitionEntry {
+  id: string;
+  eventId: string;
+  roundId: string;
+  roundName: string;
+  entryCode: string;
+  anonymousJudging: boolean;
+  displayLabel: string;
+  registrationType: 'individual' | 'team';
+  participantUid?: string;
+  participantLabel?: string;
+  submissionTitle: string;
+  submissionSummary: string;
+  externalLinks: string[];
+  attachments: AttachmentRef[];
+  formVersionId?: string;
+  assignedJudgeUids: string[];
+  qualificationStatus: 'submitted' | 'qualified' | 'eliminated' | 'winner' | 'runner_up' | 'third_place';
+  submittedAt: string;
+  updatedAt: string;
+}
+
+export interface EventEntryLink {
+  id: string;
+  eventId: string;
+  roundId: string;
+  entryId: string;
+  entryCode: string;
+  registrationId: string;
+  participantUid: string;
+  participantCode: string;
+  participantName: string;
+  teamName?: string;
+  createdAt: string;
+}
+
+export interface JudgeScoreHistoryItem {
+  criteriaScores: Record<string, number>;
+  weightedTotal: number;
+  rawTotal: number;
+  comments?: string;
+  reason?: string;
+  actorUid: string;
+  timestamp: string;
+}
+
+export interface JudgeScore {
+  id: string;
+  eventId: string;
+  roundId: string;
+  entryId: string;
+  entryCode: string;
+  judgeUid: string;
+  judgeName: string;
+  rubricId: string;
+  rubricVersionId: string;
+  rubricVersionNumber: number;
+  criteriaScores: Record<string, number>;
+  rawTotal: number;
+  weightedTotal: number;
+  comments?: string;
+  status: 'submitted' | 'corrected';
+  correctionReason?: string;
+  submittedAt: string;
+  updatedAt: string;
+  history: JudgeScoreHistoryItem[];
+}
+
+export type CompetitionPlacement = 'winner' | 'runner_up' | 'third_place' | 'finalist' | 'participant';
+
+export interface CompetitionRankingRow {
+  rank: number;
+  entryId: string;
+  entryCode: string;
+  registrationId?: string;
+  participantUid?: string;
+  participantCode?: string;
+  displayName: string;
+  teamName?: string;
+  aggregatedScore: number;
+  rawAverageScore: number;
+  judgeCount: number;
+  highestWeightedCriterionScore: number;
+  scoreVariance: number;
+  submittedAt: string;
+  qualified: boolean;
+  placement?: CompetitionPlacement;
+  tieBrokenBy?: TieBreakerMethod | 'none';
+}
+
+export interface ResultCorrectionEntry {
+  version: number;
+  reason: string;
+  editedByUid: string;
+  editedByName: string;
+  timestamp: string;
+  previousRows: CompetitionRankingRow[];
+}
+
+export interface CompetitionResult {
+  id: string;
+  eventId: string;
+  eventTitle: string;
+  roundId?: string;
+  roundName?: string;
+  scope: 'round' | 'overall';
+  status: 'draft' | 'approved' | 'published';
+  rows: CompetitionRankingRow[];
+  winnerEntryIds: string[];
+  runnerUpEntryIds: string[];
+  thirdPlaceEntryIds: string[];
+  correctionVersion: number;
+  lastCorrectionReason?: string;
+  correctionHistory: ResultCorrectionEntry[];
+  approvedByUid?: string;
+  approvedByName?: string;
+  approvedAt?: string;
+  publishedByUid?: string;
+  publishedByName?: string;
+  publishedAt?: string;
+  creditsReleasedAt?: string;
+  creditsReleasedByUid?: string;
+  sessionId?: string;
+  sessionLabel?: string;
+  configVersionId?: string;
+  configVersionNumber?: number;
+  createdByUid: string;
+  createdAt: string;
+  updatedAt: string;
 }

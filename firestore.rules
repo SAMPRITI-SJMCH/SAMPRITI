@@ -158,8 +158,8 @@ service cloud.firestore {
         && (
           (action in ['task.created', 'task.updated'] && ('tasks.manage' in rData.permissions) && rData.permissions['tasks.manage'] == true)
           || (action in ['submission.approved', 'submission.revision_required', 'submission.rejected', 'submission.under_review'] && ('submissions.review' in rData.permissions) && rData.permissions['submissions.review'] == true)
-          || (action == 'credit.adjusted' && ('credits.award' in rData.permissions) && rData.permissions['credits.award'] == true)
-          || (action in ['event.created', 'event.updated'] && ('events.manage' in rData.permissions) && rData.permissions['events.manage'] == true)
+          || (action in ['event.created', 'event.updated', 'event.template_saved', 'form.draft_saved', 'form.published', 'form.archived', 'registration.reviewed', 'attendance.updated', 'rubric.published', 'competition.result_drafted', 'competition.result_approved', 'competition.result_published', 'competition.result_corrected'] && ('events.manage' in rData.permissions) && rData.permissions['events.manage'] == true)
+          || (action in ['credit.adjusted', 'competition.credits_released'] && ('credits.award' in rData.permissions) && rData.permissions['credits.award'] == true)
           || (action in ['announcement.published', 'announcement.deleted'] && ('announcements.manage' in rData.permissions) && rData.permissions['announcements.manage'] == true)
           || (action in ['member.invite_created', 'member.invite_deleted'] && ('member_directory.manage' in rData.permissions) && rData.permissions['member_directory.manage'] == true)
           || (action in ['enrollment.approved', 'enrollment.rejected'] && ('membership.approve' in rData.permissions) && rData.permissions['membership.approve'] == true)
@@ -178,7 +178,12 @@ service cloud.firestore {
             'member.self_provisioned',
             'member.auto_matched_role',
             'task.status_updated',
-            'task.work_submitted'
+            'task.work_submitted',
+            'event.registered',
+            'event.withdrawn',
+            'form.submitted',
+            'judge.score_submitted',
+            'judge.score_corrected'
           ]
           || (
             mData.role == 'member'
@@ -194,6 +199,460 @@ service cloud.firestore {
       return !(sessionId is string)
         || !exists(/databases/$(database)/documents/academic_sessions/$(sessionId))
         || get(/databases/$(database)/documents/academic_sessions/$(sessionId)).data.status != 'archived';
+    }
+
+    function memberStatsCreditMatchesTx(txData, uid, delta) {
+      return txData.memberUid == uid
+        && txData.amount == delta
+        && delta <= secretaryCreditCap();
+    }
+
+    function validMemberStatsUpdate(oldData, newData, uid) {
+      return newData.diff(oldData).affectedKeys().hasOnly(['stats', 'achievements', 'updatedAt'])
+        && newData.stats.totalCredits >= oldData.stats.totalCredits
+        && (
+          (
+            newData.stats.totalCredits == oldData.stats.totalCredits
+            && (!('lastCreditTxId' in oldData.stats) || newData.stats.lastCreditTxId == oldData.stats.lastCreditTxId)
+          ) || (
+            newData.stats.totalCredits > oldData.stats.totalCredits
+            && ('lastCreditTxId' in newData.stats)
+            && newData.stats.lastCreditTxId is string
+            && !exists(/databases/$(database)/documents/credit_transactions/$(newData.stats.lastCreditTxId))
+            && existsAfter(/databases/$(database)/documents/credit_transactions/$(newData.stats.lastCreditTxId))
+            && memberStatsCreditMatchesTx(
+              getAfter(/databases/$(database)/documents/credit_transactions/$(newData.stats.lastCreditTxId)).data,
+              uid,
+              newData.stats.totalCredits - oldData.stats.totalCredits
+            )
+          )
+        );
+    }
+
+    function validInitialTaskWorkflow(verData) {
+      return request.resource.data.workflowTemplateId == verData.templateId
+        && request.resource.data.workflowVersionNumber == verData.versionNumber
+        && request.resource.data.workflowSnapshot == verData.definition;
+    }
+
+    function workflowTransitionPermitted(tData, oldStatus, newStatus, allowedActorList) {
+      return !('workflowSnapshot' in tData)
+        || tData.workflowSnapshot == null
+        || !('ruleIndex' in tData.workflowSnapshot)
+        || (
+          ((oldStatus + '->' + newStatus) in tData.workflowSnapshot.ruleIndex.allowedTransitions)
+          && tData.workflowSnapshot.ruleIndex.allowedTransitions[oldStatus + '->' + newStatus] in allowedActorList
+        );
+    }
+
+    function memberCanAdvanceOwnTask(oldTask, newTask) {
+      return (request.auth.uid in oldTask.assignedTo)
+        && newTask.diff(oldTask).affectedKeys().hasOnly(['assigneeStates', 'updatedAt'])
+        && newTask.assigneeStates.diff(oldTask.assigneeStates).affectedKeys().hasOnly([request.auth.uid])
+        && oldTask.assigneeStates[request.auth.uid].status in ['assigned', 'in_progress', 'submitted', 'revision_required']
+        && newTask.assigneeStates[request.auth.uid].status in ['assigned', 'in_progress', 'submitted']
+        && newTask.assigneeStates[request.auth.uid].creditsAwarded == oldTask.assigneeStates[request.auth.uid].creditsAwarded
+        && (
+          oldTask.assigneeStates[request.auth.uid].status == newTask.assigneeStates[request.auth.uid].status
+          || workflowTransitionPermitted(
+            oldTask,
+            oldTask.assigneeStates[request.auth.uid].status,
+            newTask.assigneeStates[request.auth.uid].status,
+            ['assignee']
+          )
+        )
+        && (
+          newTask.assigneeStates[request.auth.uid].status != 'submitted'
+          || (
+            ('latestSubmissionId' in newTask.assigneeStates[request.auth.uid])
+            && newTask.assigneeStates[request.auth.uid].latestSubmissionId is string
+            && existsAfter(/databases/$(database)/documents/task_submissions/$(newTask.assigneeStates[request.auth.uid].latestSubmissionId))
+          )
+        );
+    }
+
+    function submissionMeetsRequirements(tData) {
+      return !('workflowSnapshot' in tData)
+        || tData.workflowSnapshot == null
+        || !('submissionRequirements' in tData.workflowSnapshot)
+        || (
+          (
+            !tData.workflowSnapshot.submissionRequirements.requireSummary
+            || (
+              request.resource.data.summary is string
+              && request.resource.data.summary.size() >= tData.workflowSnapshot.submissionRequirements.minSummaryLength
+            )
+          ) && (
+            !tData.workflowSnapshot.submissionRequirements.requireAttachment
+            || (
+              ('attachments' in request.resource.data)
+              && request.resource.data.attachments is list
+              && request.resource.data.attachments.size() > 0
+            )
+          ) && (
+            !tData.workflowSnapshot.submissionRequirements.requireExternalLink
+            || (
+              ('externalLinks' in request.resource.data)
+              && request.resource.data.externalLinks is list
+              && request.resource.data.externalLinks.size() > 0
+            )
+          ) && (
+            !('checklistPrompt' in tData.workflowSnapshot.submissionRequirements)
+            || !(tData.workflowSnapshot.submissionRequirements.checklistPrompt is string
+                && tData.workflowSnapshot.submissionRequirements.checklistPrompt.size() > 0)
+            || (
+              ('checklistAcknowledged' in request.resource.data)
+              && request.resource.data.checklistAcknowledged == true
+            )
+          )
+        );
+    }
+
+    function canSubmitToTask(tData) {
+      return (request.auth.uid in tData.assignedTo)
+        && (!('sessionId' in tData) || sessionNotArchived(tData.sessionId))
+        && submissionMeetsRequirements(tData)
+        && getAfter(/databases/$(database)/documents/tasks/$(request.resource.data.taskId)).data.assigneeStates[request.auth.uid].status == 'submitted';
+    }
+
+    function reviewerRoleMatchesIndex(mData, rIndex, newSt) {
+      return mData.role == 'super_admin'
+        || (
+          mData.role == 'secretary'
+          && (newSt in rIndex.secretaryAllowedDecisions)
+          && rIndex.secretaryAllowedDecisions[newSt] == true
+        ) || (
+          mData.role == 'member'
+          && ('customRoleId' in mData)
+          && mData.customRoleId is string
+          && (newSt in rIndex.customRoleAllowedByDecision)
+          && (mData.customRoleId in rIndex.customRoleAllowedByDecision[newSt])
+          && rIndex.customRoleAllowedByDecision[newSt][mData.customRoleId] == true
+        );
+    }
+
+    function wfRuleAllowsReview(mData, tData, oldSt, newSt) {
+      return !('workflowSnapshot' in tData)
+        || tData.workflowSnapshot == null
+        || !('ruleIndex' in tData.workflowSnapshot)
+        || (
+          ((oldSt + '->' + newSt) in tData.workflowSnapshot.ruleIndex.allowedTransitions)
+          && (tData.workflowSnapshot.ruleIndex.allowedTransitions[oldSt + '->' + newSt] in ['reviewer', 'staff'])
+          && reviewerRoleMatchesIndex(mData, tData.workflowSnapshot.ruleIndex, newSt)
+          && (
+            !(newSt in tData.workflowSnapshot.ruleIndex.requireNotesDecisions
+              && tData.workflowSnapshot.ruleIndex.requireNotesDecisions[newSt] == true)
+            || (
+              ('reviewNotes' in request.resource.data)
+              && request.resource.data.reviewNotes is string
+              && request.resource.data.reviewNotes.size() > 0
+            )
+          ) && (
+            tData.workflowSnapshot.ruleIndex.allowCreditAward == true
+            || !('creditsAwarded' in request.resource.data)
+            || request.resource.data.creditsAwarded == 0
+          )
+        );
+    }
+
+    function txAfterMatchesReview(txAfter, creditsAwarded, submissionId) {
+      return txAfter.amount == creditsAwarded
+        && txAfter.submissionId == submissionId;
+    }
+
+    function reviewAtomicLedgerValid(submissionId, tData) {
+      return getAfter(/databases/$(database)/documents/tasks/$(resource.data.taskId)).data.assigneeStates[resource.data.memberUid].status
+        == request.resource.data.status
+        && (
+          request.resource.data.status != 'approved'
+          || !('creditsAwarded' in request.resource.data)
+          || request.resource.data.creditsAwarded == 0
+          || (
+            existsAfter(/databases/$(database)/documents/credit_transactions/$(('task_' + resource.data.taskId + '_' + resource.data.memberUid)))
+            && txAfterMatchesReview(
+              getAfter(/databases/$(database)/documents/credit_transactions/$(('task_' + resource.data.taskId + '_' + resource.data.memberUid))).data,
+              request.resource.data.creditsAwarded,
+              submissionId
+            )
+            && request.resource.data.creditsAwarded <= tData.creditValue
+          )
+        );
+    }
+
+    function canReviewSubmission(mData, tData, submissionId) {
+      return memberHasPerm(mData, 'submissions.review')
+        && resource.data.memberUid != request.auth.uid
+        && resource.data.status in ['submitted', 'under_review', 'revision_required']
+        && request.resource.data.status in ['under_review', 'approved', 'revision_required', 'rejected']
+        && request.resource.data.reviewedByUid == request.auth.uid
+        && (!('sessionId' in tData) || sessionNotArchived(tData.sessionId))
+        && (
+          mData.role == 'super_admin'
+          || !('creditsAwarded' in request.resource.data)
+          || request.resource.data.creditsAwarded <= secretaryCreditCap()
+        )
+        && wfRuleAllowsReview(mData, tData, resource.data.status, request.resource.data.status)
+        && reviewAtomicLedgerValid(submissionId, tData);
+    }
+
+    function subAfterMatchesTx(subAfter, txData) {
+      return subAfter.status == 'approved'
+        && subAfter.taskId == txData.taskId
+        && subAfter.memberUid == txData.memberUid
+        && subAfter.creditsAwarded == txData.amount;
+    }
+
+    function taskAfterMatchesTx(taskAfter, txData) {
+      return taskAfter.creditValue >= txData.amount
+        && taskAfter.assigneeStates[txData.memberUid].status == 'approved';
+    }
+
+    function taskRewardLedgerConsistent(txId, txData) {
+      return txData.taskId is string
+        && txData.submissionId is string
+        && txId == ('task_' + txData.taskId + '_' + txData.memberUid)
+        && !exists(/databases/$(database)/documents/credit_transactions/$(txId))
+        && subAfterMatchesTx(
+          getAfter(/databases/$(database)/documents/task_submissions/$(txData.submissionId)).data,
+          txData
+        )
+        && taskAfterMatchesTx(
+          getAfter(/databases/$(database)/documents/tasks/$(txData.taskId)).data,
+          txData
+        );
+    }
+
+    function creditTxMatchesMemberStats(txId, txData, oldMemberData, newMemberData) {
+      return txData.amount <= 0
+        || (
+          ('lastCreditTxId' in newMemberData.stats)
+          && newMemberData.stats.lastCreditTxId == txId
+          && newMemberData.stats.totalCredits == oldMemberData.stats.totalCredits + txData.amount
+        );
+    }
+
+    function canUpdateTaskWithCaller(callerData, oldTask, newTask) {
+      return callerData.status == 'active'
+        && (
+          callerData.role == 'super_admin'
+          || (
+            memberHasPerm(callerData, 'tasks.manage')
+            && (newTask.creditValue is int || newTask.creditValue is float)
+            && newTask.creditValue >= 0
+            && newTask.creditValue <= secretaryCreditCap()
+            && (
+              !newTask.assigneeStates.diff(oldTask.assigneeStates).affectedKeys().hasAny([request.auth.uid])
+              || newTask.assigneeStates[request.auth.uid].status != 'approved'
+            )
+          ) || (
+            memberHasPerm(callerData, 'submissions.review')
+            && newTask.diff(oldTask).affectedKeys().hasOnly(['assigneeStates', 'updatedAt'])
+            && !newTask.assigneeStates.diff(oldTask.assigneeStates).affectedKeys().hasAny([request.auth.uid])
+          ) || (
+            callerData.role in ['super_admin', 'secretary', 'member']
+            && memberCanAdvanceOwnTask(oldTask, newTask)
+          )
+        );
+    }
+
+    function competitionAwardConsistent(txData) {
+      return ('eventId' in txData) && txData.eventId is string
+        && ('resultId' in txData) && txData.resultId is string
+        && exists(/databases/$(database)/documents/competition_results/$(txData.resultId))
+        && get(/databases/$(database)/documents/competition_results/$(txData.resultId)).data.status == 'published'
+        && get(/databases/$(database)/documents/competition_results/$(txData.resultId)).data.eventId == txData.eventId
+        && exists(/databases/$(database)/documents/events/$(txData.eventId))
+        && (!('publicationStatus' in get(/databases/$(database)/documents/events/$(txData.eventId)).data)
+            || get(/databases/$(database)/documents/events/$(txData.eventId)).data.publicationStatus != 'archived');
+    }
+
+    function canCreateCreditTx(callerData, txId, txData) {
+      return callerData.status == 'active'
+        && txData.issuedByUid == request.auth.uid
+        && txData.issuedByRole == callerData.role
+        && txData.memberUid is string
+        && memberDocExists(txData.memberUid)
+        && (txData.amount is int || txData.amount is float)
+        && creditTxMatchesMemberStats(
+          txId,
+          txData,
+          memberDocData(txData.memberUid),
+          getAfter(/databases/$(database)/documents/members/$(txData.memberUid)).data
+        )
+        && (
+          (
+            callerData.role == 'super_admin'
+            && (
+              txData.type != 'task_reward'
+              || taskRewardLedgerConsistent(txId, txData)
+            )
+            && (
+              txData.type != 'competition_award'
+              || competitionAwardConsistent(txData)
+            )
+          ) || (
+            txData.amount > 0
+            && txData.amount <= secretaryCreditCap()
+            && (
+              (
+                memberHasPerm(callerData, 'credits.award')
+                && (
+                  txData.type in ['admin_bonus', 'event_contribution']
+                  || (
+                    txData.type == 'competition_award'
+                    && competitionAwardConsistent(txData)
+                  )
+                )
+              ) || (
+                memberHasPerm(callerData, 'submissions.review')
+                && txData.type == 'task_reward'
+                && taskRewardLedgerConsistent(txId, txData)
+              )
+            )
+          )
+        );
+    }
+
+    function slotCapacitySatisfied(slotData, afterSlotData, evData, reqData, regId) {
+      return (
+        reqData.status == 'pending'
+        && afterSlotData.reservedCount == slotData.reservedCount + 1
+        && afterSlotData.reservedCount <= evData.participantLimit
+        && afterSlotData.lastRegId == regId
+      ) || (
+        reqData.status == 'waitlisted'
+        && ('enableWaitlist' in evData)
+        && evData.enableWaitlist == true
+        && slotData.reservedCount >= evData.participantLimit
+      );
+    }
+
+    function canRegisterAgainstEvent(evData, reqData, regId) {
+      return (!('publicationStatus' in evData) || evData.publicationStatus == 'published')
+        && (!('sessionId' in evData) || sessionNotArchived(evData.sessionId))
+        && (
+          !('registrationOpenMs' in evData)
+          || evData.registrationOpenMs == null
+          || request.time.toMillis() >= evData.registrationOpenMs
+        )
+        && (
+          !('registrationCloseMs' in evData)
+          || evData.registrationCloseMs == null
+          || request.time.toMillis() <= evData.registrationCloseMs
+        )
+        && (
+          !('registrationFormId' in evData)
+          || evData.registrationFormId == null
+          || evData.registrationFormId == ''
+          || (
+            ('formVersionId' in reqData)
+            && reqData.formVersionId is string
+            && exists(/databases/$(database)/documents/form_versions/$(reqData.formVersionId))
+          )
+        )
+        && (
+          !('participantLimit' in evData)
+          || evData.participantLimit == null
+          || evData.participantLimit <= 0
+          || (
+            exists(/databases/$(database)/documents/event_slots/$(reqData.eventId))
+            && slotCapacitySatisfied(
+              get(/databases/$(database)/documents/event_slots/$(reqData.eventId)).data,
+              getAfter(/databases/$(database)/documents/event_slots/$(reqData.eventId)).data,
+              evData,
+              reqData,
+              regId
+            )
+          )
+        );
+    }
+
+    function judgeCreateValidForEvent(evData, entryData, reqData) {
+      return (!('publicationStatus' in evData) || evData.publicationStatus != 'archived')
+        && (!('sessionId' in evData) || sessionNotArchived(evData.sessionId))
+        && ('roundRules' in evData)
+        && (reqData.roundId in evData.roundRules)
+        && evData.roundRules[reqData.roundId].scoringStatus == 'scoring_open'
+        && ('assignedJudges' in evData.roundRules[reqData.roundId])
+        && (request.auth.uid in evData.roundRules[reqData.roundId].assignedJudges)
+        && evData.roundRules[reqData.roundId].assignedJudges[request.auth.uid] == true
+        && ('assignedJudgeUids' in entryData)
+        && (request.auth.uid in entryData.assignedJudgeUids)
+        && (!('participantUid' in entryData) || entryData.participantUid != request.auth.uid)
+        && (reqData.rawTotal is int || reqData.rawTotal is float)
+        && (reqData.weightedTotal is int || reqData.weightedTotal is float)
+        && reqData.rawTotal >= 0
+        && reqData.weightedTotal >= 0
+        && reqData.rawTotal <= evData.roundRules[reqData.roundId].maxRawScore
+        && reqData.weightedTotal <= evData.roundRules[reqData.roundId].maxWeightedScore;
+    }
+
+    function judgeUpdateValidForEvent(evData, oldData, reqData) {
+      return (!('publicationStatus' in evData) || evData.publicationStatus != 'archived')
+        && (!('sessionId' in evData) || sessionNotArchived(evData.sessionId))
+        && ('roundRules' in evData)
+        && (oldData.roundId in evData.roundRules)
+        && evData.roundRules[oldData.roundId].scoringStatus == 'scoring_open'
+        && ('assignedJudges' in evData.roundRules[oldData.roundId])
+        && (request.auth.uid in evData.roundRules[oldData.roundId].assignedJudges)
+        && reqData.judgeUid == oldData.judgeUid
+        && reqData.eventId == oldData.eventId
+        && reqData.roundId == oldData.roundId
+        && reqData.entryId == oldData.entryId
+        && reqData.rubricVersionId == oldData.rubricVersionId
+        && reqData.status == 'corrected'
+        && ('correctionReason' in reqData)
+        && reqData.correctionReason is string
+        && reqData.correctionReason.size() >= 3
+        && (reqData.rawTotal is int || reqData.rawTotal is float)
+        && (reqData.weightedTotal is int || reqData.weightedTotal is float)
+        && reqData.rawTotal >= 0
+        && reqData.weightedTotal >= 0
+        && reqData.rawTotal <= evData.roundRules[oldData.roundId].maxRawScore
+        && reqData.weightedTotal <= evData.roundRules[oldData.roundId].maxWeightedScore;
+    }
+
+    function attachmentClean(att) {
+      return !(att is map) || !('uploadedByUid' in att);
+    }
+
+    function entryAttachmentsPreserveAnonymity(entryData) {
+      return !('attachments' in entryData)
+        || !(entryData.attachments is list)
+        || (
+          entryData.attachments.size() <= 5
+          && (entryData.attachments.size() < 1 || attachmentClean(entryData.attachments[0]))
+          && (entryData.attachments.size() < 2 || attachmentClean(entryData.attachments[1]))
+          && (entryData.attachments.size() < 3 || attachmentClean(entryData.attachments[2]))
+          && (entryData.attachments.size() < 4 || attachmentClean(entryData.attachments[3]))
+          && (entryData.attachments.size() < 5 || attachmentClean(entryData.attachments[4]))
+        );
+    }
+
+    function entryPreservesAnonymousJudging(entryData) {
+      return !entryData.anonymousJudging
+        || (
+          !('participantUid' in entryData)
+          && !('participantLabel' in entryData)
+          && !('registrationId' in entryData)
+          && !('participantCode' in entryData)
+          && !('memberName' in entryData)
+          && !('memberEmail' in entryData)
+          && entryAttachmentsPreserveAnonymity(entryData)
+        );
+    }
+
+    function eventAllowsEntry(evData, reqData) {
+      return (!('publicationStatus' in evData) || evData.publicationStatus == 'published')
+        && (!('sessionId' in evData) || sessionNotArchived(evData.sessionId))
+        && ('roundRules' in evData)
+        && (reqData.roundId in evData.roundRules)
+        && evData.roundRules[reqData.roundId].scoringStatus in ['draft', 'scoring_open']
+        && reqData.anonymousJudging == evData.roundRules[reqData.roundId].anonymousJudging
+        && (
+          !('assignedJudgeList' in evData.roundRules[reqData.roundId])
+          || reqData.assignedJudgeUids == evData.roundRules[reqData.roundId].assignedJudgeList
+        );
     }
 
     function bootstrapDocExists() {
@@ -399,9 +858,7 @@ service cloud.firestore {
         )
       ) || (
         hasAnyPerm2('submissions.review', 'credits.award')
-        && request.resource.data.diff(resource.data).affectedKeys().hasOnly(['stats', 'achievements', 'updatedAt'])
-        && request.resource.data.stats.totalCredits >= resource.data.stats.totalCredits
-        && (request.resource.data.stats.totalCredits - resource.data.stats.totalCredits) <= secretaryCreditCap()
+        && validMemberStatsUpdate(resource.data, request.resource.data, uid)
       );
 
       allow delete: if false;
@@ -592,14 +1049,264 @@ service cloud.firestore {
       allow create, update, delete: if hasAnyPerm2('tasks.manage', 'member_directory.manage');
     }
 
-    // Society events
+    // Society events & competitions — internal operational docs readable ONLY by active members;
+    // archived events cannot be modified.
     match /events/{eventId} {
       allow read: if isActiveMember();
       allow create: if hasPermission('events.manage')
         && (!('sessionId' in request.resource.data) || sessionNotArchived(request.resource.data.sessionId));
       allow update: if hasPermission('events.manage')
-        && (!('sessionId' in resource.data) || sessionNotArchived(resource.data.sessionId));
+        && (!('sessionId' in resource.data) || sessionNotArchived(resource.data.sessionId))
+        && (!('publicationStatus' in resource.data) || resource.data.publicationStatus != 'archived');
+      allow delete: if isSuperAdmin()
+        && (!('publicationStatus' in resource.data) || resource.data.publicationStatus != 'archived');
+    }
+
+    // Sanitized non-PII public summary projection for future sampriti.live integration
+    match /public_events/{eventId} {
+      allow read: if resource != null;
+      allow create, update: if hasPermission('events.manage')
+        && request.resource.data.id == eventId
+        && !('meetingLink' in request.resource.data)
+        && !('organizerUids' in request.resource.data)
+        && !('roundRules' in request.resource.data)
+        && request.resource.data.publicRegistrationEnabled == false;
+      allow delete: if hasPermission('events.manage');
+    }
+
+    // Atomic event seat capacity counter enforced cleanly on registration create
+    match /event_slots/{eventId} {
+      allow read: if isActiveMember();
+      allow create: if hasPermission('events.manage') && request.resource.data.eventId == eventId;
+      allow update: if (
+        hasPermission('events.manage')
+        && (!('publicationStatus' in resource.data) || resource.data.publicationStatus != 'archived')
+        && (!('sessionId' in resource.data) || sessionNotArchived(resource.data.sessionId))
+      ) || (
+        isActiveMember()
+        && (!('publicationStatus' in resource.data) || resource.data.publicationStatus == 'published')
+        && request.resource.data.diff(resource.data).affectedKeys().hasOnly(['reservedCount', 'lastRegId', 'updatedAt'])
+        && request.resource.data.reservedCount == resource.data.reservedCount + 1
+        && request.resource.data.reservedCount <= resource.data.participantLimit
+        && request.resource.data.lastRegId == (eventId + '__' + request.auth.uid)
+        && !exists(/databases/$(database)/documents/event_registrations/$(request.resource.data.lastRegId))
+        && getAfter(/databases/$(database)/documents/event_registrations/$(request.resource.data.lastRegId)).data.uid == request.auth.uid
+        && getAfter(/databases/$(database)/documents/event_registrations/$(request.resource.data.lastRegId)).data.status == 'pending'
+      );
+      allow delete: if false;
+    }
+
+    // Reusable event & competition starter templates (Stage 2.4 Part B)
+    match /event_templates/{templateId} {
+      allow read: if isActiveMember();
+      allow create, update: if hasPermission('events.manage')
+        && request.resource.data.id == templateId
+        && request.resource.data.status in ['draft', 'published', 'archived'];
       allow delete: if isSuperAdmin();
+    }
+
+    // Dynamic form definitions & immutable version snapshots (Stage 2.4 Part C)
+    match /form_definitions/{formId} {
+      allow read: if isActiveMember();
+      allow create, update: if hasPermission('events.manage')
+        && request.resource.data.id == formId
+        && request.resource.data.status in ['draft', 'published', 'archived'];
+      allow delete: if false;
+    }
+
+    match /form_versions/{versionId} {
+      allow read: if isActiveMember();
+      allow create: if hasPermission('events.manage')
+        && request.resource.data.publishedByUid == request.auth.uid
+        && request.resource.data.formId is string
+        && request.resource.data.versionNumber is int
+        && request.resource.data.versionNumber >= 1
+        && getAfter(/databases/$(database)/documents/form_definitions/$(request.resource.data.formId)).data.latestPublishedVersionId == versionId;
+      allow update, delete: if false;
+    }
+
+    match /form_responses/{responseId} {
+      allow read: if isSignedIn() && (resource.data.respondentUid == request.auth.uid || hasPermission('events.manage'));
+      allow create: if isActiveMember()
+        && request.resource.data.respondentUid == request.auth.uid
+        && request.resource.data.formVersionId is string
+        && exists(/databases/$(database)/documents/form_versions/$(request.resource.data.formVersionId))
+        && request.resource.data.formVersionNumber
+           == get(/databases/$(database)/documents/form_versions/$(request.resource.data.formVersionId)).data.versionNumber
+        && (!('sessionId' in request.resource.data) || sessionNotArchived(request.resource.data.sessionId));
+      allow update, delete: if false;
+    }
+
+    // Participant & team registrations with duplicate lock & strict PII isolation (Stage 2.4 Part D)
+    match /event_registrations/{regId} {
+      allow read: if isSignedIn() && (resource.data.uid == request.auth.uid || hasPermission('events.manage'));
+      allow create: if isActiveMember()
+        && request.resource.data.uid == request.auth.uid
+        && request.resource.data.eventId is string
+        && regId == (request.resource.data.eventId + '__' + request.auth.uid)
+        && !exists(/databases/$(database)/documents/event_registrations/$(regId))
+        && request.resource.data.status in ['pending', 'waitlisted']
+        && exists(/databases/$(database)/documents/events/$(request.resource.data.eventId))
+        && canRegisterAgainstEvent(
+          get(/databases/$(database)/documents/events/$(request.resource.data.eventId)).data,
+          request.resource.data,
+          regId
+        );
+      allow update: if (
+        hasPermission('events.manage')
+        && (!('sessionId' in resource.data) || sessionNotArchived(resource.data.sessionId))
+        && exists(/databases/$(database)/documents/events/$(resource.data.eventId))
+        && (!('publicationStatus' in get(/databases/$(database)/documents/events/$(resource.data.eventId)).data)
+            || get(/databases/$(database)/documents/events/$(resource.data.eventId)).data.publicationStatus != 'archived')
+        && request.resource.data.uid == resource.data.uid
+        && request.resource.data.eventId == resource.data.eventId
+        && request.resource.data.answers == resource.data.answers
+      ) || (
+        isActiveMember()
+        && resource.data.uid == request.auth.uid
+        && (
+          (
+            resource.data.status in ['pending', 'approved', 'waitlisted']
+            && request.resource.data.status == 'withdrawn'
+            && request.resource.data.diff(resource.data).affectedKeys().hasOnly(['status', 'updatedAt'])
+          ) || (
+            resource.data.status == 'approved'
+            && request.resource.data.diff(resource.data).affectedKeys().hasOnly(['submittedEntries', 'updatedAt'])
+          )
+        )
+      );
+      allow delete: if false;
+    }
+
+    // Secret identity links for anonymous judging — NEVER readable by judges or participants
+    match /event_entry_links/{entryId} {
+      allow read, write: if hasPermission('events.manage');
+    }
+
+    // Competition round entries — strips identifying metadata when anonymousJudging == true
+    match /competition_entries/{entryId} {
+      allow read: if hasPermission('events.manage')
+        || (isActiveMember() && request.auth.uid in resource.data.assignedJudgeUids)
+        || (
+          isActiveMember()
+          && !resource.data.anonymousJudging
+          && ('participantUid' in resource.data)
+          && resource.data.participantUid == request.auth.uid
+        );
+      allow create: if (
+        hasPermission('events.manage')
+        && entryPreservesAnonymousJudging(request.resource.data)
+      ) || (
+        isActiveMember()
+        && request.resource.data.eventId is string
+        && request.resource.data.roundId is string
+        && exists(/databases/$(database)/documents/events/$(request.resource.data.eventId))
+        && exists(/databases/$(database)/documents/event_registrations/$(request.resource.data.eventId + '__' + request.auth.uid))
+        && get(/databases/$(database)/documents/event_registrations/$(request.resource.data.eventId + '__' + request.auth.uid)).data.status == 'approved'
+        && !(
+          ('submittedEntries' in get(/databases/$(database)/documents/event_registrations/$(request.resource.data.eventId + '__' + request.auth.uid)).data)
+          && (request.resource.data.roundId in get(/databases/$(database)/documents/event_registrations/$(request.resource.data.eventId + '__' + request.auth.uid)).data.submittedEntries)
+        )
+        && eventAllowsEntry(
+          get(/databases/$(database)/documents/events/$(request.resource.data.eventId)).data,
+          request.resource.data
+        )
+        && entryPreservesAnonymousJudging(request.resource.data)
+        && (
+          request.resource.data.anonymousJudging
+          || (
+            ('participantUid' in request.resource.data)
+            && request.resource.data.participantUid == request.auth.uid
+          )
+        )
+      );
+      allow update: if hasPermission('events.manage')
+        && exists(/databases/$(database)/documents/events/$(resource.data.eventId))
+        && (!('publicationStatus' in get(/databases/$(database)/documents/events/$(resource.data.eventId)).data)
+            || get(/databases/$(database)/documents/events/$(resource.data.eventId)).data.publicationStatus != 'archived')
+        && entryPreservesAnonymousJudging(request.resource.data);
+      allow delete: if false;
+    }
+
+    // Judging rubrics & immutable rubric snapshots (Stage 2.4 Part E)
+    match /judging_rubrics/{rubricId} {
+      allow read: if isActiveMember();
+      allow create, update: if hasPermission('events.manage')
+        && request.resource.data.id == rubricId
+        && request.resource.data.status in ['draft', 'published', 'archived'];
+      allow delete: if false;
+    }
+
+    match /rubric_versions/{versionId} {
+      allow read: if isActiveMember();
+      allow create: if hasPermission('events.manage')
+        && request.resource.data.publishedByUid == request.auth.uid
+        && request.resource.data.rubricId is string
+        && request.resource.data.versionNumber is int
+        && request.resource.data.versionNumber >= 1
+        && getAfter(/databases/$(database)/documents/judging_rubrics/$(request.resource.data.rubricId)).data.latestPublishedVersionId == versionId;
+      allow update, delete: if false;
+    }
+
+    // Judge scores — restricted to assigned judge during open scoring window; hidden from participants
+    match /judge_scores/{scoreId} {
+      allow read: if hasPermission('events.manage')
+        || (isActiveMember() && resource.data.judgeUid == request.auth.uid);
+      allow create: if isActiveMember()
+        && request.resource.data.judgeUid == request.auth.uid
+        && request.resource.data.status == 'submitted'
+        && scoreId == (request.resource.data.eventId + '__' + request.resource.data.roundId + '__' + request.resource.data.entryId + '__' + request.auth.uid)
+        && !exists(/databases/$(database)/documents/judge_scores/$(scoreId))
+        && exists(/databases/$(database)/documents/events/$(request.resource.data.eventId))
+        && exists(/databases/$(database)/documents/competition_entries/$(request.resource.data.entryId))
+        && judgeCreateValidForEvent(
+          get(/databases/$(database)/documents/events/$(request.resource.data.eventId)).data,
+          get(/databases/$(database)/documents/competition_entries/$(request.resource.data.entryId)).data,
+          request.resource.data
+        );
+      allow update: if isActiveMember()
+        && resource.data.judgeUid == request.auth.uid
+        && exists(/databases/$(database)/documents/events/$(resource.data.eventId))
+        && judgeUpdateValidForEvent(
+          get(/databases/$(database)/documents/events/$(resource.data.eventId)).data,
+          resource.data,
+          request.resource.data
+        );
+      allow delete: if false;
+    }
+
+    // Competition results — draft/approved results hidden until published; archived competition results locked;
+    // post-publish edits require versioned correction history
+    match /competition_results/{resultId} {
+      allow read: if hasPermission('events.manage')
+        || (isActiveMember() && resource.data.status == 'published');
+      allow create: if hasPermission('events.manage')
+        && request.resource.data.id == resultId
+        && request.resource.data.status in ['draft', 'approved']
+        && request.resource.data.correctionVersion == 0
+        && exists(/databases/$(database)/documents/events/$(request.resource.data.eventId))
+        && (!('publicationStatus' in get(/databases/$(database)/documents/events/$(request.resource.data.eventId)).data)
+            || get(/databases/$(database)/documents/events/$(request.resource.data.eventId)).data.publicationStatus != 'archived')
+        && (!('sessionId' in request.resource.data) || sessionNotArchived(request.resource.data.sessionId));
+      allow update: if hasPermission('events.manage')
+        && (!('sessionId' in resource.data) || sessionNotArchived(resource.data.sessionId))
+        && exists(/databases/$(database)/documents/events/$(resource.data.eventId))
+        && (!('publicationStatus' in get(/databases/$(database)/documents/events/$(resource.data.eventId)).data)
+            || get(/databases/$(database)/documents/events/$(resource.data.eventId)).data.publicationStatus != 'archived')
+        && (
+          (
+            resource.data.status in ['draft', 'approved']
+            && request.resource.data.status in ['draft', 'approved', 'published']
+          ) || (
+            resource.data.status == 'published'
+            && request.resource.data.status == 'published'
+            && request.resource.data.correctionVersion == resource.data.correctionVersion + 1
+            && ('lastCorrectionReason' in request.resource.data)
+            && request.resource.data.lastCorrectionReason is string
+            && request.resource.data.lastCorrectionReason.size() >= 5
+          )
+        );
+      allow delete: if false;
     }
 
     // Tasks — permission-enforced creation, immutable workflow binding, archived-session protection
@@ -619,7 +1326,12 @@ service cloud.firestore {
       && (
         !('workflowVersionId' in request.resource.data)
         || request.resource.data.workflowVersionId == null
-        || exists(/databases/$(database)/documents/workflow_versions/$(request.resource.data.workflowVersionId))
+        || (
+          exists(/databases/$(database)/documents/workflow_versions/$(request.resource.data.workflowVersionId))
+          && validInitialTaskWorkflow(
+            get(/databases/$(database)/documents/workflow_versions/$(request.resource.data.workflowVersionId)).data
+          )
+        )
       );
 
       allow update: if (
@@ -629,38 +1341,15 @@ service cloud.firestore {
         || !request.resource.data.diff(resource.data).affectedKeys().hasAny([
           'workflowVersionId', 'workflowTemplateId', 'workflowVersionNumber', 'workflowSnapshot'
         ])
-      ) && (
-        isSuperAdmin() || (
-          hasPermission('tasks.manage')
-          && (request.resource.data.creditValue is int || request.resource.data.creditValue is float)
-          && request.resource.data.creditValue >= 0
-          && request.resource.data.creditValue <= secretaryCreditCap()
-          && (
-            !request.resource.data.assigneeStates.diff(resource.data.assigneeStates).affectedKeys().hasAny([request.auth.uid])
-            || request.resource.data.assigneeStates[request.auth.uid].status != 'approved'
-          )
-        ) || (
-          hasPermission('submissions.review')
-          && request.resource.data.diff(resource.data).affectedKeys().hasOnly(['assigneeStates', 'updatedAt'])
-          && !request.resource.data.assigneeStates.diff(resource.data.assigneeStates).affectedKeys().hasAny([request.auth.uid])
-        ) || (
-          isActiveMember()
-          && request.auth.uid in resource.data.assignedTo
-          && request.resource.data.diff(resource.data).affectedKeys().hasOnly(['assigneeStates', 'updatedAt'])
-          && request.resource.data.assigneeStates.diff(resource.data.assigneeStates).affectedKeys().hasOnly([request.auth.uid])
-          && resource.data.assigneeStates[request.auth.uid].status != 'approved'
-          && resource.data.assigneeStates[request.auth.uid].status != 'rejected'
-          && request.resource.data.assigneeStates[request.auth.uid].creditsAwarded
-             == resource.data.assigneeStates[request.auth.uid].creditsAwarded
-          && request.resource.data.assigneeStates[request.auth.uid].status in ['assigned', 'in_progress', 'submitted']
-        )
-      );
+      ) && isSignedIn()
+        && memberDocExists(request.auth.uid)
+        && canUpdateTaskWithCaller(memberDocData(request.auth.uid), resource.data, request.resource.data);
 
       allow delete: if isSuperAdmin()
         && (!('sessionId' in resource.data) || sessionNotArchived(resource.data.sessionId));
     }
 
-    // Task submissions — must belong to an active-session assigned task; approved submissions cannot be re-reviewed
+    // Task submissions — must belong to an active-session assigned task, satisfy workflow submission rules & move atomically with task/ledger
     match /task_submissions/{submissionId} {
       allow read: if hasAnyPerm2('submissions.review', 'tasks.manage')
         || (isActiveMember() && resource.data.memberUid == request.auth.uid);
@@ -670,59 +1359,29 @@ service cloud.firestore {
         && request.resource.data.status == 'submitted'
         && request.resource.data.taskId is string
         && exists(/databases/$(database)/documents/tasks/$(request.resource.data.taskId))
-        && (request.auth.uid in get(/databases/$(database)/documents/tasks/$(request.resource.data.taskId)).data.assignedTo)
-        && (
-          !('sessionId' in get(/databases/$(database)/documents/tasks/$(request.resource.data.taskId)).data)
-          || sessionNotArchived(get(/databases/$(database)/documents/tasks/$(request.resource.data.taskId)).data.sessionId)
-        );
+        && canSubmitToTask(get(/databases/$(database)/documents/tasks/$(request.resource.data.taskId)).data);
 
-      allow update: if hasPermission('submissions.review')
-        && resource.data.memberUid != request.auth.uid
-        && resource.data.status in ['submitted', 'under_review', 'revision_required']
-        && request.resource.data.status in ['under_review', 'approved', 'revision_required', 'rejected']
-        && request.resource.data.reviewedByUid == request.auth.uid
-        && (
-          !('taskId' in resource.data)
-          || !exists(/databases/$(database)/documents/tasks/$(resource.data.taskId))
-          || !('sessionId' in get(/databases/$(database)/documents/tasks/$(resource.data.taskId)).data)
-          || sessionNotArchived(get(/databases/$(database)/documents/tasks/$(resource.data.taskId)).data.sessionId)
-        )
-        && (
-          isSuperAdmin()
-          || !('creditsAwarded' in request.resource.data)
-          || request.resource.data.creditsAwarded <= secretaryCreditCap()
+      allow update: if isSignedIn()
+        && memberDocExists(request.auth.uid)
+        && ('taskId' in resource.data)
+        && resource.data.taskId is string
+        && exists(/databases/$(database)/documents/tasks/$(resource.data.taskId))
+        && canReviewSubmission(
+          memberDocData(request.auth.uid),
+          get(/databases/$(database)/documents/tasks/$(resource.data.taskId)).data,
+          submissionId
         );
 
       allow delete: if false;
     }
 
-    // Credit transactions — strictly append-only immutable ledger with permission, cap & duplicate task_reward protection
+    // Credit transactions — strictly append-only immutable ledger with permission, cap, submission & member total atomic consistency
     match /credit_transactions/{txId} {
       allow read: if hasAnyPerm2('credits.award', 'submissions.review')
         || (isActiveMember() && resource.data.memberUid == request.auth.uid);
-      allow create: if (
-        request.resource.data.issuedByUid == request.auth.uid
-        && request.resource.data.issuedByRole == effectiveRole()
-        && request.resource.data.memberUid is string
-        && (request.resource.data.amount is int || request.resource.data.amount is float)
-        && (
-          isSuperAdmin() || (
-            request.resource.data.amount > 0
-            && request.resource.data.amount <= secretaryCreditCap()
-            && (
-              (
-                hasPermission('credits.award')
-                && request.resource.data.type in ['admin_bonus', 'event_contribution']
-              ) || (
-                hasPermission('submissions.review')
-                && request.resource.data.type == 'task_reward'
-                && request.resource.data.taskId is string
-                && txId == ('task_' + request.resource.data.taskId + '_' + request.resource.data.memberUid)
-              )
-            )
-          )
-        )
-      );
+      allow create: if isSignedIn()
+        && memberDocExists(request.auth.uid)
+        && canCreateCreditTx(memberDocData(request.auth.uid), txId, request.resource.data);
       allow update, delete: if false;
     }
 

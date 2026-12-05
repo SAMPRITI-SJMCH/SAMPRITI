@@ -89,3 +89,35 @@
 - Sign in as `member.demo@sampriti.local`, open the task submission dialog, and confirm submission requirements (e.g., checklist confirmation, minimum summary length, allowed attachment types) are enforced before submit.
 - Verify tasks and submissions belonging to the archived academic session (`2025-2026` / `Academic Session 2025–2026 (Volume 3)`) cannot be edited or re-scored while historical credits remain intact.
 
+---
+
+## Stage 2.4 Verification — Events, Competitions, Dynamic Forms, Judging & Results
+
+### Universal Event & Competition Studio (`Admin Studio -> Events & Competitions`)
+- Sign in as `superadmin.demo@sampriti.local` (`DemoPassword#2026`) and navigate to `/admin/events-config`.
+- Verify **Quick Setup** vs **Advanced & Rounds** progressive disclosure toggle simplifies routine event creation while keeping multi-round forms, rubrics, judges, schedule, and reusable templates one click away.
+- On **Event & Competition Studio**, inspect the 7 starter blueprints (literary, quiz, debate, research, photography, workshop, general event), duplicate or create a draft event, toggle online/offline/hybrid format, multi-day schedule, team size limits, waitlist, registration dates, rounds, pinned rubrics, assigned judges, and credit policy.
+- Save Draft -> Publish -> verify the event becomes visible to active members under `/events`, and confirm archived events lock cleanly with a read-only banner (`Duplicate` remains available).
+
+### No-Code Dynamic Form Builder & Response Browser
+- Switch to **Dynamic Forms & Responses** under `/admin/events-config`.
+- Click **Initialize Starter Forms** (or inspect seeded `Annual Literary Contest Registration`), reorder fields, toggle required/validation constraints, test **Interactive Preview**, publish a new version (`form_versions`), filter recorded responses, and export a sanitized CSV.
+
+### Participant Registration, Capacity/Waitlist & Anonymous Judging Security
+- Sign in as `member.demo@sampriti.local`, open `/events`, inspect **`Volume 4 Medical Humanities Essay Contest`**, verify your approved registration & non-UID random Unique ID (`SMP-84Q9KP`), and verify your submitted entry lock for Round 1 (`ENT-R1-401`).
+- Verify atomic `event_slots` capacity protection (capacity increments atomically in `runTransaction`; waitlists trigger only when capacity is full and `enableWaitlist` is enabled) and confirm anonymous file uploads use opaque `uploadKey` paths with zero UID/filename leakage.
+- Sign in as **`reviewer.demo@sampriti.local`** (assigned judge with zero `events.manage` access):
+  - Open `/events` and inspect the **Judge Evaluation Desk**.
+  - Confirm **only** your assigned anonymous entry (`Anonymous Entry #ENT-R1-401`) appears, with **zero** participant name/email/UID exposed anywhere.
+  - Score all rubric criteria and verify deterministic weighted points calculate and save cleanly.
+
+### Draft Results -> Approve -> Publish -> Correction & Credits
+- Sign back in as `superadmin.demo@sampriti.local` under `/admin/events-config` -> **Participants, Rubrics & Results**.
+- Read the **Official Standings vs Spark Client Aggregation Preview** callout confirming unsaved/`draft` standings are provisional previews until explicitly **Approved & Published**.
+- Select `Volume 4 Medical Humanities Essay Contest`, lock scoring on `round_1`, click **Compute Round Results** (verify identity unmasked for staff via isolated `event_entry_links`!), **Approve Results**, **Publish Results**, test **Controlled Correction** with audit reason, and click **Release Credits** (linked by `resultId`) to award verified competition credits atomically.
+- Confirm historical template/rubric modifications never mutate previously published competition results, and archived competitions permanently freeze scores, results, and credit payouts.
+
+### Public Event Contract (`public_events` — Safe Stage 2.5 Prerequisite)
+- Verify unauthenticated access to `events/*` is denied (`PERMISSION_DENIED`), while sanitized `public_events/*` projections contain zero `meetingLink`, `organizerUids`, or `roundRules` and enforce `publicRegistrationEnabled: false` by default prior to Stage 2.5 CMS + App Check integration.
+
+

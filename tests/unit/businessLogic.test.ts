@@ -25,7 +25,26 @@ import {
   BUILTIN_WORKFLOW_TEMPLATES,
   canUserReviewStage,
   validateWorkflowDefinition,
+  withWorkflowRuleIndex,
 } from '@/config/defaultWorkflows';
+import {
+  STARTER_EVENT_TEMPLATES,
+  STARTER_JUDGING_RUBRICS,
+  buildEventRoundRulesMap,
+  buildPublicEventProjection,
+  computeMaxEventAwardCredits,
+  computeOverallCompetitionRankings,
+  computeRoundRankings,
+  computeWeightedJudgeScore,
+  validateJudgingRubric,
+} from '@/config/competitionEngine';
+import {
+  FORM_FIELD_TYPE_CATALOG,
+  STARTER_FORM_TEMPLATES,
+  exportResponsesToCsv,
+  validateFormSchema,
+  validateFormSubmission,
+} from '@/config/formEngine';
 import { APP_CONFIG } from '@/config/app.config';
 
 describe('Phase 1 Security Defaults & Portal Configuration', () => {
@@ -435,5 +454,212 @@ describe('Stage 2.3 Dynamic Roles, Granular Permissions & Constrained Workflow E
       targetMemberUid: 'author_uid',
     });
     expect(peerCustomAttempt.allowed).toBe(true);
+  });
+
+  it('builds deterministic ruleIndex maps encoding transitions, notes rules, and custom reviewer allowlists', () => {
+    const base = structuredClone(BUILTIN_WORKFLOW_TEMPLATES[3].definition); // Photography
+    const edited = {
+      ...base,
+      stages: base.stages.map((s) =>
+        s.kind === 'review' || s.kind === 'approved'
+          ? { ...s, reviewerTiers: ['super_admin' as const], reviewerCustomRoleIds: ['photo_curator'] }
+          : s,
+      ),
+      transitions: base.transitions.filter(
+        (tr) => !(tr.fromStageId === 'submitted' && tr.toStageId === 'approved'),
+      ),
+    };
+    const indexed = withWorkflowRuleIndex(edited);
+    expect(indexed.ruleIndex?.allowedTransitions['submitted->under_review']).toBe('reviewer');
+    expect(indexed.ruleIndex?.allowedTransitions['submitted->approved']).toBeUndefined();
+    expect(indexed.ruleIndex?.secretaryAllowedDecisions.approved).toBe(false);
+    expect(indexed.ruleIndex?.customRoleAllowedByDecision.approved.photo_curator).toBe(true);
+    expect(indexed.ruleIndex?.customRoleAllowedByDecision.approved.proofreading_lead).toBeUndefined();
+    expect(indexed.ruleIndex?.requireNotesDecisions.revision_required).toBe(true);
+    expect(indexed.ruleIndex?.allowCreditAward).toBe(true);
+  });
+});
+
+describe('Stage 2.4 Universal Competitions, Dynamic Forms & Deterministic Scoring', () => {
+  it('provides 7 starter event templates, 12 form field types, and validates form schemas cleanly', () => {
+    expect(STARTER_EVENT_TEMPLATES).toHaveLength(7);
+    expect(FORM_FIELD_TYPE_CATALOG).toHaveLength(12);
+    expect(STARTER_FORM_TEMPLATES.map((f) => f.purpose)).toEqual([
+      'registration',
+      'submission',
+      'feedback',
+      'attendance',
+      'judging',
+    ]);
+
+    for (const form of STARTER_FORM_TEMPLATES) {
+      expect(validateFormSchema(form.schema).valid).toBe(true);
+    }
+
+    const scriptBad = structuredClone(STARTER_FORM_TEMPLATES[0].schema);
+    scriptBad.fields[0].label = '<script>alert(1)</script>';
+    expect(validateFormSchema(scriptBad).valid).toBe(false);
+  });
+
+  it('validates dynamic form submissions and neutralizes CSV formula injection in exports', () => {
+    const schema = STARTER_FORM_TEMPLATES[2].schema; // feedback form with number 1..10 & choice
+    const invalid = validateFormSubmission(schema, { rating: 25, quality: '' });
+    expect(invalid.valid).toBe(false);
+    expect(invalid.errors.rating).toMatch(/Maximum value is 10/i);
+
+    const valid = validateFormSubmission(schema, { rating: 9, quality: 'Highly Relevant', comments: '=1+1' });
+    expect(valid.valid).toBe(true);
+
+    const csv = exportResponsesToCsv(schema.fields, [
+      {
+        id: 'r1',
+        formId: 'f1',
+        formTitle: 'Feedback',
+        formVersionId: 'f1_v0001',
+        formVersionNumber: 1,
+        purpose: 'feedback',
+        respondentUid: 'u1',
+        respondentName: 'S. Dash',
+        answers: { rating: 9, quality: 'Highly Relevant', comments: '=CMD("calc")' },
+        createdAt: '2026-08-01T10:00:00.000Z',
+      },
+    ]);
+    expect(csv).toContain(`"'=CMD(""calc"")"`);
+  });
+
+  it('computes deterministic weighted scores, breaks ties fairly, and calculates multi-round overall winners', () => {
+    const rubric = STARTER_JUDGING_RUBRICS[0].definition;
+    expect(validateJudgingRubric(rubric).valid).toBe(true);
+
+    const scoreA = computeWeightedJudgeScore(rubric, {
+      originality: 25, // 30% -> 30
+      structure: 20,   // 25% -> 20
+      expression: 25,  // 30% -> 30
+      formatting: 20,  // 15% -> 12
+    });
+    expect(scoreA.rawTotal).toBe(90);
+    expect(scoreA.weightedTotal).toBe(92);
+
+    const round = {
+      ...STARTER_EVENT_TEMPLATES[0].definition.defaultRounds[0],
+      assignedJudgeUids: ['j1', 'j2'],
+      rubricSnapshot: rubric,
+      tieBreakerMethod: 'highest_weighted_criterion' as const,
+      qualificationThreshold: 70,
+    };
+
+    const entries = [
+      {
+        id: 'e1',
+        eventId: 'ev1',
+        roundId: round.id,
+        roundName: round.name,
+        entryCode: 'ENT-R1-101',
+        anonymousJudging: true,
+        displayLabel: 'Anonymous Entry #ENT-R1-101',
+        registrationType: 'individual' as const,
+        submissionTitle: 'Essay One',
+        submissionSummary: 'Body',
+        externalLinks: [],
+        attachments: [],
+        assignedJudgeUids: ['j1', 'j2'],
+        qualificationStatus: 'submitted' as const,
+        submittedAt: '2026-08-01T10:00:00.000Z',
+        updatedAt: '2026-08-01T10:00:00.000Z',
+      },
+      {
+        id: 'e2',
+        eventId: 'ev1',
+        roundId: round.id,
+        roundName: round.name,
+        entryCode: 'ENT-R1-102',
+        anonymousJudging: true,
+        displayLabel: 'Anonymous Entry #ENT-R1-102',
+        registrationType: 'individual' as const,
+        submissionTitle: 'Essay Two',
+        submissionSummary: 'Body',
+        externalLinks: [],
+        attachments: [],
+        assignedJudgeUids: ['j1', 'j2'],
+        qualificationStatus: 'submitted' as const,
+        submittedAt: '2026-08-01T11:00:00.000Z',
+        updatedAt: '2026-08-01T11:00:00.000Z',
+      },
+    ];
+
+    // Tie on total weightedTotal = 85, broken by originality criterion (24 vs 20)
+    const scores = [
+      {
+        id: 's1', eventId: 'ev1', roundId: round.id, entryId: 'e1', entryCode: 'ENT-R1-101',
+        judgeUid: 'j1', judgeName: 'J1', rubricId: 'r1', rubricVersionId: 'r1_v1', rubricVersionNumber: 1,
+        criteriaScores: { originality: 20, structure: 25, expression: 20, formatting: 20 },
+        rawTotal: 85, weightedTotal: 85, status: 'submitted' as const, submittedAt: 't', updatedAt: 't', history: [],
+      },
+      {
+        id: 's2', eventId: 'ev1', roundId: round.id, entryId: 'e2', entryCode: 'ENT-R1-102',
+        judgeUid: 'j1', judgeName: 'J1', rubricId: 'r1', rubricVersionId: 'r1_v1', rubricVersionNumber: 1,
+        criteriaScores: { originality: 24, structure: 21, expression: 20, formatting: 20 },
+        rawTotal: 85, weightedTotal: 85, status: 'submitted' as const, submittedAt: 't', updatedAt: 't', history: [],
+      },
+    ];
+
+    const rankings = computeRoundRankings({ entries, scores, round });
+    expect(rankings[0].entryId).toBe('e2');
+    expect(rankings[0].rank).toBe(1);
+    expect(rankings[1].entryId).toBe('e1');
+    expect(rankings[1].tieBrokenBy).toBe('highest_weighted_criterion');
+
+    const overall = computeOverallCompetitionRankings([
+      {
+        id: 'ev1__r1', eventId: 'ev1', eventTitle: 'Essay', roundId: round.id, scope: 'round',
+        status: 'published', rows: rankings, winnerEntryIds: ['e2'], runnerUpEntryIds: ['e1'], thirdPlaceEntryIds: [],
+        correctionVersion: 0, correctionHistory: [], createdByUid: 'admin1', createdAt: 't', updatedAt: 't',
+      },
+    ]);
+    expect(overall.winnerEntryIds).toEqual(['e2']);
+    expect(overall.runnerUpEntryIds).toEqual(['e1']);
+  });
+
+  it('projects non-PII public_events safely with publicRegistrationEnabled disabled and populates assignedJudgeList', () => {
+    const roundRules = buildEventRoundRulesMap([
+      {
+        ...STARTER_EVENT_TEMPLATES[0].definition.defaultRounds[0],
+        assignedJudgeUids: ['j1', 'j2'],
+      },
+    ]);
+    expect(roundRules.round_1.assignedJudgeList).toEqual(['j1', 'j2']);
+    expect(roundRules.round_1.assignedJudges).toEqual({ j1: true, j2: true });
+
+    const projection = buildPublicEventProjection({
+      id: 'pub_1',
+      title: 'Annual Symposium',
+      description: 'Public event details',
+      category: 'symposium',
+      venue: 'Main Auditorium',
+      format: 'hybrid',
+      meetingLink: 'https://meet.internal.local/private',
+      visibility: 'public',
+      publicationStatus: 'published',
+      isCompetition: true,
+      participationMode: 'individual',
+      status: 'upcoming',
+      startAt: '2026-09-01T10:00:00.000Z',
+      endAt: '2026-09-01T16:00:00.000Z',
+      organizerUids: ['admin_secret_uid'],
+      roundRules,
+      schedule: [],
+      sessionId: '2026-2027',
+      sessionLabel: '2026–2027',
+      createdByUid: 'admin_secret_uid',
+      createdAt: '2026-08-01T00:00:00.000Z',
+      updatedAt: '2026-08-01T00:00:00.000Z',
+    });
+
+    const asRecord = projection as unknown as Record<string, unknown>;
+    expect(projection.publicRegistrationEnabled).toBe(false);
+    expect(asRecord.meetingLink).toBeUndefined();
+    expect(asRecord.organizerUids).toBeUndefined();
+    expect(asRecord.roundRules).toBeUndefined();
+    expect(computeMaxEventAwardCredits({ winnerCredits: 40, participationCredits: 10 })).toBe(40);
   });
 });

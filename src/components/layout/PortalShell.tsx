@@ -72,7 +72,7 @@ export const PortalShell: React.FC<{ children: React.ReactNode }> = ({ children 
     .filter((item) => {
       if (!item.visible) return false;
       if (TIER_RANK[effectiveRole] >= TIER_RANK[item.minTier]) return true;
-      if (item.moduleKey === 'admin' && hasPermission('config.edit_draft')) return true;
+      if (item.moduleKey === 'admin' && (hasPermission('config.edit_draft') || hasPermission('events.manage'))) return true;
       return false;
     })
     .map((item) => ({

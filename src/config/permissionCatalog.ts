@@ -91,12 +91,12 @@ export const RESERVED_FUTURE_PERMISSIONS: ReadonlyArray<{
   label: string;
   targetStage: string;
 }> = [
-  {
-    key: 'website.manage_reserved',
-    label: 'Public Website & Journal Publication Manager (sampriti.live)',
-    targetStage: 'Stage 2.4',
-  },
-];
+    {
+      key: 'website.manage_reserved',
+      label: 'Public Website & Journal Publication Manager (sampriti.live)',
+      targetStage: 'Stage 2.4',
+    },
+  ];
 
 export type EffectivePermissionMap = Record<PermissionKey, boolean>;
 

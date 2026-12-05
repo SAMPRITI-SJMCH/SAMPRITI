@@ -2,6 +2,7 @@ import { httpsCallable } from 'firebase/functions';
 import { USE_CLOUD_FUNCTIONS } from '@/config/firebase.config';
 import { getFirebaseClient } from '@/services/firebase/client';
 import { sparkBackendApi } from '@/services/functions/sparkFallback';
+import { stage24Api } from '@/services/functions/stage24Api';
 import type {
   AttachmentRef,
   CreditPolicySettings,
@@ -309,6 +310,13 @@ const cloudFunctionsApi = {
 
   archiveWorkflowTemplate: (payload: { templateId: string }) =>
     sparkBackendApi.archiveWorkflowTemplate(payload),
+
+  ...stage24Api,
 };
 
-export const backendApi = USE_CLOUD_FUNCTIONS ? cloudFunctionsApi : sparkBackendApi;
+const combinedSparkApi = {
+  ...sparkBackendApi,
+  ...stage24Api,
+};
+
+export const backendApi = USE_CLOUD_FUNCTIONS ? cloudFunctionsApi : combinedSparkApi;

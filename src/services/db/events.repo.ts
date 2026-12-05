@@ -7,7 +7,17 @@ import {
 } from 'firebase/firestore';
 import { getFirebaseClient } from '@/services/firebase/client';
 import { COLLECTIONS, toIsoString } from '@/services/db/collections';
-import type { EventStatus, SocietyEvent } from '@/types/domain';
+import { buildEventRoundRulesMap } from '@/config/competitionEngine';
+import type {
+  CompetitionRoundConfig,
+  EventCreditPolicy,
+  EventFormat,
+  EventPublicationStatus,
+  EventStatus,
+  EventVisibility,
+  ParticipationMode,
+  SocietyEvent,
+} from '@/types/domain';
 
 export function computeEffectiveEventStatus(event: Pick<SocietyEvent, 'startAt' | 'endAt' | 'status' | 'manualStatusOverride'>): EventStatus {
   if (event.manualStatusOverride) {
@@ -25,12 +35,45 @@ export function computeEffectiveEventStatus(event: Pick<SocietyEvent, 'startAt' 
 }
 
 function mapEventDoc(id: string, data: Record<string, unknown>): SocietyEvent {
+  const rounds = Array.isArray(data.rounds) ? (data.rounds as CompetitionRoundConfig[]) : [];
   const raw: SocietyEvent = {
     id,
     title: String(data.title || ''),
     description: String(data.description || ''),
     category: (data.category as SocietyEvent['category']) || 'general',
     venue: String(data.venue || ''),
+    format: (data.format as EventFormat) || 'offline',
+    meetingLink: data.meetingLink ? String(data.meetingLink) : undefined,
+    isMultiDay: Boolean(data.isMultiDay),
+    visibility: (data.visibility as EventVisibility) || 'internal',
+    publicationStatus: (data.publicationStatus as EventPublicationStatus) || 'published',
+    isCompetition: Boolean(data.isCompetition),
+    participationMode: (data.participationMode as ParticipationMode) || 'individual',
+    teamSizeMin: typeof data.teamSizeMin === 'number' ? data.teamSizeMin : 1,
+    teamSizeMax: typeof data.teamSizeMax === 'number' ? data.teamSizeMax : 1,
+    eligibilityNotes: data.eligibilityNotes ? String(data.eligibilityNotes) : undefined,
+    participantLimit: typeof data.participantLimit === 'number' ? data.participantLimit : undefined,
+    enableWaitlist: Boolean(data.enableWaitlist),
+    registrationOpenAt: data.registrationOpenAt ? String(data.registrationOpenAt) : undefined,
+    registrationCloseAt: data.registrationCloseAt ? String(data.registrationCloseAt) : undefined,
+    registrationOpenMs: typeof data.registrationOpenMs === 'number' ? data.registrationOpenMs : undefined,
+    registrationCloseMs: typeof data.registrationCloseMs === 'number' ? data.registrationCloseMs : undefined,
+    rulesAndInstructions: data.rulesAndInstructions ? String(data.rulesAndInstructions) : undefined,
+    templateId: data.templateId ? String(data.templateId) : undefined,
+    registrationFormId: data.registrationFormId ? String(data.registrationFormId) : undefined,
+    submissionFormId: data.submissionFormId ? String(data.submissionFormId) : undefined,
+    feedbackFormId: data.feedbackFormId ? String(data.feedbackFormId) : undefined,
+    attendanceFormId: data.attendanceFormId ? String(data.attendanceFormId) : undefined,
+    judgingFormId: data.judgingFormId ? String(data.judgingFormId) : undefined,
+    rounds,
+    roundRules:
+      data.roundRules && typeof data.roundRules === 'object'
+        ? (data.roundRules as SocietyEvent['roundRules'])
+        : buildEventRoundRulesMap(rounds),
+    creditPolicy:
+      data.creditPolicy && typeof data.creditPolicy === 'object'
+        ? (data.creditPolicy as EventCreditPolicy)
+        : undefined,
     startAt: toIsoString(data.startAt),
     endAt: toIsoString(data.endAt),
     status: (data.status as EventStatus) || 'upcoming',

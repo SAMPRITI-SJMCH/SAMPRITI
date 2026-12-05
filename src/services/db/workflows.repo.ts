@@ -1,6 +1,7 @@
 import { collection, onSnapshot, orderBy, query, type Unsubscribe } from 'firebase/firestore';
 import { getFirebaseClient } from '@/services/firebase/client';
 import { COLLECTIONS, toIsoString } from '@/services/db/collections';
+import { withWorkflowRuleIndex } from '@/config/defaultWorkflows';
 import type {
   WorkflowTemplate,
   WorkflowTemplateDefinition,
@@ -18,7 +19,7 @@ function mapDefinition(raw: unknown, fallbackName = 'Workflow'): WorkflowTemplat
       ? (d.creditRule as Record<string, unknown>)
       : {};
 
-  return {
+  return withWorkflowRuleIndex({
     name: String(d.name || fallbackName),
     description: String(d.description || ''),
     category: String(d.category || 'Operations'),
@@ -39,7 +40,7 @@ function mapDefinition(raw: unknown, fallbackName = 'Workflow'): WorkflowTemplat
     creditRule: {
       trigger: creditRaw.trigger === 'none' ? 'none' : 'on_final_approval',
     },
-  };
+  });
 }
 
 function mapTemplateDoc(id: string, data: Record<string, unknown>): WorkflowTemplate {

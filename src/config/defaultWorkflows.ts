@@ -1,6 +1,7 @@
 import type {
   TaskWorkflowStatus,
   UserRole,
+  WorkflowRuleIndex,
   WorkflowStageConfig,
   WorkflowStageKind,
   WorkflowTemplate,
@@ -142,6 +143,123 @@ export function validateWorkflowDefinition(def: WorkflowTemplateDefinition): Wor
   return { valid: errors.length === 0, errors, warnings };
 }
 
+export function buildWorkflowRuleIndex(def: WorkflowTemplateDefinition): WorkflowRuleIndex {
+  const stageById = new Map<string, WorkflowStageConfig>(
+    (def.stages || []).map((st) => [st.id, st]),
+  );
+
+  const allowedTransitions: Record<string, WorkflowRuleIndex['allowedTransitions'][string]> = {};
+  const requireNotesDecisions: Record<string, boolean> = {};
+
+  for (const tr of def.transitions || []) {
+    const fromStage = stageById.get(tr.fromStageId);
+    const toStage = stageById.get(tr.toStageId);
+    if (!fromStage || !toStage) continue;
+    const fromStatus = mapWorkflowKindToTaskStatus(fromStage.kind);
+    const toStatus = mapWorkflowKindToTaskStatus(toStage.kind);
+    const key = `${fromStatus}->${toStatus}`;
+    allowedTransitions[key] = tr.allowedActor;
+    if (tr.requireNotes) {
+      requireNotesDecisions[toStatus] = true;
+    }
+  }
+
+  const decisionStatuses: Array<Extract<TaskWorkflowStatus, 'under_review' | 'approved' | 'revision_required' | 'rejected'>> = [
+    'under_review',
+    'approved',
+    'revision_required',
+    'rejected',
+  ];
+  const secretaryAllowedDecisions: Record<string, boolean> = {};
+  const customRoleAllowedByDecision: Record<string, Record<string, boolean>> = {};
+
+  for (const decision of decisionStatuses) {
+    const matchingStages = (def.stages || []).filter(
+      (s) => mapWorkflowKindToTaskStatus(s.kind) === decision,
+    );
+    secretaryAllowedDecisions[decision] = matchingStages.some(
+      (s) => Array.isArray(s.reviewerTiers) && s.reviewerTiers.includes('secretary'),
+    );
+    const roleMap: Record<string, boolean> = {};
+    for (const s of matchingStages) {
+      for (const roleId of s.reviewerCustomRoleIds || []) {
+        if (roleId) roleMap[roleId] = true;
+      }
+    }
+    customRoleAllowedByDecision[decision] = roleMap;
+  }
+
+  const allowCreditAward =
+    def.creditRule?.trigger !== 'none' &&
+    (def.stages || []).some((s) => s.kind === 'approved' && s.awardCreditsOnEnter !== false);
+
+  return {
+    allowedTransitions,
+    secretaryAllowedDecisions,
+    customRoleAllowedByDecision,
+    requireNotesDecisions,
+    allowCreditAward,
+  };
+}
+
+export function withWorkflowRuleIndex(def: WorkflowTemplateDefinition): WorkflowTemplateDefinition {
+  const reqs = def.submissionRequirements || {
+    requireSummary: true,
+    minSummaryLength: 15,
+    requireAttachment: false,
+    allowedAttachmentTypes: ['pdf', 'doc', 'image', 'text'],
+    requireExternalLink: false,
+  };
+  const cleanStages: WorkflowStageConfig[] = (def.stages || []).map((st) => ({
+    id: st.id,
+    label: st.label,
+    ...(st.description ? { description: st.description } : {}),
+    kind: st.kind,
+    responsibleRole: st.responsibleRole,
+    reviewerTiers: Array.isArray(st.reviewerTiers) ? st.reviewerTiers : ['super_admin', 'secretary'],
+    ...(Array.isArray(st.reviewerCustomRoleIds) && st.reviewerCustomRoleIds.length > 0
+      ? { reviewerCustomRoleIds: st.reviewerCustomRoleIds }
+      : {}),
+    allowSelfApproval: Boolean(st.allowSelfApproval),
+    awardCreditsOnEnter: Boolean(st.awardCreditsOnEnter),
+    sortOrder: Number(st.sortOrder || 0),
+  }));
+
+  const normalized: WorkflowTemplateDefinition = {
+    name: def.name.trim(),
+    description: (def.description || '').trim(),
+    category: (def.category || 'Operations').trim(),
+    stages: cleanStages,
+    transitions: (def.transitions || []).map((tr) => ({
+      id: tr.id,
+      fromStageId: tr.fromStageId,
+      toStageId: tr.toStageId,
+      label: tr.label,
+      actionType: tr.actionType,
+      allowedActor: tr.allowedActor,
+      requireNotes: Boolean(tr.requireNotes),
+    })),
+    submissionRequirements: {
+      requireSummary: Boolean(reqs.requireSummary),
+      minSummaryLength: Number(reqs.minSummaryLength ?? 0),
+      requireAttachment: Boolean(reqs.requireAttachment),
+      allowedAttachmentTypes: Array.isArray(reqs.allowedAttachmentTypes)
+        ? reqs.allowedAttachmentTypes
+        : ['pdf', 'doc', 'image', 'text'],
+      requireExternalLink: Boolean(reqs.requireExternalLink),
+      ...(reqs.checklistPrompt?.trim() ? { checklistPrompt: reqs.checklistPrompt.trim() } : {}),
+    },
+    creditRule: {
+      trigger: def.creditRule?.trigger === 'none' ? 'none' : 'on_final_approval',
+    },
+  };
+
+  return {
+    ...normalized,
+    ruleIndex: buildWorkflowRuleIndex(normalized),
+  };
+}
+
 export function assertValidWorkflowDefinition(def: WorkflowTemplateDefinition): void {
   const res = validateWorkflowDefinition(def);
   if (!res.valid) {
@@ -235,7 +353,7 @@ function buildStandardSixStageWorkflow(params: {
   checklistPrompt?: string;
 }): WorkflowTemplateDefinition {
   const reviewers = params.reviewerTiers || ['super_admin', 'secretary'];
-  return {
+  const definition: WorkflowTemplateDefinition = {
     name: params.name,
     description: params.description,
     category: params.category,
@@ -424,6 +542,7 @@ function buildStandardSixStageWorkflow(params: {
       trigger: 'on_final_approval',
     },
   };
+  return withWorkflowRuleIndex(definition);
 }
 
 export const BUILTIN_WORKFLOW_TEMPLATES: Array<{

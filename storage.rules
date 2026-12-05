@@ -79,6 +79,47 @@ service firebase.storage {
         && request.resource.contentType.matches('image/(jpeg|png|webp)');
     }
 
+    function taskExists(taskId) {
+      return firestore.exists(/databases/(default)/documents/tasks/$(taskId));
+    }
+
+    function taskData(taskId) {
+      return firestore.get(/databases/(default)/documents/tasks/$(taskId)).data;
+    }
+
+    function sessionNotArchived(sessionId) {
+      return !(sessionId is string)
+        || !firestore.exists(/databases/(default)/documents/academic_sessions/$(sessionId))
+        || firestore.get(/databases/(default)/documents/academic_sessions/$(sessionId)).data.status != 'archived';
+    }
+
+    function contentTypeAllowedByList(types) {
+      return (
+        ('image' in types && request.resource.contentType.matches('image/(jpeg|png|webp)'))
+        || ('pdf' in types && request.resource.contentType == 'application/pdf')
+        || ('text' in types && request.resource.contentType == 'text/plain')
+        || ('doc' in types && (
+          request.resource.contentType == 'application/msword'
+          || request.resource.contentType == 'application/vnd.openxmlformats-officedocument.wordprocessingml.document'
+          || request.resource.contentType == 'application/vnd.ms-powerpoint'
+          || request.resource.contentType == 'application/vnd.openxmlformats-officedocument.presentationml.presentation'
+        ))
+      );
+    }
+
+    function canUploadTaskSubmissionFile(tData, uid) {
+      return ('assignedTo' in tData)
+        && (uid in tData.assignedTo)
+        && (!('sessionId' in tData) || sessionNotArchived(tData.sessionId))
+        && (
+          !('workflowSnapshot' in tData)
+          || tData.workflowSnapshot == null
+          || !('submissionRequirements' in tData.workflowSnapshot)
+          || !('allowedAttachmentTypes' in tData.workflowSnapshot.submissionRequirements)
+          || contentTypeAllowedByList(tData.workflowSnapshot.submissionRequirements.allowedAttachmentTypes)
+        );
+    }
+
     function isValidDocumentOrImage() {
       return request.resource != null
         && request.resource.size <= 15 * 1024 * 1024
@@ -100,10 +141,14 @@ service firebase.storage {
       allow delete: if isActiveMember() && (request.auth.uid == uid || isSuperAdmin());
     }
 
-    // Task submission files (readable by owner, reviewers, or staff)
+    // Task submission files (restricted to assigned members of active-session tasks + workflow MIME allowlist)
     match /task_submissions/{taskId}/{uid}/{fileName} {
       allow read: if isActiveMember() && (request.auth.uid == uid || hasPermission('submissions.review') || hasPermission('tasks.manage'));
-      allow write: if isActiveMember() && request.auth.uid == uid && isValidDocumentOrImage();
+      allow write: if isActiveMember()
+        && request.auth.uid == uid
+        && isValidDocumentOrImage()
+        && taskExists(taskId)
+        && canUploadTaskSubmissionFile(taskData(taskId), uid);
       allow delete: if isActiveMember() && (request.auth.uid == uid || isSuperAdmin());
     }
 
@@ -129,6 +174,47 @@ service firebase.storage {
       allow read: if isActiveMember();
       allow write: if hasPermission('config.edit_draft') && isValidImage();
       allow delete: if hasPermission('config.edit_draft');
+    }
+
+    // Dynamic form submission attachments
+    match /form_responses/{formId}/{uid}/{fileName} {
+      allow read: if isActiveMember() && (request.auth.uid == uid || hasPermission('events.manage'));
+      allow write: if isActiveMember() && request.auth.uid == uid && isValidDocumentOrImage();
+      allow delete: if isSuperAdmin();
+    }
+
+    function regExistsForCaller(eventId) {
+      return firestore.exists(/databases/(default)/documents/event_registrations/$(eventId + '__' + request.auth.uid));
+    }
+
+    function regDataForCaller(eventId) {
+      return firestore.get(/databases/(default)/documents/event_registrations/$(eventId + '__' + request.auth.uid)).data;
+    }
+
+    // Competition round entry attachments: keyed by opaque uploadKey (zero participant UID in Storage URL or filename)
+    match /competition_entries/{eventId}/{roundId}/{uploadKey}/{fileName} {
+      allow read: if isActiveMember() && (
+        hasPermission('events.manage')
+        || (
+          regExistsForCaller(eventId)
+          && ('uploadKey' in regDataForCaller(eventId))
+          && regDataForCaller(eventId).uploadKey == uploadKey
+        )
+        || (
+          firestore.exists(/databases/(default)/documents/events/$(eventId))
+          && ('roundRules' in firestore.get(/databases/(default)/documents/events/$(eventId)).data)
+          && (roundId in firestore.get(/databases/(default)/documents/events/$(eventId)).data.roundRules)
+          && ('assignedJudges' in firestore.get(/databases/(default)/documents/events/$(eventId)).data.roundRules[roundId])
+          && (request.auth.uid in firestore.get(/databases/(default)/documents/events/$(eventId)).data.roundRules[roundId].assignedJudges)
+        )
+      );
+      allow write: if isActiveMember()
+        && isValidDocumentOrImage()
+        && regExistsForCaller(eventId)
+        && regDataForCaller(eventId).status == 'approved'
+        && ('uploadKey' in regDataForCaller(eventId))
+        && regDataForCaller(eventId).uploadKey == uploadKey;
+      allow delete: if isSuperAdmin();
     }
 
     match /{allPaths=**} {

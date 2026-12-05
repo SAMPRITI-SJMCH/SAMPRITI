@@ -282,6 +282,96 @@ export function formatAuditLogEntry(log: AuditLogEntry): FormattedAuditEntry {
         description: `${actor} archived workflow template "${str(details.name, log.targetId)}" (historical tasks unaffected).`,
         tone: 'rose',
       };
+    case 'event.template_saved':
+      return {
+        headline: 'Updated event / competition template',
+        description: `${actor} saved event blueprint "${str(details.name, log.targetId)}".`,
+        tone: 'navy',
+      };
+    case 'form.draft_saved':
+      return {
+        headline: 'Saved dynamic form draft',
+        description: `${actor} updated form "${str(details.title, log.targetId)}" (${String(details.fieldCount ?? 0)} fields).`,
+        tone: 'navy',
+      };
+    case 'form.published':
+      return {
+        headline: `Published dynamic form ${details.versionNumber ? `v${String(details.versionNumber)}` : ''}`.trim(),
+        description: `${actor} published immutable form snapshot "${str(details.title, log.targetId)}".`,
+        tone: 'emerald',
+      };
+    case 'form.submitted':
+      return {
+        headline: 'Submitted dynamic form response',
+        description: `${actor} submitted response under form version ${str(details.formVersionId, log.targetId)}.`,
+        tone: 'navy',
+      };
+    case 'event.registered':
+      return {
+        headline: 'Registered for event / competition',
+        description: `${actor} registered (${str(details.registrationType, 'individual')}, status: ${str(details.status, 'pending')}).`,
+        tone: 'navy',
+      };
+    case 'registration.reviewed':
+      return {
+        headline: `Updated participant registration (${str(details.decision, 'reviewed')})`,
+        description: `${actor} marked participant registration ${log.targetId} as ${str(details.decision, 'reviewed')}.`,
+        tone: details.decision === 'approved' ? 'emerald' : 'amber',
+      };
+    case 'attendance.updated':
+      return {
+        headline: 'Recorded participant attendance',
+        description: `${actor} marked ${log.targetId} attendance as ${str(details.attendanceStatus, 'present')}${Number(details.creditsAwarded || 0) > 0 ? ` (+${String(details.creditsAwarded)} credits)` : ''}.`,
+        tone: 'emerald',
+      };
+    case 'rubric.published':
+      return {
+        headline: `Published judging rubric ${details.versionNumber ? `v${String(details.versionNumber)}` : ''}`.trim(),
+        description: `${actor} published immutable rubric "${str(details.name, log.targetId)}".`,
+        tone: 'emerald',
+      };
+    case 'judge.score_submitted':
+      return {
+        headline: 'Submitted judge evaluation score',
+        description: `${actor} scored entry ${log.targetId} (${String(details.weightedTotal ?? 0)} weighted points).`,
+        tone: 'navy',
+      };
+    case 'judge.score_corrected':
+      return {
+        headline: 'Corrected judge evaluation score',
+        description: `${actor} updated score ${log.targetId} (${String(details.weightedTotal ?? 0)} pts) — reason: "${str(details.reason, 'Adjustment')}".`,
+        tone: 'amber',
+      };
+    case 'competition.result_drafted':
+      return {
+        headline: 'Computed draft competition rankings',
+        description: `${actor} generated deterministic rankings for ${log.targetId} (${String(details.rowCount ?? 0)} ranked entries).`,
+        tone: 'navy',
+      };
+    case 'competition.result_approved':
+      return {
+        headline: 'Approved competition results',
+        description: `${actor} approved result sheet ${log.targetId} prior to publication.`,
+        tone: 'emerald',
+      };
+    case 'competition.result_published':
+      return {
+        headline: 'Published competition results',
+        description: `${actor} published final competition results ${log.targetId}.`,
+        tone: 'emerald',
+      };
+    case 'competition.result_corrected':
+      return {
+        headline: `Issued controlled result correction #${String(details.correctionVersion ?? '')}`.trim(),
+        description: `${actor} recorded correction on ${log.targetId}: "${str(details.reason, 'Correction logged')}".`,
+        tone: 'amber',
+      };
+    case 'competition.credits_released':
+      return {
+        headline: 'Released verified competition credits',
+        description: `${actor} released verified achievement/participation credits for ${String(details.awardedCount ?? 0)} participants.`,
+        tone: 'emerald',
+      };
     default:
       return {
         headline: log.action.replace(/[._]/g, ' '),

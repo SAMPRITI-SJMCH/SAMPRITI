@@ -31,12 +31,13 @@ const AdminStudioRouteGuard: React.FC = () => {
   const canAccessStudio =
     effectiveRole === 'super_admin' ||
     effectiveRole === 'secretary' ||
-    hasPermission('config.edit_draft');
+    hasPermission('config.edit_draft') ||
+    hasPermission('events.manage');
   if (!canAccessStudio) {
     return (
       <AccessDeniedScreen
         title="Restricted Section"
-        message="Administration Studio access requires Super Admin, Secretary, or authorized draft editor permissions."
+        message="Administration Studio access requires Super Admin, Secretary, event manager, or draft editor permissions."
         showSignOut={false}
       />
     );

@@ -6,8 +6,9 @@ import {
   initializeTestEnvironment,
   type RulesTestEnvironment,
 } from '@firebase/rules-unit-testing';
-import { deleteDoc, doc, getDoc, setDoc, updateDoc, writeBatch } from 'firebase/firestore';
+import { deleteDoc, doc, getDoc, runTransaction, setDoc, updateDoc, writeBatch } from 'firebase/firestore';
 import { DEFAULT_PUBLISHED_CONFIG, createInitialDraftFromPublished } from '../../src/config/defaultPortalConfig';
+import { BUILTIN_WORKFLOW_TEMPLATES, withWorkflowRuleIndex } from '../../src/config/defaultWorkflows';
 
 const PROJECT_ID = 'demo-sampriti-rules-test';
 let testEnv: RulesTestEnvironment;
@@ -713,7 +714,9 @@ describe('5. Outgoing Secretary Revocation, PII, Tasks, Credit Ledger & Audit In
         issuedByRole: 'secretary',
       }),
     );
-    await assertSucceeds(
+
+    // Direct standalone task_reward without atomic task_submission + task + member.stats commit MUST FAIL
+    await assertFails(
       setDoc(doc(secDb, 'credit_transactions', 'task_task1_mem1'), {
         memberUid: 'mem1',
         type: 'task_reward',
@@ -723,6 +726,59 @@ describe('5. Outgoing Secretary Revocation, PII, Tasks, Credit Ledger & Audit In
         issuedByRole: 'secretary',
       }),
     );
+
+    // Legitimate atomic submission -> atomic approval + task_reward + member.stats sync SUCCEEDS
+    const submitBatch = writeBatch(mem1Db);
+    submitBatch.set(doc(mem1Db, 'task_submissions', 'sub_task1_mem1'), {
+      taskId: 'task1',
+      memberUid: 'mem1',
+      status: 'submitted',
+      summary: 'Submitted proofed copy for Task 1.',
+    });
+    submitBatch.update(doc(mem1Db, 'tasks', 'task1'), {
+      'assigneeStates.mem1.status': 'submitted',
+      'assigneeStates.mem1.latestSubmissionId': 'sub_task1_mem1',
+      updatedAt: 'now',
+    });
+    await assertSucceeds(submitBatch.commit());
+
+    const approveBatch = writeBatch(secDb);
+    approveBatch.update(doc(secDb, 'task_submissions', 'sub_task1_mem1'), {
+      status: 'approved',
+      reviewedByUid: 'sec1',
+      creditsAwarded: 30,
+      creditTransactionId: 'task_task1_mem1',
+      updatedAt: 'now',
+    });
+    approveBatch.update(doc(secDb, 'tasks', 'task1'), {
+      'assigneeStates.mem1.status': 'approved',
+      'assigneeStates.mem1.creditsAwarded': 30,
+      'assigneeStates.mem1.creditAwardedTxId': 'task_task1_mem1',
+      updatedAt: 'now',
+    });
+    approveBatch.set(doc(secDb, 'credit_transactions', 'task_task1_mem1'), {
+      memberUid: 'mem1',
+      type: 'task_reward',
+      taskId: 'task1',
+      submissionId: 'sub_task1_mem1',
+      amount: 30,
+      issuedByUid: 'sec1',
+      issuedByRole: 'secretary',
+    });
+    approveBatch.update(doc(secDb, 'members', 'mem1'), {
+      stats: {
+        totalCredits: 30,
+        completedTasks: 1,
+        pendingTasks: 0,
+        overdueTasks: 0,
+        completionRate: 100,
+        eventsParticipated: 0,
+        lastCreditTxId: 'task_task1_mem1',
+      },
+      achievements: [],
+      updatedAt: 'now',
+    });
+    await assertSucceeds(approveBatch.commit());
     await assertFails(updateDoc(doc(secDb, 'credit_transactions', 'task_task1_mem1'), { amount: 50 }));
   });
 
@@ -824,17 +880,30 @@ describe('6. Stage 2.2 Academic Sessions, Single Active Invariant, Rollover & Ar
       }),
     );
 
-    // Historical credit ledger entry created under '2026-2027'
-    await assertSucceeds(
-      setDoc(doc(admin1Db, 'credit_transactions', 'hist_tx_26'), {
-        memberUid: 'mem1',
-        type: 'event_contribution',
-        amount: 60,
-        sessionId: '2026-2027',
-        issuedByUid: 'admin1',
-        issuedByRole: 'super_admin',
-      }),
-    );
+    // Historical credit ledger entry created atomically under '2026-2027'
+    const histTxBatch = writeBatch(admin1Db);
+    histTxBatch.set(doc(admin1Db, 'credit_transactions', 'hist_tx_26'), {
+      memberUid: 'mem1',
+      type: 'event_contribution',
+      amount: 60,
+      sessionId: '2026-2027',
+      issuedByUid: 'admin1',
+      issuedByRole: 'super_admin',
+    });
+    histTxBatch.update(doc(admin1Db, 'members', 'mem1'), {
+      stats: {
+        totalCredits: 60,
+        completedTasks: 0,
+        pendingTasks: 0,
+        overdueTasks: 0,
+        completionRate: 0,
+        eventsParticipated: 1,
+        lastCreditTxId: 'hist_tx_26',
+      },
+      achievements: [],
+      updatedAt: 'now',
+    });
+    await assertSucceeds(histTxBatch.commit());
 
     // Interrupted rollover checkpoint can be saved and resumed before final completion
     await assertSucceeds(
@@ -938,15 +1007,20 @@ describe('7. Stage 2.3 Dynamic Roles, Granular Permissions & Immediate Revocatio
       }),
     );
 
-    // Prepare peer submission by mem2 on task1 (mem2 and mem1 are both assigned)
-    await assertSucceeds(
-      setDoc(doc(mem2Db, 'task_submissions', 'sub_mem2'), {
-        taskId: 'task1',
-        memberUid: 'mem2',
-        status: 'submitted',
-        summary: 'Submitted proofed copy',
-      }),
-    );
+    // Prepare peer submission by mem2 on task1 atomically with task status transition
+    const sub2Batch = writeBatch(mem2Db);
+    sub2Batch.set(doc(mem2Db, 'task_submissions', 'sub_mem2'), {
+      taskId: 'task1',
+      memberUid: 'mem2',
+      status: 'submitted',
+      summary: 'Submitted proofed copy',
+    });
+    sub2Batch.update(doc(mem2Db, 'tasks', 'task1'), {
+      'assigneeStates.mem2.status': 'submitted',
+      'assigneeStates.mem2.latestSubmissionId': 'sub_mem2',
+      updatedAt: 'now',
+    });
+    await assertSucceeds(sub2Batch.commit());
 
     // mem1 (Proofreading Lead) CANNOT create events because events.manage == false
     await assertFails(
@@ -956,46 +1030,83 @@ describe('7. Stage 2.3 Dynamic Roles, Granular Permissions & Immediate Revocatio
       }),
     );
 
-    // mem1 CAN review mem2's submission and award deterministic task_reward credit within cap
-    await assertSucceeds(
-      updateDoc(doc(mem1Db, 'task_submissions', 'sub_mem2'), {
-        status: 'approved',
-        reviewedByUid: 'mem1',
-        creditsAwarded: 20,
-      }),
-    );
-    await assertSucceeds(
+    // mem1 CAN review mem2's submission and award deterministic task_reward credit atomically
+    const revBatch = writeBatch(mem1Db);
+    revBatch.update(doc(mem1Db, 'task_submissions', 'sub_mem2'), {
+      status: 'approved',
+      reviewedByUid: 'mem1',
+      creditsAwarded: 20,
+      creditTransactionId: 'task_task1_mem2',
+    });
+    revBatch.update(doc(mem1Db, 'tasks', 'task1'), {
+      'assigneeStates.mem2.status': 'approved',
+      'assigneeStates.mem2.creditsAwarded': 20,
+      'assigneeStates.mem2.creditAwardedTxId': 'task_task1_mem2',
+      updatedAt: 'now',
+    });
+    revBatch.set(doc(mem1Db, 'credit_transactions', 'task_task1_mem2'), {
+      memberUid: 'mem2',
+      type: 'task_reward',
+      taskId: 'task1',
+      submissionId: 'sub_mem2',
+      amount: 20,
+      issuedByUid: 'mem1',
+      issuedByRole: 'member',
+    });
+    revBatch.update(doc(mem1Db, 'members', 'mem2'), {
+      stats: {
+        totalCredits: 20,
+        completedTasks: 1,
+        pendingTasks: 0,
+        overdueTasks: 0,
+        completionRate: 100,
+        eventsParticipated: 0,
+        lastCreditTxId: 'task_task1_mem2',
+      },
+      achievements: [],
+      updatedAt: 'now',
+    });
+    await assertSucceeds(revBatch.commit());
+
+    // Standalone un-paired task_reward OR duplicate credit award is rejected
+    await assertFails(
       setDoc(doc(mem1Db, 'credit_transactions', 'task_task1_mem2'), {
         memberUid: 'mem2',
         type: 'task_reward',
         taskId: 'task1',
+        submissionId: 'sub_mem2',
         amount: 20,
         issuedByUid: 'mem1',
         issuedByRole: 'member',
       }),
     );
 
-    // Duplicate credit award for the same task & member is rejected by already-existing deterministic ID or cap rules
-    await assertFails(
-      setDoc(doc(mem1Db, 'credit_transactions', 'task_task1_mem2_dup'), {
-        memberUid: 'mem2',
-        type: 'task_reward',
-        taskId: 'task1',
-        amount: 20,
-        issuedByUid: 'mem1',
-        issuedByRole: 'member',
-      }),
-    );
+    // Prepare second submission on a fresh task by mem2 before role archival
+    await testEnv.withSecurityRulesDisabled(async (ctx) => {
+      await setDoc(doc(ctx.firestore(), 'tasks', 'task2'), {
+        title: 'Second Proofing Task',
+        assignedTo: ['mem1', 'mem2'],
+        creditValue: 25,
+        assigneeStates: {
+          mem1: { uid: 'mem1', status: 'assigned', creditsAwarded: 0 },
+          mem2: { uid: 'mem2', status: 'assigned', creditsAwarded: 0 },
+        },
+      });
+    });
 
-    // Prepare second submission by mem2 before role archival
-    await assertSucceeds(
-      setDoc(doc(mem2Db, 'task_submissions', 'sub_mem2_second'), {
-        taskId: 'task1',
-        memberUid: 'mem2',
-        status: 'submitted',
-        summary: 'Second submission',
-      }),
-    );
+    const sub2SecondBatch = writeBatch(mem2Db);
+    sub2SecondBatch.set(doc(mem2Db, 'task_submissions', 'sub_mem2_second'), {
+      taskId: 'task2',
+      memberUid: 'mem2',
+      status: 'submitted',
+      summary: 'Second submission',
+    });
+    sub2SecondBatch.update(doc(mem2Db, 'tasks', 'task2'), {
+      'assigneeStates.mem2.status': 'submitted',
+      'assigneeStates.mem2.latestSubmissionId': 'sub_mem2_second',
+      updatedAt: 'now-2',
+    });
+    await assertSucceeds(sub2SecondBatch.commit());
 
     // Super Admin archives custom role => mem1 loses review privileges IMMEDIATELY even without editing mem1 doc
     await assertSucceeds(
@@ -1021,22 +1132,26 @@ describe('8. Stage 2.3 Immutable Workflow Versions, Task Binding & Archived Sess
     const secDb = testEnv.authenticatedContext('sec1', { email: 'sec1@example.org', email_verified: true }).firestore();
     const mem1Db = testEnv.authenticatedContext('mem1', { email: 'mem1@example.org', email_verified: true }).firestore();
 
+    const journalDef = withWorkflowRuleIndex(
+      BUILTIN_WORKFLOW_TEMPLATES.find((w) => w.id === 'journal_article')!.definition,
+    );
+
     // Super Admin publishes workflow_versions/journal_v0001 atomically with workflow_templates/journal
     const wfBatch = writeBatch(admin1Db);
     wfBatch.set(doc(admin1Db, 'workflow_templates', 'journal'), {
       id: 'journal',
-      name: 'Journal Publication',
+      name: journalDef.name,
       status: 'published',
       latestVersionNumber: 1,
       latestPublishedVersionId: 'journal_v0001',
-      draft: { name: 'Journal Publication' },
+      draft: journalDef,
     });
     wfBatch.set(doc(admin1Db, 'workflow_versions', 'journal_v0001'), {
       templateId: 'journal',
-      templateName: 'Journal Publication',
+      templateName: journalDef.name,
       versionNumber: 1,
       publishedByUid: 'admin1',
-      definition: { name: 'Journal Publication' },
+      definition: journalDef,
     });
     await assertSucceeds(wfBatch.commit());
 
@@ -1066,6 +1181,27 @@ describe('8. Stage 2.3 Immutable Workflow Versions, Task Binding & Archived Sess
       });
     });
 
+    // Tampered initial workflowSnapshot mismatching published journal_v0001.definition MUST FAIL
+    await assertFails(
+      setDoc(doc(admin1Db, 'tasks', 'wf_task_tampered'), {
+        title: 'Tampered Snapshot Task',
+        assignedTo: ['mem1', 'sec1'],
+        creditValue: 25,
+        workflowTemplateId: 'journal',
+        workflowVersionId: 'journal_v0001',
+        workflowVersionNumber: 1,
+        workflowSnapshot: {
+          ...journalDef,
+          submissionRequirements: { ...journalDef.submissionRequirements, requireAttachment: false },
+        },
+        sessionId: '2026-2027',
+        assigneeStates: {
+          mem1: { status: 'assigned', creditsAwarded: 0 },
+          sec1: { status: 'assigned', creditsAwarded: 0 },
+        },
+      }),
+    );
+
     await assertSucceeds(
       setDoc(doc(admin1Db, 'tasks', 'wf_task_1'), {
         title: 'Peer Review Manuscript',
@@ -1074,6 +1210,7 @@ describe('8. Stage 2.3 Immutable Workflow Versions, Task Binding & Archived Sess
         workflowTemplateId: 'journal',
         workflowVersionId: 'journal_v0001',
         workflowVersionNumber: 1,
+        workflowSnapshot: journalDef,
         sessionId: '2026-2027',
         assigneeStates: {
           mem1: { status: 'assigned', creditsAwarded: 0 },
@@ -1089,15 +1226,41 @@ describe('8. Stage 2.3 Immutable Workflow Versions, Task Binding & Archived Sess
       }),
     );
 
+    // Secretary CANNOT submit without meeting workflowSnapshot.submissionRequirements (missing attachment + checklist)
+    const badSecBatch = writeBatch(secDb);
+    badSecBatch.set(doc(secDb, 'task_submissions', 'sub_sec1_bad'), {
+      taskId: 'wf_task_1',
+      memberUid: 'sec1',
+      status: 'submitted',
+      summary: 'Secretary manuscript draft meeting length',
+      attachments: [],
+      checklistAcknowledged: false,
+    });
+    badSecBatch.update(doc(secDb, 'tasks', 'wf_task_1'), {
+      'assigneeStates.sec1.status': 'submitted',
+      'assigneeStates.sec1.latestSubmissionId': 'sub_sec1_bad',
+      updatedAt: 'now',
+    });
+    await assertFails(badSecBatch.commit());
+
+    // Valid atomic submission satisfying journal_v0001 requirements succeeds
+    const validSecBatch = writeBatch(secDb);
+    validSecBatch.set(doc(secDb, 'task_submissions', 'sub_sec1'), {
+      taskId: 'wf_task_1',
+      memberUid: 'sec1',
+      status: 'submitted',
+      summary: 'Secretary manuscript draft with verified Vancouver citations.',
+      attachments: [{ id: 'a1', name: 'manuscript.pdf', url: 'https://example.org/m.pdf', contentType: 'application/pdf', size: 100 }],
+      checklistAcknowledged: true,
+    });
+    validSecBatch.update(doc(secDb, 'tasks', 'wf_task_1'), {
+      'assigneeStates.sec1.status': 'submitted',
+      'assigneeStates.sec1.latestSubmissionId': 'sub_sec1',
+      updatedAt: 'now',
+    });
+    await assertSucceeds(validSecBatch.commit());
+
     // Secretary CANNOT self-approve their own submission (reviewer isolation)
-    await assertSucceeds(
-      setDoc(doc(secDb, 'task_submissions', 'sub_sec1'), {
-        taskId: 'wf_task_1',
-        memberUid: 'sec1',
-        status: 'submitted',
-        summary: 'Secretary manuscript draft',
-      }),
-    );
     await assertFails(
       updateDoc(doc(secDb, 'task_submissions', 'sub_sec1'), {
         status: 'approved',
@@ -1123,18 +1286,791 @@ describe('8. Stage 2.3 Immutable Workflow Versions, Task Binding & Archived Sess
         updatedAt: 'after-archive',
       }),
     );
-    await assertFails(
-      setDoc(doc(mem1Db, 'task_submissions', 'sub_after_archive'), {
-        taskId: 'wf_task_1',
-        memberUid: 'mem1',
-        status: 'submitted',
-        summary: 'Late submission to archived term',
-      }),
-    );
+    const archivedSubBatch = writeBatch(mem1Db);
+    archivedSubBatch.set(doc(mem1Db, 'task_submissions', 'sub_after_archive'), {
+      taskId: 'wf_task_1',
+      memberUid: 'mem1',
+      status: 'submitted',
+      summary: 'Late submission to archived term meeting length',
+      attachments: [{ id: 'a2', name: 'late.pdf', url: 'https://example.org/l.pdf', contentType: 'application/pdf', size: 100 }],
+      checklistAcknowledged: true,
+    });
+    archivedSubBatch.update(doc(mem1Db, 'tasks', 'wf_task_1'), {
+      'assigneeStates.mem1.status': 'submitted',
+      'assigneeStates.mem1.latestSubmissionId': 'sub_after_archive',
+      updatedAt: 'after-archive',
+    });
+    await assertFails(archivedSubBatch.commit());
     await assertFails(
       updateDoc(doc(admin1Db, 'tasks', 'wf_task_1'), {
         title: 'Retroactive Edit After Archive',
       }),
     );
+  });
+});
+
+describe('9. Stage 2.4 Part A Prerequisites — Rule-Enforced Workflow Transitions, Reviewer Scope & Concurrent Ledger Consistency', () => {
+  it('enforces workflow ruleIndex transitions, blocks unauthorized custom-role reviewers, prevents direct credit/stats tampering, and keeps concurrent approvals consistent', async () => {
+    const admin1Db = testEnv.authenticatedContext('admin1', { email: 'official-society@example.org', email_verified: true }).firestore();
+    const secDb = testEnv.authenticatedContext('sec1', { email: 'sec1@example.org', email_verified: true }).firestore();
+    const mem1Db = testEnv.authenticatedContext('mem1', { email: 'mem1@example.org', email_verified: true }).firestore();
+    const mem2Db = testEnv.authenticatedContext('mem2', { email: 'mem2@example.org', email_verified: true }).firestore();
+
+    // Build a strict two-step Photo Review workflow where:
+    // 1. submitted -> approved shortcut is REMOVED (must go submitted -> under_review -> approved)
+    // 2. Only 'photo_curator' custom role + 'super_admin' can approve ('proofreading_lead' and 'secretary' are NOT allowed on approved)
+    const basePhoto = BUILTIN_WORKFLOW_TEMPLATES.find((w) => w.id === 'photography')!.definition;
+    const strictPhotoDef = withWorkflowRuleIndex({
+      ...basePhoto,
+      name: 'Strict Photography Jury Pipeline',
+      stages: basePhoto.stages.map((st) =>
+        st.kind === 'review' || st.kind === 'approved'
+          ? { ...st, reviewerTiers: ['super_admin'], reviewerCustomRoleIds: ['photo_curator'] }
+          : st,
+      ),
+      transitions: basePhoto.transitions.filter(
+        (tr) => !(tr.fromStageId === 'submitted' && tr.toStageId === 'approved'),
+      ),
+    });
+
+    await testEnv.withSecurityRulesDisabled(async (ctx) => {
+      const db = ctx.firestore();
+      await setDoc(doc(db, 'role_definitions', 'proofreading_lead'), {
+        id: 'proofreading_lead',
+        name: 'Proofreading Lead',
+        status: 'active',
+        permissions: { 'submissions.review': true },
+      });
+      await setDoc(doc(db, 'role_definitions', 'photo_curator'), {
+        id: 'photo_curator',
+        name: 'Photo Curator',
+        status: 'active',
+        permissions: { 'submissions.review': true },
+      });
+      await setDoc(doc(db, 'members', 'mem1'), {
+        ...makeMember('mem1', 'member', 'mem1@example.org'),
+        customRoleId: 'proofreading_lead',
+      });
+      await setDoc(doc(db, 'members', 'curator1'), {
+        ...makeMember('curator1', 'member', 'curator1@example.org'),
+        customRoleId: 'photo_curator',
+      });
+      await setDoc(doc(db, 'workflow_versions', 'strict_photo_v0001'), {
+        templateId: 'strict_photo',
+        templateName: strictPhotoDef.name,
+        versionNumber: 1,
+        publishedByUid: 'admin1',
+        definition: strictPhotoDef,
+      });
+    });
+
+    const curatorDb = testEnv.authenticatedContext('curator1', { email: 'curator1@example.org', email_verified: true }).firestore();
+
+    await assertSucceeds(
+      setDoc(doc(admin1Db, 'tasks', 'strict_photo_task'), {
+        title: 'Strict Campus Exhibition Contest',
+        assignedTo: ['mem2'],
+        creditValue: 25,
+        workflowTemplateId: 'strict_photo',
+        workflowVersionId: 'strict_photo_v0001',
+        workflowVersionNumber: 1,
+        workflowSnapshot: strictPhotoDef,
+        assigneeStates: {
+          mem2: { status: 'assigned', creditsAwarded: 0 },
+        },
+      }),
+    );
+
+    // mem2 CANNOT submit when checklistAcknowledged required by Photography workflow is omitted
+    const missingChecklistBatch = writeBatch(mem2Db);
+    missingChecklistBatch.set(doc(mem2Db, 'task_submissions', 'sub_photo_mem2_no_chk'), {
+      taskId: 'strict_photo_task',
+      memberUid: 'mem2',
+      status: 'submitted',
+      summary: 'High resolution courtyard photograph during golden hour.',
+      attachments: [{ id: 'p1', name: 'courtyard.png', url: 'https://example.org/p.png', contentType: 'image/png', size: 512 }],
+    });
+    missingChecklistBatch.update(doc(mem2Db, 'tasks', 'strict_photo_task'), {
+      'assigneeStates.mem2.status': 'submitted',
+      'assigneeStates.mem2.latestSubmissionId': 'sub_photo_mem2_no_chk',
+      updatedAt: 'now',
+    });
+    await assertFails(missingChecklistBatch.commit());
+
+    // mem2 submits a photo atomically with checklist acknowledgment
+    const submitBatch = writeBatch(mem2Db);
+    submitBatch.set(doc(mem2Db, 'task_submissions', 'sub_photo_mem2'), {
+      taskId: 'strict_photo_task',
+      memberUid: 'mem2',
+      status: 'submitted',
+      summary: 'High resolution courtyard photograph during golden hour.',
+      attachments: [{ id: 'p1', name: 'courtyard.png', url: 'https://example.org/p.png', contentType: 'image/png', size: 512 }],
+      checklistAcknowledged: true,
+    });
+    submitBatch.update(doc(mem2Db, 'tasks', 'strict_photo_task'), {
+      'assigneeStates.mem2.status': 'submitted',
+      'assigneeStates.mem2.latestSubmissionId': 'sub_photo_mem2',
+      updatedAt: 'now',
+    });
+    await assertSucceeds(submitBatch.commit());
+
+    // Proofreading Lead (even with submissions.review) CANNOT begin review on Strict Photography task
+    const unauthBeginBatch = writeBatch(mem1Db);
+    unauthBeginBatch.update(doc(mem1Db, 'task_submissions', 'sub_photo_mem2'), {
+      status: 'under_review',
+      reviewedByUid: 'mem1',
+      updatedAt: 'now',
+    });
+    unauthBeginBatch.update(doc(mem1Db, 'tasks', 'strict_photo_task'), {
+      'assigneeStates.mem2.status': 'under_review',
+      updatedAt: 'now',
+    });
+    await assertFails(unauthBeginBatch.commit());
+
+    // Even Photo Curator CANNOT jump straight from submitted -> approved (shortcut transition removed in ruleIndex!)
+    const skipStepBatch = writeBatch(curatorDb);
+    skipStepBatch.update(doc(curatorDb, 'task_submissions', 'sub_photo_mem2'), {
+      status: 'approved',
+      reviewedByUid: 'curator1',
+      creditsAwarded: 25,
+      updatedAt: 'now',
+    });
+    skipStepBatch.update(doc(curatorDb, 'tasks', 'strict_photo_task'), {
+      'assigneeStates.mem2.status': 'approved',
+      'assigneeStates.mem2.creditsAwarded': 25,
+      updatedAt: 'now',
+    });
+    skipStepBatch.set(doc(curatorDb, 'credit_transactions', 'task_strict_photo_task_mem2'), {
+      memberUid: 'mem2',
+      type: 'task_reward',
+      taskId: 'strict_photo_task',
+      submissionId: 'sub_photo_mem2',
+      amount: 25,
+      issuedByUid: 'curator1',
+      issuedByRole: 'member',
+    });
+    skipStepBatch.update(doc(curatorDb, 'members', 'mem2'), {
+      stats: {
+        totalCredits: 25,
+        completedTasks: 1,
+        pendingTasks: 0,
+        overdueTasks: 0,
+        completionRate: 100,
+        eventsParticipated: 0,
+        lastCreditTxId: 'task_strict_photo_task_mem2',
+      },
+      achievements: [],
+      updatedAt: 'now',
+    });
+    await assertFails(skipStepBatch.commit());
+
+    // Valid step 1: Photo Curator moves submitted -> under_review atomically
+    const beginBatch = writeBatch(curatorDb);
+    beginBatch.update(doc(curatorDb, 'task_submissions', 'sub_photo_mem2'), {
+      status: 'under_review',
+      reviewedByUid: 'curator1',
+      updatedAt: 'now',
+    });
+    beginBatch.update(doc(curatorDb, 'tasks', 'strict_photo_task'), {
+      'assigneeStates.mem2.status': 'under_review',
+      updatedAt: 'now',
+    });
+    await assertSucceeds(beginBatch.commit());
+
+    // Even Secretary is blocked from final approval when strictPhotoDef omits 'secretary' on approved stage!
+    const secDeniedApprove = writeBatch(secDb);
+    secDeniedApprove.update(doc(secDb, 'task_submissions', 'sub_photo_mem2'), {
+      status: 'approved',
+      reviewedByUid: 'sec1',
+      creditsAwarded: 25,
+      updatedAt: 'now',
+    });
+    secDeniedApprove.update(doc(secDb, 'tasks', 'strict_photo_task'), {
+      'assigneeStates.mem2.status': 'approved',
+      'assigneeStates.mem2.creditsAwarded': 25,
+      updatedAt: 'now',
+    });
+    secDeniedApprove.set(doc(secDb, 'credit_transactions', 'task_strict_photo_task_mem2'), {
+      memberUid: 'mem2',
+      type: 'task_reward',
+      taskId: 'strict_photo_task',
+      submissionId: 'sub_photo_mem2',
+      amount: 25,
+      issuedByUid: 'sec1',
+      issuedByRole: 'secretary',
+    });
+    secDeniedApprove.update(doc(secDb, 'members', 'mem2'), {
+      stats: {
+        totalCredits: 25,
+        completedTasks: 1,
+        pendingTasks: 0,
+        overdueTasks: 0,
+        completionRate: 100,
+        eventsParticipated: 0,
+        lastCreditTxId: 'task_strict_photo_task_mem2',
+      },
+      achievements: [],
+      updatedAt: 'now',
+    });
+    await assertFails(secDeniedApprove.commit());
+
+    // Direct tampering: bumping mem2 totalCredits without a brand-new matching credit_transaction MUST FAIL
+    await assertFails(
+      updateDoc(doc(curatorDb, 'members', 'mem2'), {
+        stats: {
+          totalCredits: 50,
+          completedTasks: 1,
+          pendingTasks: 0,
+          overdueTasks: 0,
+          completionRate: 100,
+          eventsParticipated: 0,
+          lastCreditTxId: 'nonexistent_tx',
+        },
+        achievements: [],
+        updatedAt: 'now',
+      }),
+    );
+
+    // Concurrent transactional approval simulation: two reviewers race under_review -> approved on task + credit + member stats;
+    // exactly one wins cleanly and mem2 ends with 25 credits, never 50
+    const runAtomicApprove = async (dbInstance: typeof curatorDb, actorUid: string, role: 'member' | 'super_admin') =>
+      runTransaction(dbInstance, async (tx) => {
+        const subRef = doc(dbInstance, 'task_submissions', 'sub_photo_mem2');
+        const taskRef = doc(dbInstance, 'tasks', 'strict_photo_task');
+        const txRef = doc(dbInstance, 'credit_transactions', 'task_strict_photo_task_mem2');
+        const memRef = doc(dbInstance, 'members', 'mem2');
+
+        const [subSnap, existingTx, memSnap] = await Promise.all([
+          tx.get(subRef),
+          tx.get(txRef),
+          tx.get(memRef),
+        ]);
+        if (subSnap.data()?.status === 'approved' || existingTx.exists()) {
+          throw new Error('Already approved cleanly');
+        }
+        const prevCredits = Number(memSnap.data()?.stats?.totalCredits || 0);
+        tx.update(subRef, {
+          status: 'approved',
+          reviewedByUid: actorUid,
+          creditsAwarded: 25,
+          creditTransactionId: 'task_strict_photo_task_mem2',
+          updatedAt: 'now',
+        });
+        tx.update(taskRef, {
+          'assigneeStates.mem2.status': 'approved',
+          'assigneeStates.mem2.creditsAwarded': 25,
+          'assigneeStates.mem2.creditAwardedTxId': 'task_strict_photo_task_mem2',
+          updatedAt: 'now',
+        });
+        tx.set(txRef, {
+          memberUid: 'mem2',
+          type: 'task_reward',
+          taskId: 'strict_photo_task',
+          submissionId: 'sub_photo_mem2',
+          amount: 25,
+          issuedByUid: actorUid,
+          issuedByRole: role,
+        });
+        tx.update(memRef, {
+          stats: {
+            totalCredits: prevCredits + 25,
+            completedTasks: 1,
+            pendingTasks: 0,
+            overdueTasks: 0,
+            completionRate: 100,
+            eventsParticipated: 0,
+            lastCreditTxId: 'task_strict_photo_task_mem2',
+          },
+          achievements: [],
+          updatedAt: 'now',
+        });
+      });
+
+    const settled = await Promise.allSettled([
+      runAtomicApprove(curatorDb, 'curator1', 'member'),
+      runAtomicApprove(admin1Db, 'admin1', 'super_admin'),
+    ]);
+    expect(settled.filter((r) => r.status === 'fulfilled')).toHaveLength(1);
+    expect(settled.filter((r) => r.status === 'rejected')).toHaveLength(1);
+
+    const finalMem2 = await getDoc(doc(admin1Db, 'members', 'mem2'));
+    expect(finalMem2.data()?.stats?.totalCredits).toBe(25);
+  });
+});
+
+describe('10. Stage 2.4 Events, Dynamic Forms, Participant PII, Anonymous Judging, Scoring & Results Security', () => {
+  it('enforces duplicate registration prevention, deadline lock, anonymous judging data isolation, score bounds/locking, and controlled result corrections', async () => {
+    const admin1Db = testEnv.authenticatedContext('admin1', { email: 'official-society@example.org', email_verified: true }).firestore();
+    const secDb = testEnv.authenticatedContext('sec1', { email: 'sec1@example.org', email_verified: true }).firestore();
+    const mem1Db = testEnv.authenticatedContext('mem1', { email: 'mem1@example.org', email_verified: true }).firestore();
+    const mem2Db = testEnv.authenticatedContext('mem2', { email: 'mem2@example.org', email_verified: true }).firestore();
+
+    // 1. Publish immutable form version cleanly; updates/deletes to form_versions fail
+    const formBatch = writeBatch(secDb);
+    formBatch.set(doc(secDb, 'form_definitions', 'essay_reg'), {
+      id: 'essay_reg',
+      title: 'Essay Registration',
+      purpose: 'registration',
+      status: 'published',
+      latestVersionNumber: 1,
+      latestPublishedVersionId: 'essay_reg_v0001',
+    });
+    formBatch.set(doc(secDb, 'form_versions', 'essay_reg_v0001'), {
+      formId: 'essay_reg',
+      formTitle: 'Essay Registration',
+      purpose: 'registration',
+      versionNumber: 1,
+      publishedByUid: 'sec1',
+      schema: { title: 'Essay Registration', fields: [] },
+    });
+    await assertSucceeds(formBatch.commit());
+    await assertFails(updateDoc(doc(secDb, 'form_versions', 'essay_reg_v0001'), { formTitle: 'Tamper' }));
+
+    // 2. Create published anonymous competition with sec1 assigned as judge & registration window open
+    await assertSucceeds(
+      setDoc(doc(admin1Db, 'events', 'comp_essay'), {
+        title: 'Anonymous Essay Contest',
+        status: 'upcoming',
+        publicationStatus: 'published',
+        isCompetition: true,
+        registrationFormId: 'essay_reg',
+        registrationCloseMs: Date.now() + 3_600_000,
+        roundRules: {
+          round_1: {
+            scoringStatus: 'scoring_open',
+            assignedJudges: { sec1: true },
+            assignedJudgeList: ['sec1'],
+            anonymousJudging: true,
+            maxRawScore: 100,
+            maxWeightedScore: 100,
+          },
+        },
+        createdByUid: 'admin1',
+      }),
+    );
+
+    // 3. Individual registration succeeds once, blocks duplicate or random doc IDs, and isolates PII from peers & judges
+    await assertSucceeds(
+      setDoc(doc(mem1Db, 'event_registrations', 'comp_essay__mem1'), {
+        eventId: 'comp_essay',
+        uid: 'mem1',
+        memberName: 'User mem1',
+        participantCode: 'SMP-MEM1-101',
+        status: 'pending',
+        formVersionId: 'essay_reg_v0001',
+        answers: { dept: 'MBBS 2023' },
+      }),
+    );
+    await assertFails(
+      setDoc(doc(mem1Db, 'event_registrations', 'comp_essay__mem1_dup'), {
+        eventId: 'comp_essay',
+        uid: 'mem1',
+        status: 'pending',
+        formVersionId: 'essay_reg_v0001',
+        answers: {},
+      }),
+    );
+    // Peer mem2 CANNOT read mem1's private registration PII
+    await assertFails(getDoc(doc(mem2Db, 'event_registrations', 'comp_essay__mem1')));
+
+    // 4. Approve registration, create strictly anonymous competition entry + restricted event_entry_links
+    await assertSucceeds(
+      updateDoc(doc(admin1Db, 'event_registrations', 'comp_essay__mem1'), {
+        status: 'approved',
+      }),
+    );
+    await assertFails(
+      setDoc(doc(admin1Db, 'competition_entries', 'entry_leak'), {
+        eventId: 'comp_essay',
+        roundId: 'round_1',
+        entryCode: 'ENT-LEAK',
+        anonymousJudging: true,
+        displayLabel: 'Anonymous Entry',
+        participantUid: 'mem1', // FORBIDDEN on anonymous judging entry!
+        assignedJudgeUids: ['sec1'],
+      }),
+    );
+    await assertSucceeds(
+      setDoc(doc(admin1Db, 'competition_entries', 'entry_anon_1'), {
+        eventId: 'comp_essay',
+        roundId: 'round_1',
+        entryCode: 'ENT-R1-401',
+        anonymousJudging: true,
+        displayLabel: 'Anonymous Entry #ENT-R1-401',
+        assignedJudgeUids: ['sec1'],
+      }),
+    );
+    await assertSucceeds(
+      setDoc(doc(admin1Db, 'event_entry_links', 'entry_anon_1'), {
+        eventId: 'comp_essay',
+        roundId: 'round_1',
+        entryId: 'entry_anon_1',
+        registrationId: 'comp_essay__mem1',
+        participantUid: 'mem1',
+        participantName: 'User mem1',
+      }),
+    );
+
+    // Restrict event_entry_links to events.manage — a plain judge without events.manage CANNOT read secret mapping or registration PII!
+    await testEnv.withSecurityRulesDisabled(async (ctx) => {
+      await setDoc(doc(ctx.firestore(), 'members', 'judge1'), makeMember('judge1', 'member', 'judge1@example.org'));
+      await updateDoc(doc(ctx.firestore(), 'events', 'comp_essay'), {
+        'roundRules.round_1.assignedJudges': { sec1: true, judge1: true },
+        'roundRules.round_1.assignedJudgeList': ['sec1', 'judge1'],
+      });
+      await updateDoc(doc(ctx.firestore(), 'competition_entries', 'entry_anon_1'), {
+        assignedJudgeUids: ['sec1', 'judge1'],
+      });
+    });
+    const judgeDb = testEnv.authenticatedContext('judge1', { email: 'judge1@example.org', email_verified: true }).firestore();
+
+    await assertSucceeds(getDoc(doc(judgeDb, 'competition_entries', 'entry_anon_1')));
+    await assertFails(getDoc(doc(judgeDb, 'event_entry_links', 'entry_anon_1')));
+    await assertFails(getDoc(doc(judgeDb, 'event_registrations', 'comp_essay__mem1')));
+
+    // 5. Assigned judge submits score cleanly, unassigned mem2 CANNOT score, out-of-bounds score fails, participant CANNOT read judge scores
+    await assertFails(
+      setDoc(doc(mem2Db, 'judge_scores', 'comp_essay__round_1__entry_anon_1__mem2'), {
+        eventId: 'comp_essay',
+        roundId: 'round_1',
+        entryId: 'entry_anon_1',
+        judgeUid: 'mem2',
+        status: 'submitted',
+        rawTotal: 90,
+        weightedTotal: 90,
+      }),
+    );
+    await assertFails(
+      setDoc(doc(judgeDb, 'judge_scores', 'comp_essay__round_1__entry_anon_1__judge1'), {
+        eventId: 'comp_essay',
+        roundId: 'round_1',
+        entryId: 'entry_anon_1',
+        judgeUid: 'judge1',
+        rubricVersionId: 'r_v1',
+        status: 'submitted',
+        rawTotal: 500, // Exceeds maxRawScore = 100!
+        weightedTotal: 90,
+      }),
+    );
+    await assertSucceeds(
+      setDoc(doc(judgeDb, 'judge_scores', 'comp_essay__round_1__entry_anon_1__judge1'), {
+        eventId: 'comp_essay',
+        roundId: 'round_1',
+        entryId: 'entry_anon_1',
+        judgeUid: 'judge1',
+        rubricVersionId: 'r_v1',
+        status: 'submitted',
+        rawTotal: 88,
+        weightedTotal: 89.5,
+      }),
+    );
+    await assertFails(getDoc(doc(mem1Db, 'judge_scores', 'comp_essay__round_1__entry_anon_1__judge1')));
+
+    // Lock scoring -> judge can no longer alter submitted scores
+    await assertSucceeds(
+      updateDoc(doc(admin1Db, 'events', 'comp_essay'), {
+        'roundRules.round_1.scoringStatus': 'scoring_locked',
+      }),
+    );
+    await assertFails(
+      updateDoc(doc(judgeDb, 'judge_scores', 'comp_essay__round_1__entry_anon_1__judge1'), {
+        rawTotal: 95,
+        weightedTotal: 95,
+        status: 'corrected',
+        correctionReason: 'Late edit attempt',
+      }),
+    );
+
+    // 6. Draft results are hidden from mem1 until explicitly published; post-publish edits require correctionVersion + reason
+    await assertSucceeds(
+      setDoc(doc(admin1Db, 'competition_results', 'comp_essay__overall'), {
+        id: 'comp_essay__overall',
+        eventId: 'comp_essay',
+        status: 'draft',
+        correctionVersion: 0,
+        rows: [],
+      }),
+    );
+    await assertFails(getDoc(doc(mem1Db, 'competition_results', 'comp_essay__overall')));
+
+    await assertSucceeds(
+      updateDoc(doc(admin1Db, 'competition_results', 'comp_essay__overall'), {
+        status: 'published',
+      }),
+    );
+    await assertSucceeds(getDoc(doc(mem1Db, 'competition_results', 'comp_essay__overall')));
+    await assertFails(
+      updateDoc(doc(admin1Db, 'competition_results', 'comp_essay__overall'), {
+        rows: [{ rank: 1 }],
+      }),
+    );
+    await assertSucceeds(
+      updateDoc(doc(admin1Db, 'competition_results', 'comp_essay__overall'), {
+        rows: [{ rank: 1 }],
+        correctionVersion: 1,
+        lastCorrectionReason: 'Applied documented tie-breaker audit',
+      }),
+    );
+  });
+
+  it('enforces Stage 2.4 public_events contract, atomic capacity/waitlist races, published-result credit provenance & archive locks', async () => {
+    const admin1Db = testEnv.authenticatedContext('admin1', { email: 'admin1@example.org', email_verified: true }).firestore();
+    const mem1Db = testEnv.authenticatedContext('mem1', { email: 'mem1@example.org', email_verified: true }).firestore();
+    const mem2Db = testEnv.authenticatedContext('mem2', { email: 'mem2@example.org', email_verified: true }).firestore();
+    const unauthDb = testEnv.unauthenticatedContext().firestore();
+
+    // 1. Safe non-PII public_events contract vs private events isolation
+    await assertSucceeds(
+      setDoc(doc(admin1Db, 'events', 'cap_comp'), {
+        title: 'Limited Seat Medical Quiz',
+        visibility: 'public',
+        publicationStatus: 'published',
+        isCompetition: true,
+        participantLimit: 1,
+        enableWaitlist: false,
+        meetingLink: 'https://meet.example.org/secret-room',
+        organizerUids: ['admin1'],
+        roundRules: {
+          round_1: {
+            scoringStatus: 'scoring_open',
+            assignedJudges: { sec1: true },
+            assignedJudgeList: ['sec1'],
+            anonymousJudging: true,
+            maxRawScore: 100,
+            maxWeightedScore: 100,
+          },
+        },
+        createdByUid: 'admin1',
+      }),
+    );
+    await assertSucceeds(
+      setDoc(doc(admin1Db, 'event_slots', 'cap_comp'), {
+        eventId: 'cap_comp',
+        participantLimit: 1,
+        enableWaitlist: false,
+        reservedCount: 0,
+        waitlistCount: 0,
+      }),
+    );
+
+    // Rejects public_events projection containing meetingLink or enabling public registration before Stage 2.5
+    await assertFails(
+      setDoc(doc(admin1Db, 'public_events', 'cap_comp'), {
+        id: 'cap_comp',
+        title: 'Limited Seat Medical Quiz',
+        meetingLink: 'https://meet.example.org/secret-room',
+        publicRegistrationEnabled: false,
+      }),
+    );
+    await assertFails(
+      setDoc(doc(admin1Db, 'public_events', 'cap_comp'), {
+        id: 'cap_comp',
+        title: 'Limited Seat Medical Quiz',
+        publicRegistrationEnabled: true,
+      }),
+    );
+    await assertSucceeds(
+      setDoc(doc(admin1Db, 'public_events', 'cap_comp'), {
+        id: 'cap_comp',
+        title: 'Limited Seat Medical Quiz',
+        category: 'quiz',
+        venue: 'Auditorium',
+        format: 'offline',
+        isCompetition: true,
+        publicRegistrationEnabled: false,
+      }),
+    );
+
+    // Unauthenticated callers can read safe public_events ONLY, never raw events
+    await assertSucceeds(getDoc(doc(unauthDb, 'public_events', 'cap_comp')));
+    await assertFails(getDoc(doc(unauthDb, 'events', 'cap_comp')));
+
+    // 2. Concurrent capacity race (participantLimit = 1, enableWaitlist = false): exactly 1 succeeds, 2nd fails
+    const registerTx = async (dbClient: typeof mem1Db, uid: string) =>
+      runTransaction(dbClient, async (tx) => {
+        const slotRef = doc(dbClient, 'event_slots', 'cap_comp');
+        const regRef = doc(dbClient, 'event_registrations', `cap_comp__${uid}`);
+        const slotSnap = await tx.get(slotRef);
+        const reserved = Number(slotSnap.data()?.reservedCount || 0);
+        tx.update(slotRef, {
+          reservedCount: reserved + 1,
+          lastRegId: `cap_comp__${uid}`,
+          updatedAt: 'now',
+        });
+        tx.set(regRef, {
+          eventId: 'cap_comp',
+          uid,
+          memberName: `User ${uid}`,
+          participantCode: `SMP-TX-${uid.toUpperCase()}`,
+          uploadKey: `uk_${uid}`,
+          status: 'pending',
+          answers: {},
+        });
+      });
+
+    const raceResults = await Promise.allSettled([registerTx(mem1Db, 'mem1'), registerTx(mem2Db, 'mem2')]);
+    const fulfilled = raceResults.filter((r) => r.status === 'fulfilled');
+    const rejected = raceResults.filter((r) => r.status === 'rejected');
+    expect(fulfilled.length).toBe(1);
+    expect(rejected.length).toBe(1);
+
+    // Waitlist test when capacity is already full and enableWaitlist becomes true
+    await assertSucceeds(
+      setDoc(
+        doc(admin1Db, 'events', 'cap_comp'),
+        { enableWaitlist: true },
+        { merge: true },
+      ),
+    );
+    await assertSucceeds(
+      setDoc(
+        doc(admin1Db, 'event_slots', 'cap_comp'),
+        { enableWaitlist: true },
+        { merge: true },
+      ),
+    );
+    const waitingUid = fulfilled[0] && (await getDoc(doc(admin1Db, 'event_registrations', 'cap_comp__mem1'))).exists()
+      ? { uid: 'mem2', db: mem2Db }
+      : { uid: 'mem1', db: mem1Db };
+    // Still fails to claim 'pending' over capacity, succeeds with 'waitlisted'
+    await assertFails(
+      setDoc(doc(waitingUid.db, 'event_registrations', `cap_comp__${waitingUid.uid}`), {
+        eventId: 'cap_comp',
+        uid: waitingUid.uid,
+        status: 'pending',
+        participantCode: 'SMP-BYPASS',
+        answers: {},
+      }),
+    );
+    await assertSucceeds(
+      setDoc(doc(waitingUid.db, 'event_registrations', `cap_comp__${waitingUid.uid}`), {
+        eventId: 'cap_comp',
+        uid: waitingUid.uid,
+        status: 'waitlisted',
+        participantCode: 'SMP-WAIT-1',
+        answers: {},
+      }),
+    );
+
+    // 3. Approve mem1 & enforce anonymous entry metadata sanitization + competition_award credit fabrication guard
+    await assertSucceeds(
+      updateDoc(doc(admin1Db, 'event_registrations', 'cap_comp__mem1'), {
+        status: 'approved',
+      }),
+    );
+    await assertFails(
+      setDoc(doc(admin1Db, 'competition_entries', 'cap_entry_1'), {
+        eventId: 'cap_comp',
+        roundId: 'round_1',
+        entryCode: 'ENT-R1-001',
+        anonymousJudging: true,
+        displayLabel: 'Anonymous Entry',
+        assignedJudgeUids: ['sec1'],
+        attachments: [{ name: 'essay.pdf', uploadedByUid: 'mem1' }], // LEAK BLOCKED!
+      }),
+    );
+    await assertSucceeds(
+      setDoc(doc(admin1Db, 'competition_entries', 'cap_entry_1'), {
+        eventId: 'cap_comp',
+        roundId: 'round_1',
+        entryCode: 'ENT-R1-001',
+        anonymousJudging: true,
+        displayLabel: 'Anonymous Entry #ENT-R1-001',
+        assignedJudgeUids: ['sec1'],
+        attachments: [{ name: 'blind_submission_1.pdf' }],
+      }),
+    );
+
+    // Draft result CANNOT unlock competition_award credit transactions (even with atomic stats sync!)
+    await assertSucceeds(
+      setDoc(doc(admin1Db, 'competition_results', 'cap_comp__overall'), {
+        id: 'cap_comp__overall',
+        eventId: 'cap_comp',
+        status: 'draft',
+        correctionVersion: 0,
+        rows: [{ entryId: 'cap_entry_1', participantUid: 'mem1', placement: 'winner' }],
+      }),
+    );
+    const draftAwardBatch = writeBatch(admin1Db);
+    draftAwardBatch.set(doc(admin1Db, 'credit_transactions', 'comp_cap_comp_winner_mem1'), {
+      memberUid: 'mem1',
+      type: 'competition_award',
+      amount: 35,
+      eventId: 'cap_comp',
+      resultId: 'cap_comp__overall',
+      issuedByUid: 'admin1',
+      issuedByRole: 'super_admin',
+    });
+    draftAwardBatch.update(doc(admin1Db, 'members', 'mem1'), {
+      'stats.totalCredits': 35,
+      'stats.lastCreditTxId': 'comp_cap_comp_winner_mem1',
+    });
+    await assertFails(draftAwardBatch.commit());
+
+    // Publish result -> atomic competition_award transaction now passes
+    await assertSucceeds(
+      updateDoc(doc(admin1Db, 'competition_results', 'cap_comp__overall'), {
+        status: 'published',
+      }),
+    );
+    const publishedAwardBatch = writeBatch(admin1Db);
+    publishedAwardBatch.set(doc(admin1Db, 'credit_transactions', 'comp_cap_comp_winner_mem1'), {
+      memberUid: 'mem1',
+      type: 'competition_award',
+      amount: 35,
+      eventId: 'cap_comp',
+      resultId: 'cap_comp__overall',
+      issuedByUid: 'admin1',
+      issuedByRole: 'super_admin',
+    });
+    publishedAwardBatch.update(doc(admin1Db, 'members', 'mem1'), {
+      'stats.totalCredits': 35,
+      'stats.lastCreditTxId': 'comp_cap_comp_winner_mem1',
+    });
+    await assertSucceeds(publishedAwardBatch.commit());
+
+    // 4. Archived Competition Lock: archiving permanently freezes event, registrations, entries, results & new credits
+    await assertSucceeds(
+      updateDoc(doc(admin1Db, 'events', 'cap_comp'), {
+        publicationStatus: 'archived',
+      }),
+    );
+    await assertFails(
+      updateDoc(doc(admin1Db, 'events', 'cap_comp'), {
+        title: 'Tampered Archived Quiz Title',
+      }),
+    );
+    await assertFails(
+      updateDoc(doc(admin1Db, 'event_registrations', 'cap_comp__mem1'), {
+        status: 'rejected',
+      }),
+    );
+    await assertFails(
+      updateDoc(doc(admin1Db, 'competition_entries', 'cap_entry_1'), {
+        submissionTitle: 'Tampered Submission',
+      }),
+    );
+    await assertFails(
+      updateDoc(doc(admin1Db, 'competition_results', 'cap_comp__overall'), {
+        rows: [],
+        correctionVersion: 1,
+        lastCorrectionReason: 'Post-archive tamper attempt',
+      }),
+    );
+    const postArchiveAwardBatch = writeBatch(admin1Db);
+    postArchiveAwardBatch.set(doc(admin1Db, 'credit_transactions', 'comp_cap_comp_post_archive_mem2'), {
+      memberUid: 'mem2',
+      type: 'competition_award',
+      amount: 20,
+      eventId: 'cap_comp',
+      resultId: 'cap_comp__overall',
+      issuedByUid: 'admin1',
+      issuedByRole: 'super_admin',
+    });
+    postArchiveAwardBatch.update(doc(admin1Db, 'members', 'mem2'), {
+      'stats.totalCredits': 20,
+      'stats.lastCreditTxId': 'comp_cap_comp_post_archive_mem2',
+    });
+    await assertFails(postArchiveAwardBatch.commit());
   });
 });

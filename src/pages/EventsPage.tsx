@@ -15,14 +15,21 @@ import { usePortalData } from '@/contexts/PortalDataContext';
 import { backendApi } from '@/services/functions/backendApi';
 import { uploadEventAsset } from '@/services/storage/storage.service';
 import { EventStatusBadge, MemberAvatar } from '@/components/ui/Badges';
+import { JudgeEvaluationDesk } from '@/components/events/JudgeEvaluationDesk';
+import { EventParticipationSection } from '@/components/events/EventParticipationSection';
 import type { AttachmentRef, EventScheduleItem, EventStatus, SocietyEvent } from '@/types/domain';
 
 export const EventsPage: React.FC = () => {
-  const { effectiveRole, identity } = useAuth();
+  const { effectiveRole, identity, profile } = useAuth();
   const {
     scopedEvents: events,
     members,
     scopedTasks: tasks,
+    eventRegistrations,
+    competitionEntries,
+    judgeScores,
+    formDefinitions,
+    competitionResults,
     isViewingHistoricalSession,
     selectedSession,
     hasPermission,
@@ -58,9 +65,18 @@ export const EventsPage: React.FC = () => {
   const [busy, setBusy] = useState(false);
   const [error, setError] = useState<string | null>(null);
 
+  const [typeFilter, setTypeFilter] = useState<'all' | 'events' | 'competitions'>('all');
+
   const filteredEvents = useMemo(
-    () => (filter === 'all' ? events : events.filter((e) => e.status === filter)),
-    [events, filter],
+    () =>
+      events.filter((e) => {
+        if (!canManage && e.publicationStatus === 'draft') return false;
+        if (filter !== 'all' && e.status !== filter) return false;
+        if (typeFilter === 'competitions' && !e.isCompetition) return false;
+        if (typeFilter === 'events' && e.isCompetition) return false;
+        return true;
+      }),
+    [events, filter, typeFilter, canManage],
   );
 
   const openCreateModal = () => {
@@ -183,22 +199,48 @@ export const EventsPage: React.FC = () => {
         )}
       </div>
 
-      {/* Status Filter Tabs */}
-      <div className="flex flex-wrap gap-2">
-        {(['all', 'upcoming', 'ongoing', 'completed'] as const).map((tab) => (
-          <button
-            key={tab}
-            type="button"
-            onClick={() => setFilter(tab)}
-            className={`rounded-xl px-4 py-2 text-xs font-semibold uppercase tracking-wider transition ${
-              filter === tab
-                ? 'bg-navy-800 text-white'
-                : 'bg-white border border-beige-200 text-navy-700 hover:bg-beige-100'
-            }`}
-          >
-            {tab}
-          </button>
-        ))}
+      {/* Judge Evaluation Desk (shown only to assigned competition judges) */}
+      {identity && (
+        <JudgeEvaluationDesk
+          uid={identity.uid}
+          events={events}
+          competitionEntries={competitionEntries}
+          judgeScores={judgeScores}
+        />
+      )}
+
+      {/* Status & Type Filter Tabs */}
+      <div className="flex flex-wrap items-center justify-between gap-3">
+        <div className="flex flex-wrap gap-2">
+          {(['all', 'upcoming', 'ongoing', 'completed'] as const).map((tab) => (
+            <button
+              key={tab}
+              type="button"
+              onClick={() => setFilter(tab)}
+              className={`rounded-xl px-4 py-2 text-xs font-semibold uppercase tracking-wider transition ${
+                filter === tab
+                  ? 'bg-navy-800 text-white'
+                  : 'bg-white border border-beige-200 text-navy-700 hover:bg-beige-100'
+              }`}
+            >
+              {tab}
+            </button>
+          ))}
+        </div>
+        <div className="flex gap-1.5">
+          {(['all', 'events', 'competitions'] as const).map((tf) => (
+            <button
+              key={tf}
+              type="button"
+              onClick={() => setTypeFilter(tf)}
+              className={`rounded-lg px-3 py-1.5 text-[11px] font-semibold capitalize ${
+                typeFilter === tf ? 'bg-navy-900 text-white' : 'border border-beige-300 bg-white text-navy-800'
+              }`}
+            >
+              {tf}
+            </button>
+          ))}
+        </div>
       </div>
 
       {/* Events Grid */}
@@ -392,6 +434,23 @@ export const EventsPage: React.FC = () => {
                   ))}
                 </div>
               </div>
+            )}
+
+            {/* Participation, Team/Individual Registration, Round Submission & Results */}
+            {identity && (
+              <EventParticipationSection
+                event={selectedEvent}
+                uid={identity.uid}
+                userName={profile?.name || identity.email || 'Member'}
+                userEmail={identity.email || ''}
+                myRegistration={
+                  eventRegistrations.find(
+                    (r) => r.eventId === selectedEvent.id && r.uid === identity.uid,
+                  ) || null
+                }
+                formDefinitions={formDefinitions}
+                publishedResults={competitionResults}
+              />
             )}
 
             {effectiveRole === 'super_admin' && (
