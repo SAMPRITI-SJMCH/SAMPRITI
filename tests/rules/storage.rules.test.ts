@@ -142,4 +142,45 @@ describe('Storage Security Rules — Spark Cross-Service & Claims Support', () =
       }),
     );
   });
+
+  it('grants custom-role Storage upload access and revokes it immediately when archived', async () => {
+    await testEnv.withSecurityRulesDisabled(async (ctx) => {
+      const db = ctx.firestore();
+      await setDoc(doc(db, 'role_definitions', 'event_convener'), {
+        id: 'event_convener',
+        name: 'Event Convener',
+        status: 'active',
+        permissions: { 'events.manage': true },
+      });
+      await setDoc(doc(db, 'members', 'mem1'), {
+        uid: 'mem1',
+        role: 'member',
+        status: 'active',
+        customRoleId: 'event_convener',
+      });
+    });
+
+    const memStorage = testEnv.authenticatedContext('mem1').storage();
+    await assertSucceeds(
+      uploadBytes(ref(memStorage, 'events/evt_custom/documents/schedule.pdf'), samplePdf, {
+        contentType: 'application/pdf',
+      }),
+    );
+
+    // Archive custom role -> immediate Storage permission revocation
+    await testEnv.withSecurityRulesDisabled(async (ctx) => {
+      await setDoc(doc(ctx.firestore(), 'role_definitions', 'event_convener'), {
+        id: 'event_convener',
+        name: 'Event Convener',
+        status: 'archived',
+        permissions: { 'events.manage': true },
+      });
+    });
+
+    await assertFails(
+      uploadBytes(ref(memStorage, 'events/evt_custom/documents/revoked.pdf'), samplePdf, {
+        contentType: 'application/pdf',
+      }),
+    );
+  });
 });

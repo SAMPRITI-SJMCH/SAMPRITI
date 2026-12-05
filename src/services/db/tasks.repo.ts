@@ -14,6 +14,7 @@ import type {
   SocietyTeam,
   TaskSubmission,
   TaskWorkflowStatus,
+  WorkflowTemplateDefinition,
 } from '@/types/domain';
 
 function mapTaskDoc(id: string, data: Record<string, unknown>): SocietyTask {
@@ -24,6 +25,8 @@ function mapTaskDoc(id: string, data: Record<string, unknown>): SocietyTask {
     assigneeStates[uid] = {
       uid,
       status: (state.status as TaskWorkflowStatus) || 'assigned',
+      currentStageId: state.currentStageId ? String(state.currentStageId) : undefined,
+      currentStageLabel: state.currentStageLabel ? String(state.currentStageLabel) : undefined,
       updatedAt: toIsoString(state.updatedAt),
       submittedAt: state.submittedAt ? toIsoString(state.submittedAt) : undefined,
       reviewedAt: state.reviewedAt ? toIsoString(state.reviewedAt) : undefined,
@@ -52,6 +55,15 @@ function mapTaskDoc(id: string, data: Record<string, unknown>): SocietyTask {
     creditValue: Number(data.creditValue || 0),
     attachments: Array.isArray(data.attachments) ? (data.attachments as SocietyTask['attachments']) : [],
     assigneeStates,
+    workflowTemplateId: data.workflowTemplateId ? String(data.workflowTemplateId) : undefined,
+    workflowTemplateName: data.workflowTemplateName ? String(data.workflowTemplateName) : undefined,
+    workflowVersionId: data.workflowVersionId ? String(data.workflowVersionId) : undefined,
+    workflowVersionNumber:
+      typeof data.workflowVersionNumber === 'number' ? data.workflowVersionNumber : undefined,
+    workflowSnapshot:
+      data.workflowSnapshot && typeof data.workflowSnapshot === 'object'
+        ? (data.workflowSnapshot as WorkflowTemplateDefinition)
+        : undefined,
     sessionId: data.sessionId ? String(data.sessionId) : undefined,
     sessionLabel: data.sessionLabel ? String(data.sessionLabel) : undefined,
     carriedFromSessionId: data.carriedFromSessionId ? String(data.carriedFromSessionId) : undefined,
@@ -74,6 +86,10 @@ function mapSubmissionDoc(id: string, data: Record<string, unknown>): TaskSubmis
     id,
     taskId: String(data.taskId || ''),
     taskTitle: String(data.taskTitle || ''),
+    workflowVersionId: data.workflowVersionId ? String(data.workflowVersionId) : undefined,
+    stageId: data.stageId ? String(data.stageId) : undefined,
+    stageLabel: data.stageLabel ? String(data.stageLabel) : undefined,
+    checklistAcknowledged: Boolean(data.checklistAcknowledged),
     memberUid: String(data.memberUid || ''),
     memberName: String(data.memberName || ''),
     teamName: data.teamName ? String(data.teamName) : undefined,
@@ -106,17 +122,16 @@ export function isTaskOverdueForMember(task: SocietyTask, uid: string): boolean 
 }
 
 export function subscribeTasks(
-  role: 'super_admin' | 'secretary' | 'member',
+  canReadAllTasks: boolean,
   uid: string,
   onData: (tasks: SocietyTask[]) => void,
   onError?: (err: Error) => void,
 ): Unsubscribe {
   const { db } = getFirebaseClient();
   const baseRef = collection(db, COLLECTIONS.TASKS);
-  const q =
-    role === 'member'
-      ? query(baseRef, where('assignedTo', 'array-contains', uid), orderBy('deadline', 'asc'))
-      : query(baseRef, orderBy('deadline', 'asc'));
+  const q = !canReadAllTasks
+    ? query(baseRef, where('assignedTo', 'array-contains', uid), orderBy('deadline', 'asc'))
+    : query(baseRef, orderBy('deadline', 'asc'));
 
   return onSnapshot(
     q,
@@ -128,17 +143,16 @@ export function subscribeTasks(
 }
 
 export function subscribeTaskSubmissions(
-  role: 'super_admin' | 'secretary' | 'member',
+  canReadAllSubmissions: boolean,
   uid: string,
   onData: (submissions: TaskSubmission[]) => void,
   onError?: (err: Error) => void,
 ): Unsubscribe {
   const { db } = getFirebaseClient();
   const baseRef = collection(db, COLLECTIONS.TASK_SUBMISSIONS);
-  const q =
-    role === 'member'
-      ? query(baseRef, where('memberUid', '==', uid), orderBy('submittedAt', 'desc'))
-      : query(baseRef, orderBy('submittedAt', 'desc'));
+  const q = !canReadAllSubmissions
+    ? query(baseRef, where('memberUid', '==', uid), orderBy('submittedAt', 'desc'))
+    : query(baseRef, orderBy('submittedAt', 'desc'));
 
   return onSnapshot(
     q,

@@ -6,11 +6,13 @@ import type {
   AttachmentRef,
   CreditPolicySettings,
   CreditTransaction,
+  CustomRoleDefinition,
   DraftPortalConfiguration,
   EventScheduleItem,
   EventStatus,
   MemberProfile,
   MemberStatus,
+  PermissionKey,
   PortalConfigSettings,
   RolloverOngoingEventAction,
   RolloverUnfinishedTaskAction,
@@ -20,6 +22,7 @@ import type {
   TaskPriority,
   TaskWorkflowStatus,
   UserRole,
+  WorkflowTemplateDefinition,
 } from '@/types/domain';
 
 async function callBackend<TReq, TRes>(name: string, payload: TReq): Promise<TRes> {
@@ -148,6 +151,7 @@ const cloudFunctionsApi = {
     priority: TaskPriority;
     deadline: string;
     creditValue: number;
+    workflowVersionId?: string;
     attachments?: AttachmentRef[];
   }) => callBackend<typeof payload, { taskId: string }>('createOrUpdateTask', payload),
 
@@ -165,6 +169,7 @@ const cloudFunctionsApi = {
     summary: string;
     externalLinks?: string[];
     attachments: AttachmentRef[];
+    checklistAcknowledged?: boolean;
   }) => callBackend<typeof payload, { submissionId: string }>('submitTaskWork', payload),
 
   reviewTaskSubmission: (payload: {
@@ -266,6 +271,44 @@ const cloudFunctionsApi = {
     announcements: SocietyAnnouncement[];
     legacyBaselineSessionId: string;
   }) => sparkBackendApi.executeAnnualRollover(payload),
+
+  saveCustomRoleDefinition: (payload: {
+    id: string;
+    name: string;
+    description: string;
+    badgeColor: CustomRoleDefinition['badgeColor'];
+    defaultDesignation?: string;
+    permissions: Partial<Record<PermissionKey, boolean>>;
+  }) => sparkBackendApi.saveCustomRoleDefinition(payload),
+
+  archiveCustomRoleDefinition: (payload: { roleId: string }) =>
+    sparkBackendApi.archiveCustomRoleDefinition(payload),
+
+  assignCustomRoleToMember: (payload: {
+    targetUid: string;
+    customRoleId: string | null;
+    updateDesignation?: boolean;
+  }) => sparkBackendApi.assignCustomRoleToMember(payload),
+
+  initializeDefaultWorkflowTemplates: () =>
+    sparkBackendApi.initializeDefaultWorkflowTemplates(),
+
+  saveWorkflowTemplateDraft: (payload: {
+    templateId: string;
+    definition: WorkflowTemplateDefinition;
+  }) => sparkBackendApi.saveWorkflowTemplateDraft(payload),
+
+  publishWorkflowTemplate: (payload: {
+    templateId: string;
+    definition: WorkflowTemplateDefinition;
+    changeSummary?: string;
+  }) => sparkBackendApi.publishWorkflowTemplate(payload),
+
+  rollbackWorkflowTemplate: (payload: { targetVersionId: string }) =>
+    sparkBackendApi.rollbackWorkflowTemplate(payload),
+
+  archiveWorkflowTemplate: (payload: { templateId: string }) =>
+    sparkBackendApi.archiveWorkflowTemplate(payload),
 };
 
 export const backendApi = USE_CLOUD_FUNCTIONS ? cloudFunctionsApi : sparkBackendApi;

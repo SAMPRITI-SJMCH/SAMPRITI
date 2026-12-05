@@ -59,3 +59,33 @@
 - [ ] Test **Rollback** confirmation modal on configuration history (`v1`).
 - [ ] Verify two-step Super Admin Succession in **Members & Governance** (`/admin/members`) works independently of session rollover.
 - [ ] Resize viewport to ~`390px` width and confirm mobile Admin Studio horizontal pill bar, sidebar drawer, modals, and tables remain accessible without overflow.
+
+---
+
+## Stage 2.3 Verification — Dynamic Roles, Granular Permissions & Configurable Workflow Engine
+
+### Demo Custom Role Account
+- Sign in as `reviewer.demo@sampriti.local` (`DemoPassword#2026`), who holds `role: "member"` plus the custom **`Proofreading Lead`** (`proofreading_lead`) role granting **`submissions.review`** only.
+- Confirm:
+  - The member can access Tasks & Submissions, inspect peer submissions in the Review Queue, and approve or request revisions on workflows allowing `proofreading_lead` (e.g., `Journal Article Publication`).
+  - Self-approval on own submissions is blocked, and non-granted controls (Event Management, Member Directory management, Publish Config, Academic Sessions, Roles) remain hidden and blocked at rule level.
+
+### Role & Permission Matrix (`Admin Studio -> Members & Governance`)
+- Sign in as `superadmin.demo@sampriti.local` (`DemoPassword#2026`) and open `/admin/members`.
+- Open the **Custom Roles & Permissions Matrix** sub-tab (`RolePermissionDesigner`) and verify the 3 seeded roles (`Proofreading Lead`, `Event & Symposium Convener`, and archived `Previous Volume Liaison`).
+- Verify reserved Website CMS permission (`website.manage_reserved`) is shown as locked/reserved and cannot be activated.
+- Create or duplicate a custom role with selected permissions (e.g., `events.manage` + `announcements.manage`), click **Access Preview** to inspect granted vs. restricted capabilities, and assign it to `member.demo@sampriti.local`.
+- Archive the temporary custom role and confirm active members assigned to it are immediately cleared and lose granted privileges.
+
+### Visual Workflow Builder (`Admin Studio -> Workflows & Credits`)
+- Open `/admin/policy` and verify the **Workflow Template Designer** sub-tab (`WorkflowDesignerTab`).
+- Inspect the 6 seeded published workflow presets (`General Task Assignment`, `Journal Article Publication`, `Creative Writing`, `Photography`, `Research Activities`, `Editorial Review`).
+- Load or edit a workflow template: add/rename/reorder a stage, configure transitions, toggle submission requirements (`requireAttachment`, `minSummaryLength`, `checklistPrompt`), and inspect live **Flow Preview** and validation checks (rejects missing start stage, unreachable completion stage, or dead-end non-terminal stage).
+- Save Draft -> Publish -> verify new immutable `workflow_versions` entry -> test **1-Click Rollback** to `v1`.
+
+### Workflow Task Binding, Validation & Archived Session Lock
+- Navigate to **Tasks** (`/tasks`) and create a new task bound to a published workflow (e.g., `Photography` or `Journal Article Publication`) assigned to `member.demo@sampriti.local`.
+- Verify editing the task later locks its pinned `workflowVersionId` / `workflowSnapshot` selector so in-flight rules cannot be mutated silently.
+- Sign in as `member.demo@sampriti.local`, open the task submission dialog, and confirm submission requirements (e.g., checklist confirmation, minimum summary length, allowed attachment types) are enforced before submit.
+- Verify tasks and submissions belonging to the archived academic session (`2025-2026` / `Academic Session 2025–2026 (Volume 3)`) cannot be edited or re-scored while historical credits remain intact.
+

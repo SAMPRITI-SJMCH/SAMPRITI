@@ -1,5 +1,11 @@
 import React from 'react';
-import type { EventStatus, TaskPriority, TaskWorkflowStatus, UserRole } from '@/types/domain';
+import type {
+  CustomRoleDefinition,
+  EventStatus,
+  TaskPriority,
+  TaskWorkflowStatus,
+  UserRole,
+} from '@/types/domain';
 
 export function formatRoleLabel(role: UserRole): string {
   switch (role) {
@@ -11,6 +17,29 @@ export function formatRoleLabel(role: UserRole): string {
       return 'Member';
   }
 }
+
+export const CustomRoleBadge: React.FC<{
+  name: string;
+  color?: CustomRoleDefinition['badgeColor'] | null;
+}> = ({ name, color = 'indigo' }) => {
+  const clsMap: Record<CustomRoleDefinition['badgeColor'], string> = {
+    navy: 'bg-navy-100 text-navy-900 border-navy-200',
+    beige: 'bg-beige-100 text-navy-900 border-beige-300',
+    emerald: 'bg-emerald-50 text-emerald-800 border-emerald-200',
+    amber: 'bg-amber-50 text-amber-900 border-amber-200',
+    rose: 'bg-rose-50 text-rose-800 border-rose-200',
+    indigo: 'bg-indigo-50 text-indigo-800 border-indigo-200',
+  };
+  return (
+    <span
+      className={`inline-flex items-center rounded-full border px-2.5 py-0.5 text-[11px] font-semibold ${
+        clsMap[color || 'indigo']
+      }`}
+    >
+      {name}
+    </span>
+  );
+};
 
 export const RoleBadge: React.FC<{ role: UserRole }> = ({ role }) => {
   const styles: Record<UserRole, string> = {
@@ -27,10 +56,11 @@ export const RoleBadge: React.FC<{ role: UserRole }> = ({ role }) => {
   );
 };
 
-export const TaskStatusBadge: React.FC<{ status: TaskWorkflowStatus; overdue?: boolean }> = ({
-  status,
-  overdue,
-}) => {
+export const TaskStatusBadge: React.FC<{
+  status: TaskWorkflowStatus;
+  overdue?: boolean;
+  customLabel?: string;
+}> = ({ status, overdue, customLabel }) => {
   if (overdue && status !== 'approved' && status !== 'submitted' && status !== 'under_review') {
     return (
       <span className="inline-flex items-center rounded-full border border-rose-200 bg-rose-50 px-2.5 py-0.5 text-xs font-semibold text-rose-700">
@@ -53,7 +83,7 @@ export const TaskStatusBadge: React.FC<{ status: TaskWorkflowStatus; overdue?: b
   const cfg = map[status];
   return (
     <span className={`inline-flex items-center rounded-full border px-2.5 py-0.5 text-xs font-semibold ${cfg.cls}`}>
-      {cfg.label}
+      {customLabel || cfg.label}
     </span>
   );
 };

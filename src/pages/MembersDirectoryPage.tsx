@@ -6,14 +6,15 @@ import { useAuth } from '@/contexts/AuthContext';
 import { useConfiguration } from '@/contexts/ConfigurationContext';
 import { usePortalData } from '@/contexts/PortalDataContext';
 import { backendApi } from '@/services/functions/backendApi';
-import { MemberAvatar, RoleBadge } from '@/components/ui/Badges';
+import { CustomRoleBadge, MemberAvatar, RoleBadge } from '@/components/ui/Badges';
 import type { UserRole } from '@/types/domain';
 
 export const MembersDirectoryPage: React.FC = () => {
   const { effectiveRole } = useAuth();
-  const { members, memberInvites, enrollmentRequests } = usePortalData();
+  const { members, memberInvites, enrollmentRequests, hasPermission } = usePortalData();
   const { config } = useConfiguration();
-  const isStaff = effectiveRole === 'super_admin' || effectiveRole === 'secretary';
+  const canManageDirectory = hasPermission('member_directory.manage');
+  const canApproveMembership = hasPermission('membership.approve');
   const [requestRoles, setRequestRoles] = useState<Record<string, 'member' | 'secretary'>>({});
   const [reviewingUid, setReviewingUid] = useState<string | null>(null);
 
@@ -95,7 +96,7 @@ export const MembersDirectoryPage: React.FC = () => {
             SAMPRITI editorial board, secretaries, and active contributors at SJMCH Puri.
           </p>
         </div>
-        {isStaff && (
+        {canManageDirectory && (
           <button
             type="button"
             onClick={() => {
@@ -133,8 +134,8 @@ export const MembersDirectoryPage: React.FC = () => {
         </select>
       </div>
 
-      {/* Pending Access Requests Queue (Staff Only) */}
-      {isStaff && enrollmentRequests.length > 0 && (
+      {/* Pending Access Requests Queue */}
+      {canApproveMembership && enrollmentRequests.length > 0 && (
         <div className="portal-card-warm p-5 space-y-3">
           <div className="flex items-center gap-2 text-xs font-bold uppercase tracking-wider text-navy-900">
             <UserCheck className="h-4 w-4" />
@@ -226,8 +227,8 @@ export const MembersDirectoryPage: React.FC = () => {
         </div>
       )}
 
-      {/* Pre-Approved Email Registry (Staff Only) */}
-      {isStaff && unclaimedInvites.length > 0 && (
+      {/* Pre-Approved Email Registry (Directory Permission Holders) */}
+      {canManageDirectory && unclaimedInvites.length > 0 && (
         <div className="portal-card-warm p-5">
           <div className="flex items-center gap-2 text-xs font-bold uppercase tracking-wider text-navy-900">
             <MailCheck className="h-4 w-4" />
@@ -283,7 +284,12 @@ export const MembersDirectoryPage: React.FC = () => {
                   )}
                 </div>
               </div>
-              <RoleBadge role={m.role} />
+              <div className="flex flex-col items-end gap-1.5 shrink-0">
+                <RoleBadge role={m.role} />
+                {m.customRoleName && (
+                  <CustomRoleBadge name={m.customRoleName} color={m.customRoleBadgeColor} />
+                )}
+              </div>
             </div>
 
             <div className="mt-4 grid grid-cols-3 gap-2 rounded-xl bg-beige-50 border border-beige-200 p-3 text-center">

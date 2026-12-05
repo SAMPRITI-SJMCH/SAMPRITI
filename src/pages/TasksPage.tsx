@@ -47,10 +47,22 @@ export const TasksPage: React.FC = () => {
     members,
     scopedEvents: events,
     creditPolicy,
+    workflowTemplates,
+    hasPermission,
     isViewingHistoricalSession,
   } = usePortalData();
-  const isStaff = effectiveRole === 'super_admin' || effectiveRole === 'secretary';
+  const canManageTasks = hasPermission('tasks.manage');
+  const canReviewSubmissions = hasPermission('submissions.review');
+  const isStaff = canManageTasks || canReviewSubmissions;
   const uid = identity?.uid || '';
+
+  const publishedWorkflows = useMemo(
+    () =>
+      workflowTemplates.filter(
+        (t) => t.status === 'published' && Boolean(t.latestPublishedVersionId),
+      ),
+    [workflowTemplates],
+  );
 
   const [viewMode, setViewMode] = useState<'tasks' | 'teams' | 'reviews'>('tasks');
   const [showCreateModal, setShowCreateModal] = useState(false);
@@ -68,6 +80,7 @@ export const TasksPage: React.FC = () => {
   const [priority, setPriority] = useState<TaskPriority>('medium');
   const [deadline, setDeadline] = useState('');
   const [creditValue, setCreditValue] = useState<number>(creditPolicy.defaultMediumPriorityCredits);
+  const [selectedWorkflowVersionId, setSelectedWorkflowVersionId] = useState('');
   const [selectedTeamId, setSelectedTeamId] = useState('');
   const [teamName, setTeamName] = useState('');
   const [leaderUid, setLeaderUid] = useState('');
@@ -85,6 +98,7 @@ export const TasksPage: React.FC = () => {
   const [submissionSummary, setSubmissionSummary] = useState('');
   const [submissionLinks, setSubmissionLinks] = useState('');
   const [submissionFiles, setSubmissionFiles] = useState<AttachmentRef[]>([]);
+  const [checklistAcknowledged, setChecklistAcknowledged] = useState(false);
 
   // Reviewer state
   const [reviewNotes, setReviewNotes] = useState('');
@@ -146,6 +160,7 @@ export const TasksPage: React.FC = () => {
     setPriority('medium');
     setDeadline('');
     setCreditValue(creditPolicy.defaultMediumPriorityCredits);
+    setSelectedWorkflowVersionId(publishedWorkflows[0]?.latestPublishedVersionId || '');
     setBriefAttachments([]);
     if (presetTeam) {
       setSelectedTeamId(presetTeam.id);
@@ -171,6 +186,7 @@ export const TasksPage: React.FC = () => {
     setPriority(task.priority);
     setDeadline(toLocalDatetimeInput(task.deadline));
     setCreditValue(task.creditValue);
+    setSelectedWorkflowVersionId(task.workflowVersionId || '');
     setSelectedTeamId(task.teamId || '');
     setTeamName(task.teamName || '');
     setLeaderUid(task.leaderUid || '');
@@ -270,6 +286,7 @@ export const TasksPage: React.FC = () => {
         priority,
         deadline: new Date(deadline).toISOString(),
         creditValue,
+        workflowVersionId: !editingTaskId && selectedWorkflowVersionId ? selectedWorkflowVersionId : undefined,
         attachments: briefAttachments,
       });
       setShowCreateModal(false);
@@ -333,11 +350,13 @@ export const TasksPage: React.FC = () => {
         summary: submissionSummary,
         externalLinks: links,
         attachments: submissionFiles,
+        checklistAcknowledged,
       });
       setSubmitTaskTarget(null);
       setSubmissionSummary('');
       setSubmissionLinks('');
       setSubmissionFiles([]);
+      setChecklistAcknowledged(false);
     } catch (err) {
       setError(err instanceof Error ? err.message : 'Submission failed.');
     } finally {
@@ -405,26 +424,30 @@ export const TasksPage: React.FC = () => {
                 >
                   All Tasks ({tasks.length})
                 </button>
-                <button
-                  type="button"
-                  onClick={() => setViewMode('teams')}
-                  className={`rounded-lg px-3 py-1.5 text-xs font-semibold ${
-                    viewMode === 'teams' ? 'bg-navy-800 text-white' : 'text-navy-700'
-                  }`}
-                >
-                  Teams ({teams.length})
-                </button>
-                <button
-                  type="button"
-                  onClick={() => setViewMode('reviews')}
-                  className={`rounded-lg px-3 py-1.5 text-xs font-semibold ${
-                    viewMode === 'reviews' ? 'bg-navy-800 text-white' : 'text-navy-700'
-                  }`}
-                >
-                  Review Queue ({pendingSubmissions.length})
-                </button>
+                {canManageTasks && (
+                  <button
+                    type="button"
+                    onClick={() => setViewMode('teams')}
+                    className={`rounded-lg px-3 py-1.5 text-xs font-semibold ${
+                      viewMode === 'teams' ? 'bg-navy-800 text-white' : 'text-navy-700'
+                    }`}
+                  >
+                    Teams ({teams.length})
+                  </button>
+                )}
+                {canReviewSubmissions && (
+                  <button
+                    type="button"
+                    onClick={() => setViewMode('reviews')}
+                    className={`rounded-lg px-3 py-1.5 text-xs font-semibold ${
+                      viewMode === 'reviews' ? 'bg-navy-800 text-white' : 'text-navy-700'
+                    }`}
+                  >
+                    Review Queue ({pendingSubmissions.length})
+                  </button>
+                )}
               </div>
-              {viewMode === 'teams' ? (
+              {viewMode === 'teams' && canManageTasks ? (
                 <button
                   type="button"
                   onClick={() => openTeamEditor()}
@@ -434,6 +457,7 @@ export const TasksPage: React.FC = () => {
                   Create Team
                 </button>
               ) : (
+                canManageTasks &&
                 !isViewingHistoricalSession && (
                   <button
                     type="button"
@@ -607,6 +631,11 @@ export const TasksPage: React.FC = () => {
                       <span className="rounded-full bg-beige-200 px-2.5 py-0.5 text-xs font-semibold text-navy-900">
                         {task.creditValue} Credits
                       </span>
+                      {task.workflowTemplateName && (
+                        <span className="rounded-full border border-navy-200 bg-navy-50 px-2.5 py-0.5 text-[11px] font-semibold text-navy-800">
+                          {task.workflowTemplateName} v{task.workflowVersionNumber || 1}
+                        </span>
+                      )}
                       {task.teamName && (
                         <span className="inline-flex items-center gap-1 rounded-full bg-navy-900 px-2.5 py-0.5 text-xs font-semibold text-beige-100">
                           <Users className="h-3 w-3" />
@@ -653,9 +682,13 @@ export const TasksPage: React.FC = () => {
                   <div className="flex flex-col items-start lg:items-end gap-2 shrink-0">
                     {myState && (
                       <>
-                        <TaskStatusBadge status={myState.status} overdue={myOverdue} />
+                        <TaskStatusBadge
+                          status={myState.status}
+                          overdue={myOverdue}
+                          customLabel={myState.currentStageLabel}
+                        />
                         <div className="flex flex-wrap gap-2 mt-1">
-                          {myState.status === 'assigned' && (
+                          {myState.status === 'assigned' && !isViewingHistoricalSession && (
                             <button
                               type="button"
                               onClick={() => void handleMemberStatusToggle(task.id, 'in_progress')}
@@ -664,13 +697,15 @@ export const TasksPage: React.FC = () => {
                               Start Work
                             </button>
                           )}
-                          {(myState.status === 'assigned' ||
-                            myState.status === 'in_progress' ||
-                            myState.status === 'revision_required') && (
+                          {!isViewingHistoricalSession &&
+                            (myState.status === 'assigned' ||
+                              myState.status === 'in_progress' ||
+                              myState.status === 'revision_required') && (
                             <button
                               type="button"
                               onClick={() => {
                                 setError(null);
+                                setChecklistAcknowledged(false);
                                 setSubmitTaskTarget(task);
                               }}
                               className="btn-primary py-1.5 px-3 text-xs"
@@ -683,7 +718,7 @@ export const TasksPage: React.FC = () => {
                       </>
                     )}
                     <div className="flex flex-wrap items-center gap-3 mt-1">
-                      {isStaff && (
+                      {canManageTasks && !isViewingHistoricalSession && (
                         <button
                           type="button"
                           onClick={() => openEditTaskModal(task)}
@@ -764,7 +799,7 @@ export const TasksPage: React.FC = () => {
       )}
 
       {/* Submissions Review Queue */}
-      {viewMode === 'reviews' && isStaff && (
+      {viewMode === 'reviews' && canReviewSubmissions && (
         <div className="space-y-4">
           {submissions.map((sub) => (
             <div key={sub.id} className="portal-card p-6">
@@ -1081,6 +1116,34 @@ export const TasksPage: React.FC = () => {
                   ))}
                 </select>
               </div>
+
+              <div className="sm:col-span-2">
+                <label className="text-xs font-semibold uppercase text-navy-800">
+                  Workflow Template (Immutable Upon Creation)
+                </label>
+                {editingTaskId ? (
+                  <p className="mt-1 rounded-xl border border-beige-200 bg-beige-50 px-3 py-2 text-xs text-slate-700">
+                    {tasks.find((t) => t.id === editingTaskId)?.workflowTemplateName
+                      ? `${tasks.find((t) => t.id === editingTaskId)?.workflowTemplateName} (v${
+                          tasks.find((t) => t.id === editingTaskId)?.workflowVersionNumber || 1
+                        }) — Locked`
+                      : 'Classic Standard Workflow — Locked'}
+                  </p>
+                ) : (
+                  <select
+                    value={selectedWorkflowVersionId}
+                    onChange={(e) => setSelectedWorkflowVersionId(e.target.value)}
+                    className="input-field mt-1"
+                  >
+                    <option value="">Classic Standard Task Lifecycle</option>
+                    {publishedWorkflows.map((wf) => (
+                      <option key={wf.id} value={wf.latestPublishedVersionId || ''}>
+                        {wf.name} (v{wf.latestVersionNumber} — {wf.category})
+                      </option>
+                    ))}
+                  </select>
+                )}
+              </div>
             </div>
 
             <div>
@@ -1209,13 +1272,34 @@ export const TasksPage: React.FC = () => {
               </button>
             </div>
             <p className="text-xs font-semibold text-navy-700">{submitTaskTarget.title}</p>
+            {submitTaskTarget.workflowSnapshot && (
+              <div className="rounded-xl border border-navy-200 bg-navy-50/70 p-3 text-xs text-navy-900 space-y-1">
+                <p className="font-semibold">
+                  Workflow: {submitTaskTarget.workflowSnapshot.name} (v
+                  {submitTaskTarget.workflowVersionNumber || 1})
+                </p>
+                <p className="text-[11px] text-slate-700">
+                  Requirements:
+                  {submitTaskTarget.workflowSnapshot.submissionRequirements.requireSummary
+                    ? ` Summary (${submitTaskTarget.workflowSnapshot.submissionRequirements.minSummaryLength}+ chars)`
+                    : ' Summary optional'}
+                  {submitTaskTarget.workflowSnapshot.submissionRequirements.requireAttachment
+                    ? ' • File attachment required'
+                    : ''}
+                  {submitTaskTarget.workflowSnapshot.submissionRequirements.requireExternalLink
+                    ? ' • External link required'
+                    : ''}
+                </p>
+              </div>
+            )}
 
             <div>
               <label className="text-xs font-semibold uppercase text-navy-800">
                 Work Summary &amp; Notes
               </label>
               <textarea
-                required
+                required={submitTaskTarget.workflowSnapshot?.submissionRequirements.requireSummary !== false}
+                minLength={submitTaskTarget.workflowSnapshot?.submissionRequirements.minSummaryLength || 0}
                 rows={4}
                 value={submissionSummary}
                 onChange={(e) => setSubmissionSummary(e.target.value)}
@@ -1226,9 +1310,13 @@ export const TasksPage: React.FC = () => {
 
             <div>
               <label className="text-xs font-semibold uppercase text-navy-800">
-                Reference Links (Optional, one per line)
+                Reference Links{' '}
+                {submitTaskTarget.workflowSnapshot?.submissionRequirements.requireExternalLink
+                  ? '(Required)'
+                  : '(Optional, one per line)'}
               </label>
               <textarea
+                required={Boolean(submitTaskTarget.workflowSnapshot?.submissionRequirements.requireExternalLink)}
                 rows={2}
                 value={submissionLinks}
                 onChange={(e) => setSubmissionLinks(e.target.value)}
@@ -1236,6 +1324,19 @@ export const TasksPage: React.FC = () => {
                 placeholder="https://..."
               />
             </div>
+
+            {submitTaskTarget.workflowSnapshot?.submissionRequirements.checklistPrompt && (
+              <label className="flex items-start gap-2 rounded-xl border border-amber-200 bg-amber-50/70 p-3 text-xs text-amber-950 cursor-pointer">
+                <input
+                  type="checkbox"
+                  required
+                  checked={checklistAcknowledged}
+                  onChange={(e) => setChecklistAcknowledged(e.target.checked)}
+                  className="mt-0.5"
+                />
+                <span>{submitTaskTarget.workflowSnapshot.submissionRequirements.checklistPrompt}</span>
+              </label>
+            )}
 
             <div>
               <label className="btn-secondary cursor-pointer text-xs">

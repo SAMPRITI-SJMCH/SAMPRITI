@@ -55,6 +55,147 @@ service cloud.firestore {
       return effectiveRole() != null;
     }
 
+    function customRoleExists(roleId) {
+      return exists(/databases/$(database)/documents/role_definitions/$(roleId));
+    }
+
+    function customRoleData(roleId) {
+      return get(/databases/$(database)/documents/role_definitions/$(roleId)).data;
+    }
+
+    function roleHasPerm(rData, perm) {
+      return rData.status == 'active'
+        && ('permissions' in rData)
+        && (perm in rData.permissions)
+        && rData.permissions[perm] == true;
+    }
+
+    function memberHasPerm(mData, perm) {
+      return mData.status == 'active'
+        && (
+          mData.role in ['super_admin', 'secretary']
+          || (
+            mData.role == 'member'
+            && ('customRoleId' in mData)
+            && mData.customRoleId is string
+            && customRoleExists(mData.customRoleId)
+            && roleHasPerm(customRoleData(mData.customRoleId), perm)
+          )
+        );
+    }
+
+    function hasPermission(perm) {
+      return isSignedIn()
+        && memberDocExists(request.auth.uid)
+        && memberHasPerm(memberDocData(request.auth.uid), perm);
+    }
+
+    function roleHasPerm2(rData, p1, p2) {
+      return rData.status == 'active'
+        && ('permissions' in rData)
+        && (
+          ((p1 in rData.permissions) && rData.permissions[p1] == true)
+          || ((p2 in rData.permissions) && rData.permissions[p2] == true)
+        );
+    }
+
+    function memberHasAnyPerm2(mData, p1, p2) {
+      return mData.status == 'active'
+        && (
+          mData.role in ['super_admin', 'secretary']
+          || (
+            mData.role == 'member'
+            && ('customRoleId' in mData)
+            && mData.customRoleId is string
+            && customRoleExists(mData.customRoleId)
+            && roleHasPerm2(customRoleData(mData.customRoleId), p1, p2)
+          )
+        );
+    }
+
+    function hasAnyPerm2(p1, p2) {
+      return isSignedIn()
+        && memberDocExists(request.auth.uid)
+        && memberHasAnyPerm2(memberDocData(request.auth.uid), p1, p2);
+    }
+
+    function roleCanSendNotification(rData) {
+      return rData.status == 'active'
+        && ('permissions' in rData)
+        && (
+          (('tasks.manage' in rData.permissions) && rData.permissions['tasks.manage'] == true)
+          || (('submissions.review' in rData.permissions) && rData.permissions['submissions.review'] == true)
+          || (('events.manage' in rData.permissions) && rData.permissions['events.manage'] == true)
+          || (('announcements.manage' in rData.permissions) && rData.permissions['announcements.manage'] == true)
+          || (('credits.award' in rData.permissions) && rData.permissions['credits.award'] == true)
+        );
+    }
+
+    function canWriteNotification(mData) {
+      return mData.status == 'active'
+        && mData.role in ['super_admin', 'secretary', 'member']
+        && (
+          mData.role in ['super_admin', 'secretary']
+          || (
+            mData.role == 'member'
+            && ('customRoleId' in mData)
+            && mData.customRoleId is string
+            && customRoleExists(mData.customRoleId)
+            && roleCanSendNotification(customRoleData(mData.customRoleId))
+          )
+          || (
+            request.resource.data.type == 'submission_received'
+            && request.resource.data.recipientUid is string
+            && memberDocExists(request.resource.data.recipientUid)
+            && memberDocData(request.resource.data.recipientUid).role in ['super_admin', 'secretary']
+          )
+        );
+    }
+
+    function roleCanAuditAction(rData, action) {
+      return rData.status == 'active'
+        && ('permissions' in rData)
+        && (
+          (action in ['task.created', 'task.updated'] && ('tasks.manage' in rData.permissions) && rData.permissions['tasks.manage'] == true)
+          || (action in ['submission.approved', 'submission.revision_required', 'submission.rejected', 'submission.under_review'] && ('submissions.review' in rData.permissions) && rData.permissions['submissions.review'] == true)
+          || (action == 'credit.adjusted' && ('credits.award' in rData.permissions) && rData.permissions['credits.award'] == true)
+          || (action in ['event.created', 'event.updated'] && ('events.manage' in rData.permissions) && rData.permissions['events.manage'] == true)
+          || (action in ['announcement.published', 'announcement.deleted'] && ('announcements.manage' in rData.permissions) && rData.permissions['announcements.manage'] == true)
+          || (action in ['member.invite_created', 'member.invite_deleted'] && ('member_directory.manage' in rData.permissions) && rData.permissions['member_directory.manage'] == true)
+          || (action in ['enrollment.approved', 'enrollment.rejected'] && ('membership.approve' in rData.permissions) && rData.permissions['membership.approve'] == true)
+          || (action in ['config.draft_saved', 'workflow.draft_saved'] && ('config.edit_draft' in rData.permissions) && rData.permissions['config.edit_draft'] == true)
+        );
+    }
+
+    function canWriteAuditEntry(mData) {
+      return mData.status == 'active'
+        && mData.role in ['super_admin', 'secretary', 'member']
+        && request.resource.data.actorUid == request.auth.uid
+        && request.resource.data.actorRole == mData.role
+        && (
+          mData.role in ['super_admin', 'secretary']
+          || request.resource.data.action in [
+            'member.self_provisioned',
+            'member.auto_matched_role',
+            'task.status_updated',
+            'task.work_submitted'
+          ]
+          || (
+            mData.role == 'member'
+            && ('customRoleId' in mData)
+            && mData.customRoleId is string
+            && customRoleExists(mData.customRoleId)
+            && roleCanAuditAction(customRoleData(mData.customRoleId), request.resource.data.action)
+          )
+        );
+    }
+
+    function sessionNotArchived(sessionId) {
+      return !(sessionId is string)
+        || !exists(/databases/$(database)/documents/academic_sessions/$(sessionId))
+        || get(/databases/$(database)/documents/academic_sessions/$(sessionId)).data.status != 'archived';
+    }
+
     function bootstrapDocExists() {
       return exists(/databases/$(database)/documents/system_settings/bootstrap);
     }
@@ -172,7 +313,7 @@ service cloud.firestore {
         && request.resource.data.role in ['super_admin', 'secretary', 'member']
         && request.resource.data.status in ['active', 'suspended']
       ) || (
-        isSecretary()
+        hasPermission('membership.approve')
         && request.resource.data.uid == uid
         && request.resource.data.role == 'member'
         && request.resource.data.status == 'active'
@@ -202,12 +343,21 @@ service cloud.firestore {
           && (request.resource.data.role != 'super_admin' || request.resource.data.status != 'active')
         )
       ) || (
-        // Self editable profile fields (cannot touch role, status, stats, or write PII phone to public doc)
+        // Self editable profile fields (cannot touch role, customRole, status, stats, or write PII phone to public doc)
         isSignedIn()
         && request.auth.uid == uid
         && isActiveMember()
         && !request.resource.data.diff(resource.data).affectedKeys().hasAny([
-          'uid', 'role', 'status', 'stats', 'achievements', 'joinedAt', 'roleRevokedAt'
+          'uid',
+          'role',
+          'customRoleId',
+          'customRoleName',
+          'customRoleBadgeColor',
+          'status',
+          'stats',
+          'achievements',
+          'joinedAt',
+          'roleRevokedAt'
         ])
         && (
           !request.resource.data.diff(resource.data).affectedKeys().hasAny(['phone'])
@@ -248,8 +398,7 @@ service cloud.firestore {
           )
         )
       ) || (
-        // Secretaries can only update stats/achievements during approved task review or bonus issuance within cap
-        isSecretary()
+        hasAnyPerm2('submissions.review', 'credits.award')
         && request.resource.data.diff(resource.data).affectedKeys().hasOnly(['stats', 'achievements', 'updatedAt'])
         && request.resource.data.stats.totalCredits >= resource.data.stats.totalCredits
         && (request.resource.data.stats.totalCredits - resource.data.stats.totalCredits) <= secretaryCreditCap()
@@ -259,7 +408,7 @@ service cloud.firestore {
 
       // Private member contact info isolated from directory reads
       match /private/{docId} {
-        allow read: if isSignedIn() && (request.auth.uid == uid || isStaff());
+        allow read: if isSignedIn() && (request.auth.uid == uid || hasPermission('member_directory.manage'));
         allow create, update: if isSignedIn() && (request.auth.uid == uid || isSuperAdmin());
         allow delete: if isSuperAdmin();
       }
@@ -272,7 +421,7 @@ service cloud.firestore {
 
     // Pending enrollment / access requests when portal is in invite_only mode
     match /enrollment_requests/{uid} {
-      allow read: if isStaff() || (isSignedIn() && request.auth.uid == uid);
+      allow read: if hasAnyPerm2('membership.approve', 'member_directory.manage') || (isSignedIn() && request.auth.uid == uid);
       allow create: if isSignedIn()
         && request.auth.uid == uid
         && request.resource.data.uid == uid
@@ -288,7 +437,7 @@ service cloud.firestore {
           'name', 'designation', 'batchOrDepartment', 'reason', 'updatedAt'
         ])
       ) || (
-        isStaff()
+        hasPermission('membership.approve')
         && resource.data.status == 'pending'
         && request.resource.data.status in ['approved', 'rejected']
         && request.resource.data.reviewedByUid == request.auth.uid
@@ -298,13 +447,13 @@ service cloud.firestore {
 
     // Member pre-invites keyed by lowercase email — cannot mint super_admin
     match /member_invites/{emailKey} {
-      allow read: if isStaff() || (hasEmail() && emailLower() == emailKey);
+      allow read: if hasAnyPerm2('member_directory.manage', 'membership.approve') || (hasEmail() && emailLower() == emailKey);
       allow create: if (
         isSuperAdmin()
         && request.resource.data.role in ['member', 'secretary']
         && !('claimedByUid' in request.resource.data)
       ) || (
-        isSecretary()
+        hasPermission('member_directory.manage')
         && request.resource.data.role == 'member'
         && !('claimedByUid' in request.resource.data)
       );
@@ -312,7 +461,7 @@ service cloud.firestore {
         isSuperAdmin()
         && request.resource.data.role in ['member', 'secretary']
       ) || (
-        isSecretary()
+        hasPermission('member_directory.manage')
         && request.resource.data.role == 'member'
         && !('claimedByUid' in request.resource.data)
       ) || (
@@ -323,7 +472,7 @@ service cloud.firestore {
         && request.resource.data.diff(resource.data).affectedKeys().hasOnly(['claimedByUid', 'claimedAt'])
         && request.resource.data.claimedByUid == request.auth.uid
       );
-      allow delete: if isStaff();
+      allow delete: if isSuperAdmin() || hasPermission('member_directory.manage');
     }
 
     // Stage 2.1: Versioned Dynamic Configuration Engine
@@ -353,16 +502,14 @@ service cloud.firestore {
     }
 
     match /config_drafts/{societyId} {
-      allow read: if isStaff();
+      allow read: if isStaff() || hasPermission('config.edit_draft');
       allow create: if isSuperAdmin()
         && request.resource.data.societyId == societyId;
       allow update: if (
         isSuperAdmin()
         && request.resource.data.societyId == societyId
       ) || (
-        // Secretaries may prepare non-security draft updates (branding, taxonomy, milestones, display),
-        // but cannot modify security-critical fields (registrationMode, roles, credit caps, upload size bounds).
-        isSecretary()
+        (isSecretary() || hasPermission('config.edit_draft'))
         && request.resource.data.societyId == societyId
         && !request.resource.data.diff(resource.data).affectedKeys().hasAny(['session', 'rolesAndPermissions'])
         && request.resource.data.workflowAndCredits.secretaryMaxAwardPerAction
@@ -373,6 +520,58 @@ service cloud.firestore {
            == resource.data.workflowAndCredits.maxAvatarSizeMb
       );
       allow delete: if false;
+    }
+
+    match /role_definitions/{roleId} {
+      allow read: if isActiveMember();
+      allow create, update: if isSuperAdmin()
+        && request.resource.data.id == roleId
+        && request.resource.data.name is string
+        && request.resource.data.name.size() >= 2
+        && request.resource.data.status in ['active', 'archived']
+        && (!('permissions' in request.resource.data)
+            || !('website.manage_reserved' in request.resource.data.permissions)
+            || request.resource.data.permissions['website.manage_reserved'] == false);
+      allow delete: if false;
+    }
+
+    match /workflow_templates/{templateId} {
+      allow read: if isActiveMember();
+      allow create: if isSuperAdmin()
+        && request.resource.data.id == templateId
+        && request.resource.data.status in ['draft', 'published'];
+      allow update: if (
+        isSuperAdmin()
+        && request.resource.data.id == templateId
+        && request.resource.data.status in ['draft', 'published', 'archived']
+      ) || (
+        hasPermission('config.edit_draft')
+        && resource.data.status != 'archived'
+        && request.resource.data.status == resource.data.status
+        && !request.resource.data.diff(resource.data).affectedKeys().hasAny([
+          'status',
+          'latestVersionNumber',
+          'latestPublishedVersionId',
+          'latestPublishedDefinition',
+          'publishedAt',
+          'publishedByUid',
+          'archivedAt',
+          'archivedByUid'
+        ])
+      );
+      allow delete: if false;
+    }
+
+    match /workflow_versions/{versionId} {
+      allow read: if isActiveMember();
+      allow create: if isSuperAdmin()
+        && request.resource.data.templateId is string
+        && request.resource.data.versionNumber is int
+        && request.resource.data.versionNumber >= 1
+        && request.resource.data.publishedByUid == request.auth.uid
+        && getAfter(/databases/$(database)/documents/workflow_templates/$(request.resource.data.templateId)).data.latestPublishedVersionId
+           == versionId;
+      allow update, delete: if false;
     }
 
     match /config_versions/{versionId} {
@@ -390,68 +589,117 @@ service cloud.firestore {
     // Society teams for task assignments
     match /teams/{teamId} {
       allow read: if isActiveMember();
-      allow create, update, delete: if isStaff();
+      allow create, update, delete: if hasAnyPerm2('tasks.manage', 'member_directory.manage');
     }
 
     // Society events
     match /events/{eventId} {
       allow read: if isActiveMember();
-      allow create, update: if isStaff();
+      allow create: if hasPermission('events.manage')
+        && (!('sessionId' in request.resource.data) || sessionNotArchived(request.resource.data.sessionId));
+      allow update: if hasPermission('events.manage')
+        && (!('sessionId' in resource.data) || sessionNotArchived(resource.data.sessionId));
       allow delete: if isSuperAdmin();
     }
 
-    // Tasks — staff manage tasks; members can only read assigned tasks and update strictly their own UID entry
+    // Tasks — permission-enforced creation, immutable workflow binding, archived-session protection
     match /tasks/{taskId} {
-      allow read: if isStaff() || (isActiveMember() && request.auth.uid in resource.data.assignedTo);
-      allow create: if isSuperAdmin() || (
-        isSecretary()
-        && (request.resource.data.creditValue is int || request.resource.data.creditValue is float)
-        && request.resource.data.creditValue >= 0
-        && request.resource.data.creditValue <= secretaryCreditCap()
+      allow read: if hasAnyPerm2('tasks.manage', 'submissions.review')
+        || (isActiveMember() && request.auth.uid in resource.data.assignedTo);
+
+      allow create: if (
+        isSuperAdmin() || (
+          hasPermission('tasks.manage')
+          && (request.resource.data.creditValue is int || request.resource.data.creditValue is float)
+          && request.resource.data.creditValue >= 0
+          && request.resource.data.creditValue <= secretaryCreditCap()
+        )
+      )
+      && (!('sessionId' in request.resource.data) || sessionNotArchived(request.resource.data.sessionId))
+      && (
+        !('workflowVersionId' in request.resource.data)
+        || request.resource.data.workflowVersionId == null
+        || exists(/databases/$(database)/documents/workflow_versions/$(request.resource.data.workflowVersionId))
       );
-      allow update: if isSuperAdmin() || (
-        isSecretary()
-        && (request.resource.data.creditValue is int || request.resource.data.creditValue is float)
-        && request.resource.data.creditValue >= 0
-        && request.resource.data.creditValue <= secretaryCreditCap()
-      ) || (
-        isActiveMember()
-        && request.auth.uid in resource.data.assignedTo
-        && request.resource.data.diff(resource.data).affectedKeys().hasOnly(['assigneeStates', 'updatedAt'])
-        && request.resource.data.assigneeStates.diff(resource.data.assigneeStates).affectedKeys().hasOnly([request.auth.uid])
-        && resource.data.assigneeStates[request.auth.uid].status != 'approved'
-        && request.resource.data.assigneeStates[request.auth.uid].creditsAwarded
-           == resource.data.assigneeStates[request.auth.uid].creditsAwarded
-        && request.resource.data.assigneeStates[request.auth.uid].status in ['assigned', 'in_progress', 'submitted']
+
+      allow update: if (
+        !('sessionId' in resource.data) || sessionNotArchived(resource.data.sessionId)
+      ) && (
+        !('workflowVersionId' in resource.data && resource.data.workflowVersionId != null)
+        || !request.resource.data.diff(resource.data).affectedKeys().hasAny([
+          'workflowVersionId', 'workflowTemplateId', 'workflowVersionNumber', 'workflowSnapshot'
+        ])
+      ) && (
+        isSuperAdmin() || (
+          hasPermission('tasks.manage')
+          && (request.resource.data.creditValue is int || request.resource.data.creditValue is float)
+          && request.resource.data.creditValue >= 0
+          && request.resource.data.creditValue <= secretaryCreditCap()
+          && (
+            !request.resource.data.assigneeStates.diff(resource.data.assigneeStates).affectedKeys().hasAny([request.auth.uid])
+            || request.resource.data.assigneeStates[request.auth.uid].status != 'approved'
+          )
+        ) || (
+          hasPermission('submissions.review')
+          && request.resource.data.diff(resource.data).affectedKeys().hasOnly(['assigneeStates', 'updatedAt'])
+          && !request.resource.data.assigneeStates.diff(resource.data.assigneeStates).affectedKeys().hasAny([request.auth.uid])
+        ) || (
+          isActiveMember()
+          && request.auth.uid in resource.data.assignedTo
+          && request.resource.data.diff(resource.data).affectedKeys().hasOnly(['assigneeStates', 'updatedAt'])
+          && request.resource.data.assigneeStates.diff(resource.data.assigneeStates).affectedKeys().hasOnly([request.auth.uid])
+          && resource.data.assigneeStates[request.auth.uid].status != 'approved'
+          && resource.data.assigneeStates[request.auth.uid].status != 'rejected'
+          && request.resource.data.assigneeStates[request.auth.uid].creditsAwarded
+             == resource.data.assigneeStates[request.auth.uid].creditsAwarded
+          && request.resource.data.assigneeStates[request.auth.uid].status in ['assigned', 'in_progress', 'submitted']
+        )
       );
-      allow delete: if isSuperAdmin();
+
+      allow delete: if isSuperAdmin()
+        && (!('sessionId' in resource.data) || sessionNotArchived(resource.data.sessionId));
     }
 
-    // Task submissions — must belong to an assigned task; approved submissions cannot be re-reviewed
+    // Task submissions — must belong to an active-session assigned task; approved submissions cannot be re-reviewed
     match /task_submissions/{submissionId} {
-      allow read: if isStaff() || (isActiveMember() && resource.data.memberUid == request.auth.uid);
+      allow read: if hasAnyPerm2('submissions.review', 'tasks.manage')
+        || (isActiveMember() && resource.data.memberUid == request.auth.uid);
+
       allow create: if isActiveMember()
         && request.resource.data.memberUid == request.auth.uid
         && request.resource.data.status == 'submitted'
         && request.resource.data.taskId is string
         && exists(/databases/$(database)/documents/tasks/$(request.resource.data.taskId))
-        && (request.auth.uid in get(/databases/$(database)/documents/tasks/$(request.resource.data.taskId)).data.assignedTo);
-      allow update: if isStaff()
+        && (request.auth.uid in get(/databases/$(database)/documents/tasks/$(request.resource.data.taskId)).data.assignedTo)
+        && (
+          !('sessionId' in get(/databases/$(database)/documents/tasks/$(request.resource.data.taskId)).data)
+          || sessionNotArchived(get(/databases/$(database)/documents/tasks/$(request.resource.data.taskId)).data.sessionId)
+        );
+
+      allow update: if hasPermission('submissions.review')
         && resource.data.memberUid != request.auth.uid
         && resource.data.status in ['submitted', 'under_review', 'revision_required']
         && request.resource.data.status in ['under_review', 'approved', 'revision_required', 'rejected']
         && request.resource.data.reviewedByUid == request.auth.uid
         && (
+          !('taskId' in resource.data)
+          || !exists(/databases/$(database)/documents/tasks/$(resource.data.taskId))
+          || !('sessionId' in get(/databases/$(database)/documents/tasks/$(resource.data.taskId)).data)
+          || sessionNotArchived(get(/databases/$(database)/documents/tasks/$(resource.data.taskId)).data.sessionId)
+        )
+        && (
           isSuperAdmin()
           || !('creditsAwarded' in request.resource.data)
           || request.resource.data.creditsAwarded <= secretaryCreditCap()
         );
+
       allow delete: if false;
     }
 
-    // Credit transactions — strictly append-only immutable ledger with authenticated actor & cap enforcement
+    // Credit transactions — strictly append-only immutable ledger with permission, cap & duplicate task_reward protection
     match /credit_transactions/{txId} {
-      allow read: if isStaff() || (isActiveMember() && resource.data.memberUid == request.auth.uid);
+      allow read: if hasAnyPerm2('credits.award', 'submissions.review')
+        || (isActiveMember() && resource.data.memberUid == request.auth.uid);
       allow create: if (
         request.resource.data.issuedByUid == request.auth.uid
         && request.resource.data.issuedByRole == effectiveRole()
@@ -459,14 +707,16 @@ service cloud.firestore {
         && (request.resource.data.amount is int || request.resource.data.amount is float)
         && (
           isSuperAdmin() || (
-            isSecretary()
-            && request.resource.data.amount > 0
+            request.resource.data.amount > 0
             && request.resource.data.amount <= secretaryCreditCap()
-            && request.resource.data.type in ['task_reward', 'admin_bonus', 'event_contribution']
             && (
-              request.resource.data.type != 'task_reward'
-              || (
-                request.resource.data.taskId is string
+              (
+                hasPermission('credits.award')
+                && request.resource.data.type in ['admin_bonus', 'event_contribution']
+              ) || (
+                hasPermission('submissions.review')
+                && request.resource.data.type == 'task_reward'
+                && request.resource.data.taskId is string
                 && txId == ('task_' + request.resource.data.taskId + '_' + request.resource.data.memberUid)
               )
             )
@@ -479,20 +729,23 @@ service cloud.firestore {
     // Announcements
     match /announcements/{announcementId} {
       allow read: if isActiveMember();
-      allow create, update: if isStaff();
-      allow delete: if isSuperAdmin() || (isSecretary() && resource.data.authorUid == request.auth.uid);
+      allow create: if hasPermission('announcements.manage')
+        && (!('sessionId' in request.resource.data) || sessionNotArchived(request.resource.data.sessionId));
+      allow update: if hasPermission('announcements.manage')
+        && (!('sessionId' in resource.data) || sessionNotArchived(resource.data.sessionId));
+      allow delete: if isSuperAdmin() || (
+        hasPermission('announcements.manage')
+        && resource.data.authorUid == request.auth.uid
+        && (!('sessionId' in resource.data) || sessionNotArchived(resource.data.sessionId))
+      );
     }
 
-    // Notifications — staff may dispatch freely; members may notify staff only on submission
+    // Notifications — staff & permission holders may dispatch freely; members may notify staff on submission
     match /notifications/{notificationId} {
       allow read: if isSignedIn() && resource.data.recipientUid == request.auth.uid;
-      allow create: if isStaff() || (
-        isActiveMember()
-        && request.resource.data.type == 'submission_received'
-        && request.resource.data.recipientUid is string
-        && memberDocExists(request.resource.data.recipientUid)
-        && memberDocData(request.resource.data.recipientUid).role in ['super_admin', 'secretary']
-      );
+      allow create: if isSignedIn()
+        && memberDocExists(request.auth.uid)
+        && canWriteNotification(memberDocData(request.auth.uid));
       allow update: if isSignedIn()
         && resource.data.recipientUid == request.auth.uid
         && request.resource.data.diff(resource.data).affectedKeys().hasOnly(['read'])
@@ -504,18 +757,9 @@ service cloud.firestore {
     match /audit_logs/{logId} {
       allow read: if isSuperAdmin();
       allow create: if (
-        isActiveMember()
-        && request.resource.data.actorUid == request.auth.uid
-        && request.resource.data.actorRole == effectiveRole()
-        && (
-          isStaff()
-          || request.resource.data.action in [
-            'member.self_provisioned',
-            'member.auto_matched_role',
-            'task.status_updated',
-            'task.work_submitted'
-          ]
-        )
+        isSignedIn()
+        && memberDocExists(request.auth.uid)
+        && canWriteAuditEntry(memberDocData(request.auth.uid))
       ) || (
         // Atomic succession acceptance audit log recorded in incoming nominee's WriteBatch
         hasValidPendingSuccessionForCaller()

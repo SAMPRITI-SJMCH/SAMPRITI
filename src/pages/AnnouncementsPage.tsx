@@ -13,9 +13,10 @@ export const AnnouncementsPage: React.FC = () => {
     scopedEvents: events,
     isViewingHistoricalSession,
     selectedSession,
+    hasPermission,
   } = usePortalData();
   const { config } = useConfiguration();
-  const isStaff = effectiveRole === 'super_admin' || effectiveRole === 'secretary';
+  const isStaff = hasPermission('announcements.manage');
   const enabledAnnouncementCategories = config.taxonomy.announcementCategories
     .filter((c) => c.enabled)
     .sort((a, b) => a.sortOrder - b.sortOrder);

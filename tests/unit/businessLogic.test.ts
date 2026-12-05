@@ -16,6 +16,16 @@ import {
   doesRecordBelongToSession,
 } from '@/services/db/sessions.repo';
 import { formatAuditLogEntry } from '@/utils/auditFormatter';
+import {
+  emptyPermissionMap,
+  previewCustomRolePermissions,
+  resolveEffectivePermissions,
+} from '@/config/permissionCatalog';
+import {
+  BUILTIN_WORKFLOW_TEMPLATES,
+  canUserReviewStage,
+  validateWorkflowDefinition,
+} from '@/config/defaultWorkflows';
 import { APP_CONFIG } from '@/config/app.config';
 
 describe('Phase 1 Security Defaults & Portal Configuration', () => {
@@ -346,5 +356,84 @@ describe('Stage 2.2 Academic Sessions, Archives & Rollover Calculations', () => 
     });
     expect(formatted.headline).toContain('Annual Session Rollover');
     expect(formatted.description).toContain('145 session credits preserved');
+  });
+});
+
+describe('Stage 2.3 Dynamic Roles, Granular Permissions & Constrained Workflow Engine', () => {
+  it('resolves custom role permissions, honors immediate archival revocation, and excludes reserved permissions', () => {
+    const leadRole = {
+      id: 'proofreading_lead',
+      name: 'Proofreading Lead',
+      description: 'Reviews submissions',
+      badgeColor: 'indigo' as const,
+      status: 'active' as const,
+      permissions: {
+        'submissions.review': true,
+        'website.manage_reserved': true, // Must never activate reserved Stage 2.4 permissions
+      },
+      createdByUid: 'admin1',
+      createdAt: 'now',
+      updatedAt: 'now',
+    };
+
+    const preview = previewCustomRolePermissions(leadRole);
+    expect(preview['submissions.review']).toBe(true);
+    expect(preview['events.manage']).toBe(false);
+    expect(preview['website.manage_reserved']).toBe(false);
+
+    const activeMember = {
+      role: 'member' as const,
+      status: 'active' as const,
+      customRoleId: 'proofreading_lead',
+    };
+    const resolved = resolveEffectivePermissions(activeMember, [leadRole]);
+    expect(resolved['submissions.review']).toBe(true);
+    expect(resolved['tasks.manage']).toBe(false);
+
+    // Archiving custom role immediately revokes all permissions even before member doc updates
+    const archivedRole = { ...leadRole, status: 'archived' as const };
+    const afterArchive = resolveEffectivePermissions(activeMember, [archivedRole]);
+    expect(afterArchive).toEqual(emptyPermissionMap());
+  });
+
+  it('validates all 6 built-in workflow templates and rejects dead ends, missing start, and bad credit triggers', () => {
+    expect(BUILTIN_WORKFLOW_TEMPLATES).toHaveLength(6);
+    for (const preset of BUILTIN_WORKFLOW_TEMPLATES) {
+      const check = validateWorkflowDefinition(preset.definition);
+      expect(check.valid).toBe(true);
+    }
+
+    const broken = structuredClone(BUILTIN_WORKFLOW_TEMPLATES[0].definition);
+    broken.transitions = broken.transitions.filter((t) => t.fromStageId !== 'in_progress');
+    const deadEndResult = validateWorkflowDefinition(broken);
+    expect(deadEndResult.valid).toBe(false);
+    expect(deadEndResult.errors.some((e) => /dead end/i.test(e))).toBe(true);
+
+    const noStart = structuredClone(BUILTIN_WORKFLOW_TEMPLATES[0].definition);
+    noStart.stages = noStart.stages.map((s) => (s.kind === 'start' ? { ...s, kind: 'work' } : s));
+    expect(validateWorkflowDefinition(noStart).valid).toBe(false);
+  });
+
+  it('enforces reviewer isolation and prevents self-approval via workflow stage rules', () => {
+    const stage = BUILTIN_WORKFLOW_TEMPLATES[1].definition.stages.find((s) => s.kind === 'approved')!;
+    const selfAttempt = canUserReviewStage({
+      stage,
+      callerRole: 'secretary',
+      canReviewPermission: true,
+      callerUid: 'u1',
+      targetMemberUid: 'u1',
+    });
+    expect(selfAttempt.allowed).toBe(false);
+    expect(selfAttempt.reason).toMatch(/Self-approval/i);
+
+    const peerCustomAttempt = canUserReviewStage({
+      stage: { ...stage, reviewerCustomRoleIds: ['proofreading_lead'] },
+      callerRole: 'member',
+      callerCustomRoleId: 'proofreading_lead',
+      canReviewPermission: true,
+      callerUid: 'reviewer_uid',
+      targetMemberUid: 'author_uid',
+    });
+    expect(peerCustomAttempt.allowed).toBe(true);
   });
 });

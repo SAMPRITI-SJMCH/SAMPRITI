@@ -887,3 +887,254 @@ describe('6. Stage 2.2 Academic Sessions, Single Active Invariant, Rollover & Ar
     expect(archivedSnap.data()?.configVersionId).toBe('sampriti_v0001');
   });
 });
+
+describe('7. Stage 2.3 Dynamic Roles, Granular Permissions & Immediate Revocation', () => {
+  it('enforces custom role permissions directly in Firestore Rules, blocks escalation, and revokes privileges on archival', async () => {
+    const admin1Db = testEnv
+      .authenticatedContext('admin1', { email: 'official-society@example.org', email_verified: true })
+      .firestore();
+    const secDb = testEnv.authenticatedContext('sec1', { email: 'sec1@example.org', email_verified: true }).firestore();
+    const mem1Db = testEnv.authenticatedContext('mem1', { email: 'mem1@example.org', email_verified: true }).firestore();
+    const mem2Db = testEnv.authenticatedContext('mem2', { email: 'mem2@example.org', email_verified: true }).firestore();
+
+    // Non-Super-Admin cannot mint or modify role_definitions, and Super Admin cannot enable reserved Stage 2.4 permissions
+    await assertFails(
+      setDoc(doc(secDb, 'role_definitions', 'rogue_role'), {
+        id: 'rogue_role',
+        name: 'Rogue',
+        status: 'active',
+        permissions: { 'events.manage': true },
+      }),
+    );
+    await assertFails(
+      setDoc(doc(admin1Db, 'role_definitions', 'future_esc'), {
+        id: 'future_esc',
+        name: 'Future Esc',
+        status: 'active',
+        permissions: { 'website.manage_reserved': true },
+      }),
+    );
+
+    // Super Admin creates custom role granting ONLY submissions.review and assigns it to mem1
+    await assertSucceeds(
+      setDoc(doc(admin1Db, 'role_definitions', 'proofreading_lead'), {
+        id: 'proofreading_lead',
+        name: 'Proofreading Lead',
+        status: 'active',
+        permissions: { 'submissions.review': true, 'events.manage': false },
+      }),
+    );
+    await assertSucceeds(
+      updateDoc(doc(admin1Db, 'members', 'mem1'), {
+        customRoleId: 'proofreading_lead',
+        customRoleName: 'Proofreading Lead',
+      }),
+    );
+
+    // Member cannot self-assign or escalate their own customRoleId
+    await assertFails(
+      updateDoc(doc(mem2Db, 'members', 'mem2'), {
+        customRoleId: 'proofreading_lead',
+      }),
+    );
+
+    // Prepare peer submission by mem2 on task1 (mem2 and mem1 are both assigned)
+    await assertSucceeds(
+      setDoc(doc(mem2Db, 'task_submissions', 'sub_mem2'), {
+        taskId: 'task1',
+        memberUid: 'mem2',
+        status: 'submitted',
+        summary: 'Submitted proofed copy',
+      }),
+    );
+
+    // mem1 (Proofreading Lead) CANNOT create events because events.manage == false
+    await assertFails(
+      setDoc(doc(mem1Db, 'events', 'unauth_evt'), {
+        title: 'Unauthorized Event',
+        status: 'upcoming',
+      }),
+    );
+
+    // mem1 CAN review mem2's submission and award deterministic task_reward credit within cap
+    await assertSucceeds(
+      updateDoc(doc(mem1Db, 'task_submissions', 'sub_mem2'), {
+        status: 'approved',
+        reviewedByUid: 'mem1',
+        creditsAwarded: 20,
+      }),
+    );
+    await assertSucceeds(
+      setDoc(doc(mem1Db, 'credit_transactions', 'task_task1_mem2'), {
+        memberUid: 'mem2',
+        type: 'task_reward',
+        taskId: 'task1',
+        amount: 20,
+        issuedByUid: 'mem1',
+        issuedByRole: 'member',
+      }),
+    );
+
+    // Duplicate credit award for the same task & member is rejected by already-existing deterministic ID or cap rules
+    await assertFails(
+      setDoc(doc(mem1Db, 'credit_transactions', 'task_task1_mem2_dup'), {
+        memberUid: 'mem2',
+        type: 'task_reward',
+        taskId: 'task1',
+        amount: 20,
+        issuedByUid: 'mem1',
+        issuedByRole: 'member',
+      }),
+    );
+
+    // Prepare second submission by mem2 before role archival
+    await assertSucceeds(
+      setDoc(doc(mem2Db, 'task_submissions', 'sub_mem2_second'), {
+        taskId: 'task1',
+        memberUid: 'mem2',
+        status: 'submitted',
+        summary: 'Second submission',
+      }),
+    );
+
+    // Super Admin archives custom role => mem1 loses review privileges IMMEDIATELY even without editing mem1 doc
+    await assertSucceeds(
+      updateDoc(doc(admin1Db, 'role_definitions', 'proofreading_lead'), {
+        status: 'archived',
+      }),
+    );
+    await assertFails(
+      updateDoc(doc(mem1Db, 'task_submissions', 'sub_mem2_second'), {
+        status: 'approved',
+        reviewedByUid: 'mem1',
+        creditsAwarded: 10,
+      }),
+    );
+  });
+});
+
+describe('8. Stage 2.3 Immutable Workflow Versions, Task Binding & Archived Session Locks', () => {
+  it('enforces immutable workflow versions, blocks self-approval, prevents workflow swap, and locks archived session tasks', async () => {
+    const admin1Db = testEnv
+      .authenticatedContext('admin1', { email: 'official-society@example.org', email_verified: true })
+      .firestore();
+    const secDb = testEnv.authenticatedContext('sec1', { email: 'sec1@example.org', email_verified: true }).firestore();
+    const mem1Db = testEnv.authenticatedContext('mem1', { email: 'mem1@example.org', email_verified: true }).firestore();
+
+    // Super Admin publishes workflow_versions/journal_v0001 atomically with workflow_templates/journal
+    const wfBatch = writeBatch(admin1Db);
+    wfBatch.set(doc(admin1Db, 'workflow_templates', 'journal'), {
+      id: 'journal',
+      name: 'Journal Publication',
+      status: 'published',
+      latestVersionNumber: 1,
+      latestPublishedVersionId: 'journal_v0001',
+      draft: { name: 'Journal Publication' },
+    });
+    wfBatch.set(doc(admin1Db, 'workflow_versions', 'journal_v0001'), {
+      templateId: 'journal',
+      templateName: 'Journal Publication',
+      versionNumber: 1,
+      publishedByUid: 'admin1',
+      definition: { name: 'Journal Publication' },
+    });
+    await assertSucceeds(wfBatch.commit());
+
+    // Immutable workflow version cannot be altered or deleted
+    await assertFails(updateDoc(doc(admin1Db, 'workflow_versions', 'journal_v0001'), { changeSummary: 'tamper' }));
+    await assertFails(deleteDoc(doc(admin1Db, 'workflow_versions', 'journal_v0001')));
+
+    // Secretary CAN edit draft fields of workflow_templates, CANNOT change status or publish versions
+    await assertSucceeds(
+      updateDoc(doc(secDb, 'workflow_templates', 'journal'), {
+        name: 'Journal Publication Revised Draft',
+      }),
+    );
+    await assertFails(
+      updateDoc(doc(secDb, 'workflow_templates', 'journal'), {
+        latestPublishedVersionId: 'fake_v2',
+      }),
+    );
+
+    // Create task pinned to journal_v0001 inside active session '2026-2027'
+    await testEnv.withSecurityRulesDisabled(async (ctx) => {
+      await setDoc(doc(ctx.firestore(), 'academic_sessions', '2026-2027'), {
+        id: '2026-2027',
+        label: '2026–2027',
+        title: 'Active Term',
+        status: 'active',
+      });
+    });
+
+    await assertSucceeds(
+      setDoc(doc(admin1Db, 'tasks', 'wf_task_1'), {
+        title: 'Peer Review Manuscript',
+        assignedTo: ['mem1', 'sec1'],
+        creditValue: 25,
+        workflowTemplateId: 'journal',
+        workflowVersionId: 'journal_v0001',
+        workflowVersionNumber: 1,
+        sessionId: '2026-2027',
+        assigneeStates: {
+          mem1: { status: 'assigned', creditsAwarded: 0 },
+          sec1: { status: 'assigned', creditsAwarded: 0 },
+        },
+      }),
+    );
+
+    // Pinned workflowVersionId cannot be overwritten once bound on the task
+    await assertFails(
+      updateDoc(doc(admin1Db, 'tasks', 'wf_task_1'), {
+        workflowVersionId: 'other_v999',
+      }),
+    );
+
+    // Secretary CANNOT self-approve their own submission (reviewer isolation)
+    await assertSucceeds(
+      setDoc(doc(secDb, 'task_submissions', 'sub_sec1'), {
+        taskId: 'wf_task_1',
+        memberUid: 'sec1',
+        status: 'submitted',
+        summary: 'Secretary manuscript draft',
+      }),
+    );
+    await assertFails(
+      updateDoc(doc(secDb, 'task_submissions', 'sub_sec1'), {
+        status: 'approved',
+        reviewedByUid: 'sec1',
+        creditsAwarded: 25,
+      }),
+    );
+
+    // Once session '2026-2027' is archived, tasks and new submissions under it are strictly frozen
+    await testEnv.withSecurityRulesDisabled(async (ctx) => {
+      await setDoc(doc(ctx.firestore(), 'academic_sessions', '2026-2027'), {
+        id: '2026-2027',
+        label: '2026–2027',
+        title: 'Archived Term',
+        status: 'archived',
+        rollover: { status: 'completed', phase: 'completed' },
+      });
+    });
+
+    await assertFails(
+      updateDoc(doc(mem1Db, 'tasks', 'wf_task_1'), {
+        'assigneeStates.mem1.status': 'in_progress',
+        updatedAt: 'after-archive',
+      }),
+    );
+    await assertFails(
+      setDoc(doc(mem1Db, 'task_submissions', 'sub_after_archive'), {
+        taskId: 'wf_task_1',
+        memberUid: 'mem1',
+        status: 'submitted',
+        summary: 'Late submission to archived term',
+      }),
+    );
+    await assertFails(
+      updateDoc(doc(admin1Db, 'tasks', 'wf_task_1'), {
+        title: 'Retroactive Edit After Archive',
+      }),
+    );
+  });
+});

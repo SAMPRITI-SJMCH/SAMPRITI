@@ -25,9 +25,10 @@ export const EventsPage: React.FC = () => {
     scopedTasks: tasks,
     isViewingHistoricalSession,
     selectedSession,
+    hasPermission,
   } = usePortalData();
   const { config } = useConfiguration();
-  const canManage = effectiveRole === 'super_admin' || effectiveRole === 'secretary';
+  const canManage = hasPermission('events.manage');
   const enabledEventCategories = config.taxonomy.eventCategories
     .filter((c) => c.enabled)
     .sort((a, b) => a.sortOrder - b.sortOrder);

@@ -1,5 +1,33 @@
 export type UserRole = 'super_admin' | 'secretary' | 'member';
 
+export type PermissionKey =
+  | 'member_directory.manage'
+  | 'membership.approve'
+  | 'events.manage'
+  | 'tasks.manage'
+  | 'submissions.review'
+  | 'credits.award'
+  | 'announcements.manage'
+  | 'config.edit_draft'
+  | 'website.manage_reserved';
+
+export type RoleDefinitionStatus = 'active' | 'archived';
+
+export interface CustomRoleDefinition {
+  id: string;
+  name: string;
+  description: string;
+  badgeColor: 'navy' | 'beige' | 'emerald' | 'amber' | 'rose' | 'indigo';
+  defaultDesignation?: string;
+  status: RoleDefinitionStatus;
+  permissions: Partial<Record<PermissionKey, boolean>>;
+  createdByUid: string;
+  createdAt: string;
+  updatedAt: string;
+  archivedAt?: string;
+  archivedByUid?: string;
+}
+
 export type MemberStatus = 'active' | 'suspended';
 
 export type EnrollmentRequestStatus = 'pending' | 'approved' | 'rejected';
@@ -48,6 +76,9 @@ export interface MemberProfile {
   name: string;
   email: string;
   role: UserRole;
+  customRoleId?: string | null;
+  customRoleName?: string | null;
+  customRoleBadgeColor?: CustomRoleDefinition['badgeColor'] | null;
   designation: string;
   batchOrDepartment?: string;
   phone?: string;
@@ -67,6 +98,9 @@ export interface MemberInvite {
   email: string;
   name: string;
   role: UserRole;
+  customRoleId?: string | null;
+  customRoleName?: string | null;
+  customRoleBadgeColor?: CustomRoleDefinition['badgeColor'] | null;
   designation: string;
   batchOrDepartment?: string;
   invitedByUid: string;
@@ -140,6 +174,8 @@ export interface TaskHistoryEntry {
 export interface AssigneeProgress {
   uid: string;
   status: TaskWorkflowStatus;
+  currentStageId?: string;
+  currentStageLabel?: string;
   updatedAt: string;
   submittedAt?: string;
   reviewedAt?: string;
@@ -176,6 +212,11 @@ export interface SocietyTask {
   creditValue: number;
   attachments: AttachmentRef[];
   assigneeStates: Record<string, AssigneeProgress>;
+  workflowTemplateId?: string;
+  workflowTemplateName?: string;
+  workflowVersionId?: string;
+  workflowVersionNumber?: number;
+  workflowSnapshot?: WorkflowTemplateDefinition;
   sessionId?: string;
   sessionLabel?: string;
   carriedFromSessionId?: string;
@@ -198,6 +239,10 @@ export interface TaskSubmission {
   id: string;
   taskId: string;
   taskTitle: string;
+  workflowVersionId?: string;
+  stageId?: string;
+  stageLabel?: string;
+  checklistAcknowledged?: boolean;
   memberUid: string;
   memberName: string;
   teamName?: string;
@@ -290,7 +335,19 @@ export interface AuditLogEntry {
   actorEmail?: string;
   actorRole: UserRole;
   action: string;
-  targetType: 'member' | 'task' | 'submission' | 'event' | 'credit' | 'announcement' | 'settings' | 'enrollment' | 'config' | 'session';
+  targetType:
+    | 'member'
+    | 'task'
+    | 'submission'
+    | 'event'
+    | 'credit'
+    | 'announcement'
+    | 'settings'
+    | 'enrollment'
+    | 'config'
+    | 'session'
+    | 'role'
+    | 'workflow';
   targetId: string;
   details: Record<string, unknown>;
   createdAt: string;
@@ -490,6 +547,9 @@ export interface SessionOfficeBearerSnapshot {
   name: string;
   email: string;
   role: UserRole;
+  customRoleId?: string | null;
+  customRoleName?: string | null;
+  customRoleBadgeColor?: CustomRoleDefinition['badgeColor'] | null;
   designation: string;
 }
 
@@ -558,4 +618,103 @@ export interface ActiveSessionPointer {
   activatedAt: string;
   activatedByUid: string;
   updatedAt: string;
+}
+
+export type WorkflowStageKind =
+  | 'start'
+  | 'work'
+  | 'submission'
+  | 'review'
+  | 'revision'
+  | 'approved'
+  | 'rejected';
+
+export type WorkflowTransitionAction =
+  | 'start_work'
+  | 'submit_work'
+  | 'begin_review'
+  | 'request_revision'
+  | 'approve_and_complete'
+  | 'reject';
+
+export type WorkflowActorRule = 'assignee' | 'reviewer' | 'staff';
+
+export interface WorkflowStageConfig {
+  id: string;
+  label: string;
+  description?: string;
+  kind: WorkflowStageKind;
+  responsibleRole: 'assignee' | 'team_leader' | 'reviewer' | 'staff';
+  reviewerTiers: UserRole[];
+  reviewerCustomRoleIds?: string[];
+  allowSelfApproval: boolean;
+  awardCreditsOnEnter: boolean;
+  sortOrder: number;
+}
+
+export interface WorkflowTransitionConfig {
+  id: string;
+  fromStageId: string;
+  toStageId: string;
+  label: string;
+  actionType: WorkflowTransitionAction;
+  allowedActor: WorkflowActorRule;
+  requireNotes: boolean;
+}
+
+export interface WorkflowSubmissionRequirements {
+  requireSummary: boolean;
+  minSummaryLength: number;
+  requireAttachment: boolean;
+  allowedAttachmentTypes: Array<'pdf' | 'doc' | 'image' | 'text'>;
+  requireExternalLink: boolean;
+  checklistPrompt?: string;
+}
+
+export interface WorkflowCreditRule {
+  trigger: 'on_final_approval' | 'none';
+}
+
+export interface WorkflowTemplateDefinition {
+  name: string;
+  description: string;
+  category: string;
+  stages: WorkflowStageConfig[];
+  transitions: WorkflowTransitionConfig[];
+  submissionRequirements: WorkflowSubmissionRequirements;
+  creditRule: WorkflowCreditRule;
+}
+
+export type WorkflowTemplateStatus = 'draft' | 'published' | 'archived';
+
+export interface WorkflowTemplate {
+  id: string;
+  name: string;
+  description: string;
+  category: string;
+  status: WorkflowTemplateStatus;
+  draft: WorkflowTemplateDefinition;
+  latestVersionNumber: number;
+  latestPublishedVersionId?: string;
+  latestPublishedDefinition?: WorkflowTemplateDefinition;
+  createdByUid: string;
+  createdAt: string;
+  updatedAt: string;
+  publishedAt?: string;
+  publishedByUid?: string;
+  archivedAt?: string;
+  archivedByUid?: string;
+}
+
+export interface WorkflowVersion {
+  id: string;
+  templateId: string;
+  templateName: string;
+  versionNumber: number;
+  changeSummary: string;
+  definition: WorkflowTemplateDefinition;
+  publishedAt: string;
+  publishedByUid: string;
+  publishedByName: string;
+  rolledBackFromVersionId?: string;
 }

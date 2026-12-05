@@ -26,6 +26,18 @@ import {
   computeRolloverPreflight,
   computeSessionLeaderboard,
 } from '@/services/db/sessions.repo';
+import {
+  PERMISSION_CATALOG,
+  getBuiltinTierPermissions,
+  type EffectivePermissionMap,
+} from '@/config/permissionCatalog';
+import {
+  BUILTIN_WORKFLOW_TEMPLATES,
+  assertValidWorkflowDefinition,
+  canUserReviewStage,
+  getInitialStage,
+  resolveStageForTaskProgress,
+} from '@/config/defaultWorkflows';
 import { assertRoleStatusChangeAllowed } from '@/services/functions/governanceGuards';
 import type {
   AcademicSession,
@@ -34,11 +46,13 @@ import type {
   ConfigurationVersion,
   CreditPolicySettings,
   CreditTransaction,
+  CustomRoleDefinition,
   DraftPortalConfiguration,
   EventScheduleItem,
   EventStatus,
   MemberProfile,
   MemberStatus,
+  PermissionKey,
   PortalConfigSettings,
   PublishedPortalConfiguration,
   RolloverOngoingEventAction,
@@ -49,6 +63,8 @@ import type {
   TaskPriority,
   TaskWorkflowStatus,
   UserRole,
+  WorkflowTemplateDefinition,
+  WorkflowVersion,
 } from '@/types/domain';
 
 async function sha256Hex(input: string): Promise<string> {
@@ -74,6 +90,48 @@ async function getCallerRole(uid: string): Promise<UserRole> {
   const snap = await getDoc(doc(db, COLLECTIONS.MEMBERS, uid));
   if (!snap.exists()) return 'member';
   return (snap.data().role as UserRole) || 'member';
+}
+
+async function getCallerAuthContextSpark(uid: string): Promise<{
+  role: UserRole;
+  customRoleId: string | null;
+  permissions: EffectivePermissionMap;
+}> {
+  const { db } = getFirebaseClient();
+  const snap = await getDoc(doc(db, COLLECTIONS.MEMBERS, uid));
+  if (!snap.exists() || snap.data().status !== 'active') {
+    return {
+      role: 'member',
+      customRoleId: null,
+      permissions: getBuiltinTierPermissions('member'),
+    };
+  }
+  const data = snap.data();
+  const role = (data.role as UserRole) || 'member';
+  const customRoleId = data.customRoleId ? String(data.customRoleId) : null;
+  const permissions = getBuiltinTierPermissions(role);
+
+  if (customRoleId && role !== 'super_admin') {
+    const roleSnap = await getDoc(doc(db, COLLECTIONS.ROLE_DEFINITIONS, customRoleId)).catch(() => null);
+    if (roleSnap && roleSnap.exists() && roleSnap.data().status === 'active') {
+      const perms = (roleSnap.data().permissions || {}) as Record<string, unknown>;
+      for (const entry of PERMISSION_CATALOG) {
+        if (entry.implemented && perms[entry.key] === true) {
+          permissions[entry.key] = true;
+        }
+      }
+    }
+  }
+
+  return { role, customRoleId, permissions };
+}
+
+async function assertCallerPermissionSpark(uid: string, perm: PermissionKey, errorMsg?: string) {
+  const ctx = await getCallerAuthContextSpark(uid);
+  if (!ctx.permissions[perm]) {
+    throw new Error(errorMsg || `Permission "${perm}" is required for this action.`);
+  }
+  return ctx;
 }
 
 async function getEffectivePublishedConfigSpark(): Promise<PublishedPortalConfiguration> {
@@ -152,16 +210,18 @@ async function writeAudit(params: {
   actorRole: UserRole;
   action: string;
   targetType:
-    | 'member'
-    | 'task'
-    | 'submission'
-    | 'event'
-    | 'credit'
-    | 'announcement'
-    | 'settings'
-    | 'enrollment'
-    | 'config'
-    | 'session';
+  | 'member'
+  | 'task'
+  | 'submission'
+  | 'event'
+  | 'credit'
+  | 'announcement'
+  | 'settings'
+  | 'enrollment'
+  | 'config'
+  | 'session'
+  | 'role'
+  | 'workflow';
   targetId: string;
   details: Record<string, unknown>;
 }) {
@@ -375,17 +435,17 @@ export const sparkBackendApi = {
       const initialRole: UserRole = matchedRole || 'member';
       const displayName = String(
         (matchedInvite?.name && String(matchedInvite.name)) ||
-          payload.name?.trim() ||
-          user.displayName ||
-          (normalizedEmail ? normalizedEmail.split('@')[0] : 'SAMPRITI Member'),
+        payload.name?.trim() ||
+        user.displayName ||
+        (normalizedEmail ? normalizedEmail.split('@')[0] : 'SAMPRITI Member'),
       );
       const designation = String(
         (matchedInvite?.designation && String(matchedInvite.designation)) ||
-          (initialRole === 'super_admin'
-            ? 'Super Admin / Chief Editor'
-            : initialRole === 'secretary'
-              ? 'Society Secretary'
-              : 'Editorial Member'),
+        (initialRole === 'super_admin'
+          ? 'Super Admin / Chief Editor'
+          : initialRole === 'secretary'
+            ? 'Society Secretary'
+            : 'Editorial Member'),
       );
 
       await setDoc(memberRef, {
@@ -418,11 +478,11 @@ export const sparkBackendApi = {
           doc(db, COLLECTIONS.MEMBERS, user.uid, 'private', 'contact'),
           { phone: payload.phone.trim().slice(0, 32), updatedAt: now },
           { merge: true },
-        ).catch(() => {});
+        ).catch(() => { });
       }
 
       if (inviteRef && matchedInvite && !matchedInvite.claimedByUid) {
-        await updateDoc(inviteRef, { claimedByUid: user.uid, claimedAt: now }).catch(() => {});
+        await updateDoc(inviteRef, { claimedByUid: user.uid, claimedAt: now }).catch(() => { });
       }
 
       if (claimedBootstrap) {
@@ -431,7 +491,7 @@ export const sparkBackendApi = {
           bootstrapLocked: true,
           claimedAt: now,
           updatedAt: now,
-        }).catch(() => {});
+        }).catch(() => { });
       }
 
       await writeAudit({
@@ -462,7 +522,7 @@ export const sparkBackendApi = {
         updatedAt: now,
       });
       if (inviteRef && matchedInvite && !matchedInvite.claimedByUid) {
-        await updateDoc(inviteRef, { claimedByUid: user.uid, claimedAt: now }).catch(() => {});
+        await updateDoc(inviteRef, { claimedByUid: user.uid, claimedAt: now }).catch(() => { });
       }
       if (claimedBootstrap) {
         await updateDoc(bootstrapRef, {
@@ -470,7 +530,7 @@ export const sparkBackendApi = {
           bootstrapLocked: true,
           claimedAt: now,
           updatedAt: now,
-        }).catch(() => {});
+        }).catch(() => { });
       }
       await writeAudit({
         actorUid: user.uid,
@@ -555,13 +615,11 @@ export const sparkBackendApi = {
   }) {
     const user = getCallerIdentity();
     const { db } = getFirebaseClient();
-    const [callerRole, reviewerSnap] = await Promise.all([
-      getCallerRole(user.uid),
+    const [callerCtx, reviewerSnap] = await Promise.all([
+      assertCallerPermissionSpark(user.uid, 'membership.approve', 'Only staff or authorized reviewers can review access requests.'),
       getDoc(doc(db, COLLECTIONS.MEMBERS, user.uid)),
     ]);
-    if (callerRole !== 'super_admin' && callerRole !== 'secretary') {
-      throw new Error('Only staff can review enrollment requests.');
-    }
+    const callerRole = callerCtx.role;
     const reviewerName = reviewerSnap.exists() ? String(reviewerSnap.data().name) : user.email || 'Staff';
     const assignedRole: Extract<UserRole, 'secretary' | 'member'> =
       callerRole === 'super_admin' && payload.assignedRole === 'secretary' ? 'secretary' : 'member';
@@ -645,9 +703,17 @@ export const sparkBackendApi = {
   }) {
     const user = getCallerIdentity();
     const { db } = getFirebaseClient();
-    const callerRole = await getCallerRole(user.uid);
+    const callerCtx = await assertCallerPermissionSpark(
+      user.uid,
+      'member_directory.manage',
+      'Member Directory management permission is required to issue invites.',
+    );
+    const callerRole = callerCtx.role;
     if (payload.role === 'super_admin') {
       throw new Error('Super Admin role cannot be assigned via email invites; use verified two-step succession.');
+    }
+    if (callerRole !== 'super_admin' && payload.role === 'secretary') {
+      throw new Error('Only Super Admins may issue Secretary invitations.');
     }
     const email = payload.email.trim().toLowerCase();
 
@@ -738,15 +804,15 @@ export const sparkBackendApi = {
 
     const adminsSnap =
       currentRole === 'super_admin' &&
-      currentStatus === 'active' &&
-      (payload.role !== 'super_admin' || nextStatus === 'suspended')
+        currentStatus === 'active' &&
+        (payload.role !== 'super_admin' || nextStatus === 'suspended')
         ? await getDocs(
-            query(
-              collection(db, COLLECTIONS.MEMBERS),
-              where('role', '==', 'super_admin'),
-              where('status', '==', 'active'),
-            ),
-          )
+          query(
+            collection(db, COLLECTIONS.MEMBERS),
+            where('role', '==', 'super_admin'),
+            where('status', '==', 'active'),
+          ),
+        )
         : null;
 
     assertRoleStatusChangeAllowed({
@@ -771,7 +837,7 @@ export const sparkBackendApi = {
     await updateDoc(targetRef, updates);
     const targetEmail = String(targetSnap.data().email || '').trim().toLowerCase();
     if (targetEmail && payload.role === 'member' && currentRole !== 'member') {
-      await deleteDoc(doc(db, COLLECTIONS.MEMBER_INVITES, targetEmail)).catch(() => {});
+      await deleteDoc(doc(db, COLLECTIONS.MEMBER_INVITES, targetEmail)).catch(() => { });
     }
     await dispatchInAppNotifications({
       recipientUids: [payload.targetUid],
@@ -888,7 +954,7 @@ export const sparkBackendApi = {
       targetType: 'settings',
       targetId: 'succession',
       details: {},
-    }).catch(() => {});
+    }).catch(() => { });
     return { success: true };
   },
 
@@ -967,8 +1033,8 @@ export const sparkBackendApi = {
       ? String(outgoingSnap.data().email || '').trim().toLowerCase()
       : '';
     await Promise.all([
-      deleteDoc(doc(db, COLLECTIONS.MEMBER_INVITES, incomingEmail)).catch(() => {}),
-      outgoingEmail ? deleteDoc(doc(db, COLLECTIONS.MEMBER_INVITES, outgoingEmail)).catch(() => {}) : Promise.resolve(),
+      deleteDoc(doc(db, COLLECTIONS.MEMBER_INVITES, incomingEmail)).catch(() => { }),
+      outgoingEmail ? deleteDoc(doc(db, COLLECTIONS.MEMBER_INVITES, outgoingEmail)).catch(() => { }) : Promise.resolve(),
     ]);
 
     return { success: true, incomingUid: user.uid };
@@ -991,10 +1057,11 @@ export const sparkBackendApi = {
   }) {
     const user = getCallerIdentity();
     const { db } = getFirebaseClient();
-    const [callerRole, activeContext] = await Promise.all([
-      getCallerRole(user.uid),
+    const [callerCtx, activeContext] = await Promise.all([
+      assertCallerPermissionSpark(user.uid, 'events.manage', 'Event management permission required.'),
       getActiveSessionContextSpark(),
     ]);
+    const callerRole = callerCtx.role;
     const startMs = new Date(payload.startAt).getTime();
     const endMs = new Date(payload.endAt).getTime();
     if (Number.isNaN(startMs) || Number.isNaN(endMs) || endMs <= startMs) {
@@ -1035,13 +1102,13 @@ export const sparkBackendApi = {
         ...(payload.eventId
           ? {}
           : {
-              ...(activeContext.sessionId ? { sessionId: activeContext.sessionId } : {}),
-              ...(activeContext.sessionLabel ? { sessionLabel: activeContext.sessionLabel } : {}),
-              ...(activeContext.configVersionId ? { configVersionId: activeContext.configVersionId } : {}),
-              ...(activeContext.configVersionNumber ? { configVersionNumber: activeContext.configVersionNumber } : {}),
-              createdByUid: user.uid,
-              createdAt: nowIso,
-            }),
+            ...(activeContext.sessionId ? { sessionId: activeContext.sessionId } : {}),
+            ...(activeContext.sessionLabel ? { sessionLabel: activeContext.sessionLabel } : {}),
+            ...(activeContext.configVersionId ? { configVersionId: activeContext.configVersionId } : {}),
+            ...(activeContext.configVersionNumber ? { configVersionNumber: activeContext.configVersionNumber } : {}),
+            createdByUid: user.uid,
+            createdAt: nowIso,
+          }),
       },
       { merge: true },
     );
@@ -1093,7 +1160,11 @@ export const sparkBackendApi = {
   }) {
     const user = getCallerIdentity();
     const { db } = getFirebaseClient();
-    const callerRole = await getCallerRole(user.uid);
+    const callerCtx = await getCallerAuthContextSpark(user.uid);
+    if (!callerCtx.permissions['tasks.manage'] && !callerCtx.permissions['member_directory.manage']) {
+      throw new Error('Task management or directory management permission required to save teams.');
+    }
+    const callerRole = callerCtx.role;
     const leaderUid = payload.leaderUid?.trim() || '';
     const memberUids = Array.from(
       new Set([...(leaderUid ? [leaderUid] : []), ...payload.memberUids.filter(Boolean)]),
@@ -1165,24 +1236,24 @@ export const sparkBackendApi = {
     priority: TaskPriority;
     deadline: string;
     creditValue: number;
+    workflowVersionId?: string;
     attachments?: AttachmentRef[];
   }) {
     const user = getCallerIdentity();
     const { db } = getFirebaseClient();
-    const [callerRole, activeContext] = await Promise.all([
-      getCallerRole(user.uid),
+    const [callerCtx, activeContext, policy] = await Promise.all([
+      assertCallerPermissionSpark(user.uid, 'tasks.manage', 'Task management permission required.'),
       getActiveSessionContextSpark(),
+      getCreditPolicySpark(),
     ]);
+    const callerRole = callerCtx.role;
     if (!Number.isFinite(payload.creditValue) || payload.creditValue < 0 || payload.creditValue > 1000) {
       throw new Error('Credit value must be between 0 and 1000.');
     }
-    if (callerRole === 'secretary') {
-      const policy = await getCreditPolicySpark();
-      if (payload.creditValue > policy.secretaryMaxAwardPerAction) {
-        throw new Error(
-          `Secretaries can configure at most ${policy.secretaryMaxAwardPerAction} credits per task.`,
-        );
-      }
+    if (callerRole !== 'super_admin' && payload.creditValue > policy.secretaryMaxAwardPerAction) {
+      throw new Error(
+        `Configured credit limit is capped at ${policy.secretaryMaxAwardPerAction} credits per task for non-Super-Admin roles.`,
+      );
     }
     const ref = payload.taskId
       ? doc(db, COLLECTIONS.TASKS, payload.taskId)
@@ -1201,6 +1272,51 @@ export const sparkBackendApi = {
     const teamName = payload.teamName?.trim() || '';
 
     const existingData = existing && existing.exists() ? existing.data() : null;
+    if (existingData?.sessionId) {
+      const sesSnap = await getDoc(doc(db, COLLECTIONS.ACADEMIC_SESSIONS, String(existingData.sessionId)));
+      if (sesSnap.exists() && sesSnap.data().status === 'archived') {
+        throw new Error('Tasks belonging to an archived academic session cannot be edited.');
+      }
+    }
+
+    let workflowBinding: {
+      workflowTemplateId?: string;
+      workflowTemplateName?: string;
+      workflowVersionId?: string;
+      workflowVersionNumber?: number;
+      workflowSnapshot?: WorkflowTemplateDefinition;
+    } = {};
+    let initialStage: { id?: string; label?: string } = {};
+
+    if (existingData?.workflowVersionId) {
+      workflowBinding = {
+        workflowTemplateId: String(existingData.workflowTemplateId || ''),
+        workflowTemplateName: String(existingData.workflowTemplateName || ''),
+        workflowVersionId: String(existingData.workflowVersionId),
+        workflowVersionNumber: Number(existingData.workflowVersionNumber || 1),
+        workflowSnapshot: existingData.workflowSnapshot as WorkflowTemplateDefinition,
+      };
+      if (workflowBinding.workflowSnapshot) {
+        const st = getInitialStage(workflowBinding.workflowSnapshot);
+        initialStage = { id: st.id, label: st.label };
+      }
+    } else if (!existingData && payload.workflowVersionId) {
+      const wfSnap = await getDoc(doc(db, COLLECTIONS.WORKFLOW_VERSIONS, payload.workflowVersionId));
+      if (!wfSnap.exists()) {
+        throw new Error('Selected published workflow version does not exist.');
+      }
+      const wfVer = wfSnap.data() as WorkflowVersion;
+      workflowBinding = {
+        workflowTemplateId: wfVer.templateId,
+        workflowTemplateName: wfVer.templateName,
+        workflowVersionId: wfSnap.id,
+        workflowVersionNumber: wfVer.versionNumber,
+        workflowSnapshot: wfVer.definition,
+      };
+      const st = getInitialStage(wfVer.definition);
+      initialStage = { id: st.id, label: st.label };
+    }
+
     const previousAssigned: string[] = Array.isArray(existingData?.assignedTo)
       ? existingData!.assignedTo
       : [];
@@ -1216,9 +1332,17 @@ export const sparkBackendApi = {
         assigneeStates[uid] = {
           uid,
           status: 'assigned',
+          ...(initialStage.id ? { currentStageId: initialStage.id, currentStageLabel: initialStage.label } : {}),
           updatedAt: now,
           creditsAwarded: 0,
-          history: [{ status: 'assigned', actorUid: user.uid, note: 'Task assigned', timestamp: now }],
+          history: [
+            {
+              status: 'assigned',
+              actorUid: user.uid,
+              note: initialStage.label ? `Assigned (${initialStage.label})` : 'Task assigned',
+              timestamp: now,
+            },
+          ],
         };
       }
     }
@@ -1239,6 +1363,7 @@ export const sparkBackendApi = {
       creditValue: payload.creditValue,
       attachments: payload.attachments || [],
       assigneeStates,
+      ...(workflowBinding.workflowVersionId ? workflowBinding : {}),
       ...(existingData?.sessionId || activeContext.sessionId
         ? { sessionId: String(existingData?.sessionId || activeContext.sessionId) }
         : {}),
@@ -1327,15 +1452,39 @@ export const sparkBackendApi = {
     const taskRef = doc(db, COLLECTIONS.TASKS, payload.taskId);
     const snap = await getDoc(taskRef);
     if (!snap.exists()) throw new Error('Task not found.');
-    const state = (snap.data().assigneeStates || {})[user.uid];
+    const taskData = snap.data();
+    if (taskData.sessionId) {
+      const sesSnap = await getDoc(doc(db, COLLECTIONS.ACADEMIC_SESSIONS, String(taskData.sessionId)));
+      if (sesSnap.exists() && sesSnap.data().status === 'archived') {
+        throw new Error('Historical archived-session tasks cannot be modified.');
+      }
+    }
+    const state = (taskData.assigneeStates || {})[user.uid];
     if (!state) throw new Error('Not assigned to this task.');
+    if (state.status === 'approved' || state.status === 'rejected') {
+      throw new Error('Completed or finalized task assignments cannot change status.');
+    }
+
+    const wfSnapshot = taskData.workflowSnapshot as WorkflowTemplateDefinition | undefined;
+    const nextStage = resolveStageForTaskProgress(wfSnapshot, payload.status);
 
     const now = new Date().toISOString();
     const history = Array.isArray(state.history) ? [...state.history] : [];
-    history.push({ status: payload.status, actorUid: user.uid, note: payload.note || '', timestamp: now });
+    history.push({
+      status: payload.status,
+      actorUid: user.uid,
+      note: payload.note || (nextStage ? `Moved to ${nextStage.label}` : ''),
+      timestamp: now,
+    });
 
     await updateDoc(taskRef, {
       [`assigneeStates.${user.uid}.status`]: payload.status,
+      ...(nextStage
+        ? {
+          [`assigneeStates.${user.uid}.currentStageId`]: nextStage.id,
+          [`assigneeStates.${user.uid}.currentStageLabel`]: nextStage.label,
+        }
+        : {}),
       [`assigneeStates.${user.uid}.updatedAt`]: now,
       [`assigneeStates.${user.uid}.history`]: history,
       updatedAt: now,
@@ -1348,6 +1497,7 @@ export const sparkBackendApi = {
     summary: string;
     externalLinks?: string[];
     attachments: AttachmentRef[];
+    checklistAcknowledged?: boolean;
   }) {
     const user = getCallerIdentity();
     const { db } = getFirebaseClient();
@@ -1357,9 +1507,39 @@ export const sparkBackendApi = {
     ]);
     if (!taskSnap.exists()) throw new Error('Task not found.');
     const taskData = taskSnap.data();
+    if (taskData.sessionId) {
+      const sesSnap = await getDoc(doc(db, COLLECTIONS.ACADEMIC_SESSIONS, String(taskData.sessionId)));
+      if (sesSnap.exists() && sesSnap.data().status === 'archived') {
+        throw new Error('New submissions cannot be created against archived academic session tasks.');
+      }
+    }
     const state = (taskData.assigneeStates || {})[user.uid];
     if (!state) throw new Error('Not assigned to this task.');
+    if (state.status === 'approved' || state.status === 'rejected') {
+      throw new Error('This assignment is already finalized.');
+    }
 
+    const wfSnapshot = taskData.workflowSnapshot as WorkflowTemplateDefinition | undefined;
+    if (wfSnapshot) {
+      const reqs = wfSnapshot.submissionRequirements;
+      const trimmedSummary = payload.summary.trim();
+      if (reqs.requireSummary && trimmedSummary.length < (reqs.minSummaryLength || 0)) {
+        throw new Error(
+          `Workflow "${wfSnapshot.name}" requires a submission summary of at least ${reqs.minSummaryLength} characters.`,
+        );
+      }
+      if (reqs.requireAttachment && payload.attachments.length === 0) {
+        throw new Error(`Workflow "${wfSnapshot.name}" requires at least one uploaded file attachment.`);
+      }
+      if (reqs.requireExternalLink && (!payload.externalLinks || payload.externalLinks.length === 0)) {
+        throw new Error(`Workflow "${wfSnapshot.name}" requires at least one external reference link.`);
+      }
+      if (reqs.checklistPrompt && !payload.checklistAcknowledged) {
+        throw new Error('Please acknowledge the workflow submission checklist before submitting.');
+      }
+    }
+
+    const submitStage = resolveStageForTaskProgress(wfSnapshot, 'submitted');
     const memberName = memberSnap.exists() ? String(memberSnap.data().name) : user.email || 'Member';
     const now = new Date().toISOString();
     const subRef = doc(collection(db, COLLECTIONS.TASK_SUBMISSIONS));
@@ -1367,6 +1547,11 @@ export const sparkBackendApi = {
     await setDoc(subRef, {
       taskId: payload.taskId,
       taskTitle: String(taskData.title || ''),
+      ...(taskData.workflowVersionId ? { workflowVersionId: String(taskData.workflowVersionId) } : {}),
+      ...(submitStage ? { stageId: submitStage.id, stageLabel: submitStage.label } : {}),
+      ...(payload.checklistAcknowledged !== undefined
+        ? { checklistAcknowledged: Boolean(payload.checklistAcknowledged) }
+        : {}),
       memberUid: user.uid,
       memberName,
       teamName: taskData.teamName ? String(taskData.teamName) : '',
@@ -1384,12 +1569,18 @@ export const sparkBackendApi = {
       status: 'submitted',
       actorUid: user.uid,
       actorName: memberName,
-      note: 'Work submitted for review',
+      note: submitStage ? `Submitted (${submitStage.label})` : 'Work submitted for review',
       timestamp: now,
     });
 
     await updateDoc(taskSnap.ref, {
       [`assigneeStates.${user.uid}.status`]: 'submitted',
+      ...(submitStage
+        ? {
+          [`assigneeStates.${user.uid}.currentStageId`]: submitStage.id,
+          [`assigneeStates.${user.uid}.currentStageLabel`]: submitStage.label,
+        }
+        : {}),
       [`assigneeStates.${user.uid}.submittedAt`]: now,
       [`assigneeStates.${user.uid}.updatedAt`]: now,
       [`assigneeStates.${user.uid}.latestSubmissionId`]: subRef.id,
@@ -1419,12 +1610,13 @@ export const sparkBackendApi = {
   }) {
     const user = getCallerIdentity();
     const { db } = getFirebaseClient();
-    const [callerRole, reviewerSnap, creditPolicy, activeContext] = await Promise.all([
-      getCallerRole(user.uid),
+    const [callerCtx, reviewerSnap, creditPolicy, activeContext] = await Promise.all([
+      assertCallerPermissionSpark(user.uid, 'submissions.review', 'Submission review permission is required.'),
       getDoc(doc(db, COLLECTIONS.MEMBERS, user.uid)),
       getCreditPolicySpark(),
       getActiveSessionContextSpark(),
     ]);
+    const callerRole = callerCtx.role;
     const reviewerName = reviewerSnap.exists() ? String(reviewerSnap.data().name) : user.email || 'Reviewer';
     const submissionRef = doc(db, COLLECTIONS.TASK_SUBMISSIONS, payload.submissionId);
 
@@ -1437,14 +1629,36 @@ export const sparkBackendApi = {
       }
       const taskId = String(subData.taskId);
       const memberUid = String(subData.memberUid);
-      if (memberUid === user.uid) throw new Error('You cannot review your own submission.');
 
       const taskRef = doc(db, COLLECTIONS.TASKS, taskId);
       const taskSnap = await tx.get(taskRef);
       if (!taskSnap.exists()) throw new Error('Task not found.');
       const taskData = taskSnap.data();
+      if (taskData.sessionId) {
+        const sesSnap = await tx.get(doc(db, COLLECTIONS.ACADEMIC_SESSIONS, String(taskData.sessionId)));
+        if (sesSnap.exists() && sesSnap.data().status === 'archived') {
+          throw new Error('Historical archived-session submissions cannot be modified.');
+        }
+      }
       const state = (taskData.assigneeStates || {})[memberUid];
       if (!state) throw new Error('Assignee state missing.');
+
+      const wfSnapshot = taskData.workflowSnapshot as WorkflowTemplateDefinition | undefined;
+      const reviewStage = resolveStageForTaskProgress(wfSnapshot, payload.decision);
+      const reviewGate = canUserReviewStage({
+        stage: reviewStage || undefined,
+        callerRole,
+        callerCustomRoleId: callerCtx.customRoleId,
+        canReviewPermission: callerCtx.permissions['submissions.review'],
+        callerUid: user.uid,
+        targetMemberUid: memberUid,
+      });
+      if (!reviewGate.allowed) {
+        throw new Error(reviewGate.reason || 'You are not authorized to perform this review transition.');
+      }
+      if (memberUid === user.uid) {
+        throw new Error('You cannot review your own submission.');
+      }
 
       const now = new Date().toISOString();
       const history = Array.isArray(state.history) ? [...state.history] : [];
@@ -1452,14 +1666,21 @@ export const sparkBackendApi = {
         status: payload.decision,
         actorUid: user.uid,
         actorName: reviewerName,
-        note: payload.reviewNotes || `Marked as ${payload.decision}`,
+        note:
+          payload.reviewNotes ||
+          (reviewStage ? `Transitioned to ${reviewStage.label}` : `Marked as ${payload.decision}`),
         timestamp: now,
       });
 
       let creditsAwarded = 0;
       let transactionId: string | undefined;
 
-      if (payload.decision === 'approved') {
+      const shouldAwardCredits =
+        payload.decision === 'approved' &&
+        (!wfSnapshot ||
+          (wfSnapshot.creditRule.trigger !== 'none' && reviewStage?.awardCreditsOnEnter !== false));
+
+      if (shouldAwardCredits) {
         const deterministicTxId = `task_${taskId}_${memberUid}`;
         const txRef = doc(db, COLLECTIONS.CREDIT_TRANSACTIONS, deterministicTxId);
         const existingTx = await tx.get(txRef);
@@ -1473,9 +1694,9 @@ export const sparkBackendApi = {
         if (!Number.isFinite(creditsAwarded) || creditsAwarded < 0 || creditsAwarded > 1000) {
           throw new Error('Awarded credits must be between 0 and 1000.');
         }
-        if (callerRole === 'secretary' && creditsAwarded > creditPolicy.secretaryMaxAwardPerAction) {
+        if (callerRole !== 'super_admin' && creditsAwarded > creditPolicy.secretaryMaxAwardPerAction) {
           throw new Error(
-            `Secretaries cannot award more than ${creditPolicy.secretaryMaxAwardPerAction} credits per action.`,
+            `Award limit capped at ${creditPolicy.secretaryMaxAwardPerAction} credits per action for non-Super-Admin roles.`,
           );
         }
         transactionId = deterministicTxId;
@@ -1509,6 +1730,7 @@ export const sparkBackendApi = {
 
       tx.update(submissionRef, {
         status: payload.decision,
+        ...(reviewStage ? { stageId: reviewStage.id, stageLabel: reviewStage.label } : {}),
         reviewedByUid: user.uid,
         reviewedByName: reviewerName,
         reviewedAt: now,
@@ -1519,14 +1741,20 @@ export const sparkBackendApi = {
 
       tx.update(taskRef, {
         [`assigneeStates.${memberUid}.status`]: payload.decision,
+        ...(reviewStage
+          ? {
+            [`assigneeStates.${memberUid}.currentStageId`]: reviewStage.id,
+            [`assigneeStates.${memberUid}.currentStageLabel`]: reviewStage.label,
+          }
+          : {}),
         [`assigneeStates.${memberUid}.reviewedAt`]: now,
         [`assigneeStates.${memberUid}.updatedAt`]: now,
         [`assigneeStates.${memberUid}.history`]: history,
         ...(payload.decision === 'approved'
           ? {
-              [`assigneeStates.${memberUid}.creditsAwarded`]: creditsAwarded,
-              [`assigneeStates.${memberUid}.creditAwardedTxId`]: transactionId,
-            }
+            [`assigneeStates.${memberUid}.creditsAwarded`]: creditsAwarded,
+            [`assigneeStates.${memberUid}.creditAwardedTxId`]: transactionId,
+          }
           : {}),
         updatedAt: now,
       });
@@ -1566,22 +1794,23 @@ export const sparkBackendApi = {
   }) {
     const user = getCallerIdentity();
     const { db } = getFirebaseClient();
-    const [callerRole, activeContext] = await Promise.all([
-      getCallerRole(user.uid),
+    const [callerCtx, activeContext, policy] = await Promise.all([
+      assertCallerPermissionSpark(user.uid, 'credits.award', 'Credit award permission is required.'),
       getActiveSessionContextSpark(),
+      getCreditPolicySpark(),
     ]);
+    const callerRole = callerCtx.role;
     if (!Number.isFinite(payload.amount) || payload.amount === 0) {
       throw new Error('Credit amount must be non-zero.');
     }
     const signedAmount = payload.type === 'admin_deduction' ? -Math.abs(payload.amount) : Math.abs(payload.amount);
-    if (callerRole === 'secretary') {
+    if (callerRole !== 'super_admin') {
       if (payload.type === 'admin_deduction') {
         throw new Error('Only Super Admins can deduct member credits.');
       }
-      const policy = await getCreditPolicySpark();
       if (Math.abs(signedAmount) > policy.secretaryMaxAwardPerAction) {
         throw new Error(
-          `Secretaries can award up to ${policy.secretaryMaxAwardPerAction} credits per adjustment.`,
+          `Credit awards are capped at ${policy.secretaryMaxAwardPerAction} credits per adjustment for non-Super-Admin roles.`,
         );
       }
     }
@@ -1637,11 +1866,12 @@ export const sparkBackendApi = {
   }) {
     const user = getCallerIdentity();
     const { db } = getFirebaseClient();
-    const [callerRole, authorSnap, activeContext] = await Promise.all([
-      getCallerRole(user.uid),
+    const [callerCtx, authorSnap, activeContext] = await Promise.all([
+      assertCallerPermissionSpark(user.uid, 'announcements.manage', 'Announcement permission is required.'),
       getDoc(doc(db, COLLECTIONS.MEMBERS, user.uid)),
       getActiveSessionContextSpark(),
     ]);
+    const callerRole = callerCtx.role;
     const authorName = authorSnap.exists() ? String(authorSnap.data().name) : user.email || 'Staff';
     const ref = payload.announcementId
       ? doc(db, COLLECTIONS.ANNOUNCEMENTS, payload.announcementId)
@@ -1662,13 +1892,13 @@ export const sparkBackendApi = {
         ...(payload.announcementId
           ? {}
           : {
-              ...(activeContext.sessionId ? { sessionId: activeContext.sessionId } : {}),
-              ...(activeContext.sessionLabel ? { sessionLabel: activeContext.sessionLabel } : {}),
-              ...(activeContext.configVersionId ? { configVersionId: activeContext.configVersionId } : {}),
-              ...(activeContext.configVersionNumber
-                ? { configVersionNumber: activeContext.configVersionNumber }
-                : {}),
-            }),
+            ...(activeContext.sessionId ? { sessionId: activeContext.sessionId } : {}),
+            ...(activeContext.sessionLabel ? { sessionLabel: activeContext.sessionLabel } : {}),
+            ...(activeContext.configVersionId ? { configVersionId: activeContext.configVersionId } : {}),
+            ...(activeContext.configVersionNumber
+              ? { configVersionNumber: activeContext.configVersionNumber }
+              : {}),
+          }),
         publishedAt: now,
         updatedAt: now,
       },
@@ -1754,13 +1984,11 @@ export const sparkBackendApi = {
   }): Promise<{ draftRevision: number }> {
     const user = getCallerIdentity();
     const { db } = getFirebaseClient();
-    const [callerRole, callerSnap] = await Promise.all([
-      getCallerRole(user.uid),
+    const [callerCtx, callerSnap] = await Promise.all([
+      assertCallerPermissionSpark(user.uid, 'config.edit_draft', 'Draft editing permission is required.'),
       getDoc(doc(db, COLLECTIONS.MEMBERS, user.uid)),
     ]);
-    if (callerRole !== 'super_admin' && callerRole !== 'secretary') {
-      throw new Error('Only staff can save configuration drafts.');
-    }
+    const callerRole = callerCtx.role;
 
     const callerName = callerSnap.exists() ? String(callerSnap.data().name || '') : user.email || 'Staff';
     const draftRef = doc(db, COLLECTIONS.CONFIG_DRAFTS, SAMPRITI_SOCIETY_ID);
@@ -1785,17 +2013,17 @@ export const sparkBackendApi = {
           lastEditedByName: callerName,
           lastEditedAt: now,
           dirtySections: payload.dirtySections || payload.draft.dirtySections || ['updated'],
-          ...(callerRole === 'secretary'
+          ...(callerRole !== 'super_admin'
             ? {
-                session: baseData.session,
-                rolesAndPermissions: baseData.rolesAndPermissions,
-                workflowAndCredits: {
-                  ...payload.draft.workflowAndCredits,
-                  secretaryMaxAwardPerAction: baseData.workflowAndCredits.secretaryMaxAwardPerAction,
-                  maxAttachmentSizeMb: baseData.workflowAndCredits.maxAttachmentSizeMb,
-                  maxAvatarSizeMb: baseData.workflowAndCredits.maxAvatarSizeMb,
-                },
-              }
+              session: baseData.session,
+              rolesAndPermissions: baseData.rolesAndPermissions,
+              workflowAndCredits: {
+                ...payload.draft.workflowAndCredits,
+                secretaryMaxAwardPerAction: baseData.workflowAndCredits.secretaryMaxAwardPerAction,
+                maxAttachmentSizeMb: baseData.workflowAndCredits.maxAttachmentSizeMb,
+                maxAvatarSizeMb: baseData.workflowAndCredits.maxAvatarSizeMb,
+              },
+            }
             : {}),
         };
         tx.set(draftRef, nextDraft);
@@ -2412,5 +2640,530 @@ export const sparkBackendApi = {
       carriedForwardCount: carriedTaskIds.length,
       completedEventsCount: updatedEventIds.length,
     };
+  },
+
+  async saveCustomRoleDefinition(payload: {
+    id: string;
+    name: string;
+    description: string;
+    badgeColor: CustomRoleDefinition['badgeColor'];
+    defaultDesignation?: string;
+    permissions: Partial<Record<PermissionKey, boolean>>;
+  }): Promise<{ roleId: string }> {
+    const user = getCallerIdentity();
+    const { db } = getFirebaseClient();
+    const callerRole = await getCallerRole(user.uid);
+    if (callerRole !== 'super_admin') {
+      throw new Error('Only Super Admins can create or edit custom role definitions.');
+    }
+
+    const cleanId = payload.id
+      .trim()
+      .toLowerCase()
+      .replace(/[^a-z0-9_-]/g, '_')
+      .replace(/_+/g, '_');
+    if (cleanId.length < 2) {
+      throw new Error('Role ID must contain at least 2 characters.');
+    }
+    const name = payload.name.trim().slice(0, 80);
+    if (name.length < 2) {
+      throw new Error('Role name is required.');
+    }
+
+    const safePerms: Partial<Record<PermissionKey, boolean>> = {};
+    for (const entry of PERMISSION_CATALOG) {
+      if (entry.implemented && payload.permissions[entry.key] === true) {
+        safePerms[entry.key] = true;
+      }
+    }
+
+    const roleRef = doc(db, COLLECTIONS.ROLE_DEFINITIONS, cleanId);
+    const existing = await getDoc(roleRef);
+    const now = new Date().toISOString();
+
+    const docData: CustomRoleDefinition = {
+      id: cleanId,
+      name,
+      description: payload.description.trim().slice(0, 400),
+      badgeColor: payload.badgeColor || 'indigo',
+      defaultDesignation: payload.defaultDesignation?.trim().slice(0, 120) || '',
+      status: 'active',
+      permissions: safePerms,
+      createdByUid: existing.exists() ? String(existing.data().createdByUid || user.uid) : user.uid,
+      createdAt: existing.exists() ? String(existing.data().createdAt || now) : now,
+      updatedAt: now,
+    };
+
+    await setDoc(roleRef, docData);
+
+    const assigneesSnap = await getDocs(
+      query(collection(db, COLLECTIONS.MEMBERS), where('customRoleId', '==', cleanId)),
+    );
+    if (!assigneesSnap.empty) {
+      const batch = writeBatch(db);
+      assigneesSnap.docs.forEach((mDoc) => {
+        batch.update(mDoc.ref, {
+          customRoleName: name,
+          customRoleBadgeColor: docData.badgeColor,
+          updatedAt: now,
+        });
+      });
+      await batch.commit();
+    }
+
+    await writeAudit({
+      actorUid: user.uid,
+      actorEmail: user.email,
+      actorRole: callerRole,
+      action: existing.exists() ? 'role.updated' : 'role.created',
+      targetType: 'role',
+      targetId: cleanId,
+      details: { name, permissions: safePerms, updatedAssignees: assigneesSnap.size },
+    });
+
+    return { roleId: cleanId };
+  },
+
+  async archiveCustomRoleDefinition(payload: { roleId: string }): Promise<{ clearedMembers: number }> {
+    const user = getCallerIdentity();
+    const { db } = getFirebaseClient();
+    const callerRole = await getCallerRole(user.uid);
+    if (callerRole !== 'super_admin') {
+      throw new Error('Only Super Admins can archive custom roles.');
+    }
+
+    const roleRef = doc(db, COLLECTIONS.ROLE_DEFINITIONS, payload.roleId);
+    const roleSnap = await getDoc(roleRef);
+    if (!roleSnap.exists()) {
+      throw new Error('Custom role definition not found.');
+    }
+
+    const now = new Date().toISOString();
+    const assigneesSnap = await getDocs(
+      query(collection(db, COLLECTIONS.MEMBERS), where('customRoleId', '==', payload.roleId)),
+    );
+
+    const batch = writeBatch(db);
+    batch.update(roleRef, {
+      status: 'archived',
+      archivedAt: now,
+      archivedByUid: user.uid,
+      updatedAt: now,
+    });
+    assigneesSnap.docs.forEach((mDoc) => {
+      batch.update(mDoc.ref, {
+        customRoleId: null,
+        customRoleName: null,
+        customRoleBadgeColor: null,
+        updatedAt: now,
+      });
+    });
+    await batch.commit();
+
+    await writeAudit({
+      actorUid: user.uid,
+      actorEmail: user.email,
+      actorRole: callerRole,
+      action: 'role.archived',
+      targetType: 'role',
+      targetId: payload.roleId,
+      details: { roleName: String(roleSnap.data().name || payload.roleId), clearedMembers: assigneesSnap.size },
+    });
+
+    return { clearedMembers: assigneesSnap.size };
+  },
+
+  async assignCustomRoleToMember(payload: {
+    targetUid: string;
+    customRoleId: string | null;
+    updateDesignation?: boolean;
+  }): Promise<{ success: boolean }> {
+    const user = getCallerIdentity();
+    const { db } = getFirebaseClient();
+    const callerRole = await getCallerRole(user.uid);
+    if (callerRole !== 'super_admin') {
+      throw new Error('Only Super Admins can assign or revoke custom society roles.');
+    }
+
+    const targetRef = doc(db, COLLECTIONS.MEMBERS, payload.targetUid);
+    const targetSnap = await getDoc(targetRef);
+    if (!targetSnap.exists()) {
+      throw new Error('Member profile not found.');
+    }
+
+    const now = new Date().toISOString();
+    let customRoleName: string | null = null;
+    let customRoleBadgeColor: CustomRoleDefinition['badgeColor'] | null = null;
+    let nextDesignation = String(targetSnap.data().designation || '');
+
+    if (payload.customRoleId) {
+      const roleSnap = await getDoc(doc(db, COLLECTIONS.ROLE_DEFINITIONS, payload.customRoleId));
+      if (!roleSnap.exists()) {
+        throw new Error('Custom role definition does not exist.');
+      }
+      const rData = roleSnap.data() as CustomRoleDefinition;
+      if (rData.status !== 'active') {
+        throw new Error('Archived custom roles cannot be assigned.');
+      }
+      customRoleName = rData.name;
+      customRoleBadgeColor = rData.badgeColor;
+      if (payload.updateDesignation && rData.defaultDesignation) {
+        nextDesignation = rData.defaultDesignation;
+      }
+    }
+
+    await updateDoc(targetRef, {
+      customRoleId: payload.customRoleId || null,
+      customRoleName,
+      customRoleBadgeColor,
+      ...(payload.updateDesignation ? { designation: nextDesignation } : {}),
+      updatedAt: now,
+    });
+
+    await writeAudit({
+      actorUid: user.uid,
+      actorEmail: user.email,
+      actorRole: callerRole,
+      action: payload.customRoleId ? 'role.member_assigned' : 'role.member_revoked',
+      targetType: 'member',
+      targetId: payload.targetUid,
+      details: { customRoleId: payload.customRoleId, customRoleName },
+    });
+
+    return { success: true };
+  },
+
+  async initializeDefaultWorkflowTemplates(): Promise<{ seededCount: number }> {
+    const user = getCallerIdentity();
+    const { db } = getFirebaseClient();
+    const [callerRole, callerSnap] = await Promise.all([
+      getCallerRole(user.uid),
+      getDoc(doc(db, COLLECTIONS.MEMBERS, user.uid)),
+    ]);
+    if (callerRole !== 'super_admin') {
+      throw new Error('Only Super Admins can initialize default workflow templates.');
+    }
+
+    const publisherName = callerSnap.exists() ? String(callerSnap.data().name || '') : user.email || 'Super Admin';
+    const existingSnap = await getDocs(collection(db, COLLECTIONS.WORKFLOW_TEMPLATES));
+    const existingIds = new Set(existingSnap.docs.map((d) => d.id));
+    const now = new Date().toISOString();
+
+    const batch = writeBatch(db);
+    let seededCount = 0;
+
+    for (const item of BUILTIN_WORKFLOW_TEMPLATES) {
+      if (existingIds.has(item.id)) continue;
+      const versionId = `${item.id}_v0001`;
+      batch.set(doc(db, COLLECTIONS.WORKFLOW_VERSIONS, versionId), {
+        templateId: item.id,
+        templateName: item.definition.name,
+        versionNumber: 1,
+        changeSummary: 'Initial built-in workflow template',
+        definition: item.definition,
+        publishedAt: now,
+        publishedByUid: user.uid,
+        publishedByName: publisherName,
+      });
+      batch.set(doc(db, COLLECTIONS.WORKFLOW_TEMPLATES, item.id), {
+        id: item.id,
+        name: item.definition.name,
+        description: item.definition.description,
+        category: item.definition.category,
+        status: 'published',
+        draft: item.definition,
+        latestVersionNumber: 1,
+        latestPublishedVersionId: versionId,
+        latestPublishedDefinition: item.definition,
+        createdByUid: user.uid,
+        createdAt: now,
+        updatedAt: now,
+        publishedAt: now,
+        publishedByUid: user.uid,
+      });
+      seededCount += 1;
+    }
+
+    if (seededCount > 0) {
+      await batch.commit();
+      await writeAudit({
+        actorUid: user.uid,
+        actorEmail: user.email,
+        actorRole: callerRole,
+        action: 'workflow.defaults_initialized',
+        targetType: 'workflow',
+        targetId: 'builtins',
+        details: { seededCount },
+      });
+    }
+
+    return { seededCount };
+  },
+
+  async saveWorkflowTemplateDraft(payload: {
+    templateId: string;
+    definition: WorkflowTemplateDefinition;
+  }): Promise<{ templateId: string }> {
+    const user = getCallerIdentity();
+    const { db } = getFirebaseClient();
+    const callerCtx = await assertCallerPermissionSpark(
+      user.uid,
+      'config.edit_draft',
+      'Draft editing permission is required to save workflow templates.',
+    );
+    const callerRole = callerCtx.role;
+
+    const cleanId = payload.templateId
+      .trim()
+      .toLowerCase()
+      .replace(/[^a-z0-9_-]/g, '_')
+      .replace(/_+/g, '_');
+    if (cleanId.length < 2) {
+      throw new Error('Template ID must contain at least 2 characters.');
+    }
+
+    assertValidWorkflowDefinition(payload.definition);
+
+    const ref = doc(db, COLLECTIONS.WORKFLOW_TEMPLATES, cleanId);
+    const existing = await getDoc(ref);
+    const now = new Date().toISOString();
+
+    if (!existing.exists()) {
+      if (callerRole !== 'super_admin') {
+        throw new Error('Only Super Admins may initialize brand-new workflow templates.');
+      }
+      await setDoc(ref, {
+        id: cleanId,
+        name: payload.definition.name.trim(),
+        description: payload.definition.description.trim(),
+        category: payload.definition.category.trim(),
+        status: 'draft',
+        draft: payload.definition,
+        latestVersionNumber: 0,
+        createdByUid: user.uid,
+        createdAt: now,
+        updatedAt: now,
+      });
+    } else {
+      if (existing.data().status === 'archived') {
+        throw new Error('Archived workflow templates cannot be edited. Duplicate it to a new template instead.');
+      }
+      await updateDoc(ref, {
+        name: payload.definition.name.trim(),
+        description: payload.definition.description.trim(),
+        category: payload.definition.category.trim(),
+        draft: payload.definition,
+        updatedAt: now,
+      });
+    }
+
+    await writeAudit({
+      actorUid: user.uid,
+      actorEmail: user.email,
+      actorRole: callerRole,
+      action: 'workflow.draft_saved',
+      targetType: 'workflow',
+      targetId: cleanId,
+      details: { name: payload.definition.name, stageCount: payload.definition.stages.length },
+    });
+
+    return { templateId: cleanId };
+  },
+
+  async publishWorkflowTemplate(payload: {
+    templateId: string;
+    definition: WorkflowTemplateDefinition;
+    changeSummary?: string;
+  }): Promise<{ versionId: string; versionNumber: number }> {
+    const user = getCallerIdentity();
+    const { db } = getFirebaseClient();
+    const [callerRole, callerSnap] = await Promise.all([
+      getCallerRole(user.uid),
+      getDoc(doc(db, COLLECTIONS.MEMBERS, user.uid)),
+    ]);
+    if (callerRole !== 'super_admin') {
+      throw new Error('Only Super Admins can publish workflow template versions.');
+    }
+
+    assertValidWorkflowDefinition(payload.definition);
+
+    const cleanId = payload.templateId
+      .trim()
+      .toLowerCase()
+      .replace(/[^a-z0-9_-]/g, '_')
+      .replace(/_+/g, '_');
+    const templateRef = doc(db, COLLECTIONS.WORKFLOW_TEMPLATES, cleanId);
+    const templateSnap = await getDoc(templateRef);
+    const publisherName = callerSnap.exists() ? String(callerSnap.data().name || '') : user.email || 'Super Admin';
+    const currentVersion = templateSnap.exists() ? Number(templateSnap.data().latestVersionNumber || 0) : 0;
+    const nextVersion = currentVersion + 1;
+    const versionId = `${cleanId}_v${String(nextVersion).padStart(4, '0')}`;
+    const now = new Date().toISOString();
+
+    const batch = writeBatch(db);
+    batch.set(doc(db, COLLECTIONS.WORKFLOW_VERSIONS, versionId), {
+      templateId: cleanId,
+      templateName: payload.definition.name.trim(),
+      versionNumber: nextVersion,
+      changeSummary: payload.changeSummary?.trim().slice(0, 240) || `Published v${nextVersion}`,
+      definition: payload.definition,
+      publishedAt: now,
+      publishedByUid: user.uid,
+      publishedByName: publisherName,
+    });
+
+    if (templateSnap.exists()) {
+      batch.update(templateRef, {
+        name: payload.definition.name.trim(),
+        description: payload.definition.description.trim(),
+        category: payload.definition.category.trim(),
+        status: 'published',
+        draft: payload.definition,
+        latestVersionNumber: nextVersion,
+        latestPublishedVersionId: versionId,
+        latestPublishedDefinition: payload.definition,
+        publishedAt: now,
+        publishedByUid: user.uid,
+        updatedAt: now,
+      });
+    } else {
+      batch.set(templateRef, {
+        id: cleanId,
+        name: payload.definition.name.trim(),
+        description: payload.definition.description.trim(),
+        category: payload.definition.category.trim(),
+        status: 'published',
+        draft: payload.definition,
+        latestVersionNumber: nextVersion,
+        latestPublishedVersionId: versionId,
+        latestPublishedDefinition: payload.definition,
+        createdByUid: user.uid,
+        createdAt: now,
+        updatedAt: now,
+        publishedAt: now,
+        publishedByUid: user.uid,
+      });
+    }
+
+    await batch.commit();
+
+    await writeAudit({
+      actorUid: user.uid,
+      actorEmail: user.email,
+      actorRole: callerRole,
+      action: 'workflow.published',
+      targetType: 'workflow',
+      targetId: versionId,
+      details: { templateId: cleanId, versionNumber: nextVersion, name: payload.definition.name },
+    });
+
+    return { versionId, versionNumber: nextVersion };
+  },
+
+  async rollbackWorkflowTemplate(payload: {
+    targetVersionId: string;
+  }): Promise<{ versionId: string; versionNumber: number }> {
+    const user = getCallerIdentity();
+    const { db } = getFirebaseClient();
+    const [callerRole, callerSnap] = await Promise.all([
+      getCallerRole(user.uid),
+      getDoc(doc(db, COLLECTIONS.MEMBERS, user.uid)),
+    ]);
+    if (callerRole !== 'super_admin') {
+      throw new Error('Only Super Admins can roll back workflow versions.');
+    }
+
+    const verSnap = await getDoc(doc(db, COLLECTIONS.WORKFLOW_VERSIONS, payload.targetVersionId));
+    if (!verSnap.exists()) {
+      throw new Error('Workflow version not found.');
+    }
+    const targetVer = verSnap.data() as Omit<WorkflowVersion, 'id'>;
+    assertValidWorkflowDefinition(targetVer.definition);
+
+    const templateRef = doc(db, COLLECTIONS.WORKFLOW_TEMPLATES, targetVer.templateId);
+    const templateSnap = await getDoc(templateRef);
+    const currentVersion = templateSnap.exists() ? Number(templateSnap.data().latestVersionNumber || 0) : targetVer.versionNumber;
+    const nextVersion = currentVersion + 1;
+    const newVersionId = `${targetVer.templateId}_v${String(nextVersion).padStart(4, '0')}`;
+    const publisherName = callerSnap.exists() ? String(callerSnap.data().name || '') : user.email || 'Super Admin';
+    const now = new Date().toISOString();
+
+    const batch = writeBatch(db);
+    batch.set(doc(db, COLLECTIONS.WORKFLOW_VERSIONS, newVersionId), {
+      templateId: targetVer.templateId,
+      templateName: targetVer.definition.name,
+      versionNumber: nextVersion,
+      changeSummary: `Rolled back to v${targetVer.versionNumber} (${targetVer.changeSummary})`,
+      definition: targetVer.definition,
+      rolledBackFromVersionId: payload.targetVersionId,
+      publishedAt: now,
+      publishedByUid: user.uid,
+      publishedByName: publisherName,
+    });
+    batch.update(templateRef, {
+      name: targetVer.definition.name,
+      description: targetVer.definition.description,
+      category: targetVer.definition.category,
+      status: 'published',
+      draft: targetVer.definition,
+      latestVersionNumber: nextVersion,
+      latestPublishedVersionId: newVersionId,
+      latestPublishedDefinition: targetVer.definition,
+      publishedAt: now,
+      publishedByUid: user.uid,
+      updatedAt: now,
+    });
+    await batch.commit();
+
+    await writeAudit({
+      actorUid: user.uid,
+      actorEmail: user.email,
+      actorRole: callerRole,
+      action: 'workflow.rolled_back',
+      targetType: 'workflow',
+      targetId: newVersionId,
+      details: {
+        templateId: targetVer.templateId,
+        targetVersionNumber: targetVer.versionNumber,
+        newVersionNumber: nextVersion,
+      },
+    });
+
+    return { versionId: newVersionId, versionNumber: nextVersion };
+  },
+
+  async archiveWorkflowTemplate(payload: { templateId: string }): Promise<{ success: boolean }> {
+    const user = getCallerIdentity();
+    const { db } = getFirebaseClient();
+    const callerRole = await getCallerRole(user.uid);
+    if (callerRole !== 'super_admin') {
+      throw new Error('Only Super Admins can archive workflow templates.');
+    }
+
+    const templateRef = doc(db, COLLECTIONS.WORKFLOW_TEMPLATES, payload.templateId);
+    const snap = await getDoc(templateRef);
+    if (!snap.exists()) {
+      throw new Error('Workflow template not found.');
+    }
+
+    const now = new Date().toISOString();
+    await updateDoc(templateRef, {
+      status: 'archived',
+      archivedAt: now,
+      archivedByUid: user.uid,
+      updatedAt: now,
+    });
+
+    await writeAudit({
+      actorUid: user.uid,
+      actorEmail: user.email,
+      actorRole: callerRole,
+      action: 'workflow.archived',
+      targetType: 'workflow',
+      targetId: payload.templateId,
+      details: { name: String(snap.data().name || payload.templateId) },
+    });
+
+    return { success: true };
   },
 };

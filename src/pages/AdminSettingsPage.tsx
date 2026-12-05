@@ -36,6 +36,8 @@ import { TaxonomyConfigTab } from '@/components/admin/TaxonomyConfigTab';
 import { PolicyLeaderboardTab } from '@/components/admin/PolicyLeaderboardTab';
 import { VersionHistoryTab } from '@/components/admin/VersionHistoryTab';
 import { AcademicSessionsTab } from '@/components/admin/AcademicSessionsTab';
+import { RolePermissionDesigner } from '@/components/admin/RolePermissionDesigner';
+import { WorkflowDesignerTab } from '@/components/admin/WorkflowDesignerTab';
 import { ConfirmActionModal } from '@/components/admin/ConfirmActionModal';
 import type { ConfigurationVersion, DraftPortalConfiguration } from '@/types/domain';
 
@@ -48,8 +50,6 @@ type StudioSection =
   | 'workflows'
   | 'website'
   | 'system';
-
-const EDITABLE_CONFIG_SECTIONS = new Set<StudioSection>(['branding', 'events', 'workflows']);
 
 const STUDIO_NAV_ITEMS: Array<{
   id: StudioSection;
@@ -130,6 +130,10 @@ export const AdminSettingsPage: React.FC = () => {
   } = useConfiguration();
   const {
     members,
+    roleDefinitions,
+    hasPermission,
+    workflowTemplates,
+    workflowVersions,
     enrollmentRequests,
     auditLogs,
     bootstrapInfo,
@@ -142,7 +146,11 @@ export const AdminSettingsPage: React.FC = () => {
   const location = useLocation();
 
   const isSuperAdmin = effectiveRole === 'super_admin';
-  const isStaff = isSuperAdmin || effectiveRole === 'secretary';
+  const canEditDraft = isSuperAdmin || effectiveRole === 'secretary' || hasPermission('config.edit_draft');
+  const isStaff = isSuperAdmin || effectiveRole === 'secretary' || canEditDraft;
+
+  const [membersSubTab, setMembersSubTab] = useState<'roles_matrix' | 'custody'>('roles_matrix');
+  const [workflowSubTab, setWorkflowSubTab] = useState<'designer' | 'policy'>('designer');
 
   const currentSection: StudioSection = useMemo(() => {
     const seg = location.pathname.replace(/^\/admin\/?/, '').split('/')[0];
@@ -319,7 +327,10 @@ export const AdminSettingsPage: React.FC = () => {
     ((draftConfig.dirtySections?.length || 0) > 0 ||
       draftConfig.baseVersionNumber !== publishedConfig.publishedVersionNumber);
 
-  const showPublishingToolbar = EDITABLE_CONFIG_SECTIONS.has(currentSection);
+  const showPublishingToolbar =
+    currentSection === 'branding' ||
+    currentSection === 'events' ||
+    (currentSection === 'workflows' && workflowSubTab === 'policy');
 
   return (
     <div className="space-y-6">
@@ -645,22 +656,65 @@ export const AdminSettingsPage: React.FC = () => {
                   Open Member Directory
                 </Link>
               </div>
-              <RolesGovernanceTab
-                members={members}
-                currentUid={identity?.uid || ''}
-                isSuperAdmin={isSuperAdmin}
-                bootstrapInfo={bootstrapInfo}
-                successionRecord={successionRecord}
-                busy={busy}
-                onActionStart={() => {
-                  setBusy(true);
-                  setErr(null);
-                  setMsg(null);
-                }}
-                onSuccess={(m) => setMsg(m)}
-                onError={(m) => setErr(m)}
-                onActionEnd={() => setBusy(false)}
-              />
+
+              <div className="inline-flex rounded-xl border border-beige-300 bg-white p-1 text-xs">
+                <button
+                  type="button"
+                  onClick={() => setMembersSubTab('roles_matrix')}
+                  className={`rounded-lg px-3.5 py-1.5 font-semibold transition ${
+                    membersSubTab === 'roles_matrix'
+                      ? 'bg-navy-900 text-white'
+                      : 'text-navy-800 hover:bg-beige-100'
+                  }`}
+                >
+                  Custom Roles &amp; Permissions Matrix
+                </button>
+                <button
+                  type="button"
+                  onClick={() => setMembersSubTab('custody')}
+                  className={`rounded-lg px-3.5 py-1.5 font-semibold transition ${
+                    membersSubTab === 'custody'
+                      ? 'bg-navy-900 text-white'
+                      : 'text-navy-800 hover:bg-beige-100'
+                  }`}
+                >
+                  Security Tiers &amp; Custody Succession
+                </button>
+              </div>
+
+              {membersSubTab === 'roles_matrix' ? (
+                <RolePermissionDesigner
+                  members={members}
+                  roleDefinitions={roleDefinitions}
+                  isSuperAdmin={isSuperAdmin}
+                  busy={busy}
+                  onActionStart={() => {
+                    setBusy(true);
+                    setErr(null);
+                    setMsg(null);
+                  }}
+                  onSuccess={(m) => setMsg(m)}
+                  onError={(m) => setErr(m)}
+                  onActionEnd={() => setBusy(false)}
+                />
+              ) : (
+                <RolesGovernanceTab
+                  members={members}
+                  currentUid={identity?.uid || ''}
+                  isSuperAdmin={isSuperAdmin}
+                  bootstrapInfo={bootstrapInfo}
+                  successionRecord={successionRecord}
+                  busy={busy}
+                  onActionStart={() => {
+                    setBusy(true);
+                    setErr(null);
+                    setMsg(null);
+                  }}
+                  onSuccess={(m) => setMsg(m)}
+                  onError={(m) => setErr(m)}
+                  onActionEnd={() => setBusy(false)}
+                />
+              )}
             </div>
           )}
 
@@ -687,11 +741,57 @@ export const AdminSettingsPage: React.FC = () => {
 
           {/* WORKFLOWS & CREDITS */}
           {currentSection === 'workflows' && (
-            <PolicyLeaderboardTab
-              draft={localDraft}
-              isSuperAdmin={isSuperAdmin}
-              onChangeDraft={updateLocalDraft}
-            />
+            <div className="space-y-5">
+              <div className="inline-flex rounded-xl border border-beige-300 bg-white p-1 text-xs">
+                <button
+                  type="button"
+                  onClick={() => setWorkflowSubTab('designer')}
+                  className={`rounded-lg px-3.5 py-1.5 font-semibold transition ${
+                    workflowSubTab === 'designer'
+                      ? 'bg-navy-900 text-white'
+                      : 'text-navy-800 hover:bg-beige-100'
+                  }`}
+                >
+                  Workflow Template Designer
+                </button>
+                <button
+                  type="button"
+                  onClick={() => setWorkflowSubTab('policy')}
+                  className={`rounded-lg px-3.5 py-1.5 font-semibold transition ${
+                    workflowSubTab === 'policy'
+                      ? 'bg-navy-900 text-white'
+                      : 'text-navy-800 hover:bg-beige-100'
+                  }`}
+                >
+                  Credit Limits, Access &amp; Leaderboard
+                </button>
+              </div>
+
+              {workflowSubTab === 'designer' ? (
+                <WorkflowDesignerTab
+                  workflowTemplates={workflowTemplates}
+                  workflowVersions={workflowVersions}
+                  roleDefinitions={roleDefinitions}
+                  isSuperAdmin={isSuperAdmin}
+                  canEditDraft={canEditDraft}
+                  busy={busy}
+                  onActionStart={() => {
+                    setBusy(true);
+                    setErr(null);
+                    setMsg(null);
+                  }}
+                  onSuccess={(m) => setMsg(m)}
+                  onError={(m) => setErr(m)}
+                  onActionEnd={() => setBusy(false)}
+                />
+              ) : (
+                <PolicyLeaderboardTab
+                  draft={localDraft}
+                  isSuperAdmin={isSuperAdmin}
+                  onChangeDraft={updateLocalDraft}
+                />
+              )}
+            </div>
           )}
 
           {/* WEBSITE MANAGER (Readiness & Scope Transparency — No Fake Placeholders) */}

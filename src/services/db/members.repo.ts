@@ -19,6 +19,11 @@ function mapMemberDoc(id: string, data: Record<string, unknown>): MemberProfile 
     name: String(data.name || 'Unnamed Member'),
     email: String(data.email || ''),
     role: (data.role as MemberProfile['role']) || 'member',
+    customRoleId: data.customRoleId ? String(data.customRoleId) : null,
+    customRoleName: data.customRoleName ? String(data.customRoleName) : null,
+    customRoleBadgeColor: data.customRoleBadgeColor
+      ? (String(data.customRoleBadgeColor) as MemberProfile['customRoleBadgeColor'])
+      : null,
     designation: String(data.designation || 'Member'),
     batchOrDepartment: data.batchOrDepartment ? String(data.batchOrDepartment) : undefined,
     phone: data.phone ? String(data.phone) : undefined,

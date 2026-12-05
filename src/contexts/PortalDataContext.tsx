@@ -16,6 +16,15 @@ import {
   subscribeAcademicSessions,
   subscribeActiveSessionPointer,
 } from '@/services/db/sessions.repo';
+import { subscribeRoleDefinitions } from '@/services/db/roles.repo';
+import {
+  subscribeWorkflowTemplates,
+  subscribeWorkflowVersions,
+} from '@/services/db/workflows.repo';
+import {
+  resolveEffectivePermissions,
+  type EffectivePermissionMap,
+} from '@/config/permissionCatalog';
 import {
   subscribeAuditLogs,
   subscribeBootstrapInfo,
@@ -28,9 +37,11 @@ import type {
   BootstrapConfigInfo,
   CreditPolicySettings,
   CreditTransaction,
+  CustomRoleDefinition,
   EnrollmentRequest,
   MemberInvite,
   MemberProfile,
+  PermissionKey,
   PortalConfigSettings,
   PortalNotification,
   SocietyAnnouncement,
@@ -39,10 +50,17 @@ import type {
   SocietyTeam,
   SuperAdminSuccessionRecord,
   TaskSubmission,
+  WorkflowTemplate,
+  WorkflowVersion,
 } from '@/types/domain';
 
 interface PortalDataContextValue {
   members: MemberProfile[];
+  roleDefinitions: CustomRoleDefinition[];
+  myPermissions: EffectivePermissionMap;
+  hasPermission: (perm: PermissionKey) => boolean;
+  workflowTemplates: WorkflowTemplate[];
+  workflowVersions: WorkflowVersion[];
   memberInvites: MemberInvite[];
   enrollmentRequests: EnrollmentRequest[];
   bootstrapInfo: BootstrapConfigInfo | null;
@@ -76,10 +94,13 @@ interface PortalDataContextValue {
 const PortalDataContext = createContext<PortalDataContextValue | null>(null);
 
 export const PortalDataProvider: React.FC<{ children: React.ReactNode }> = ({ children }) => {
-  const { gateState, identity, effectiveRole } = useAuth();
+  const { gateState, identity, effectiveRole, profile } = useAuth();
   const { creditPolicy, portalConfig } = useConfiguration();
 
   const [members, setMembers] = useState<MemberProfile[]>([]);
+  const [roleDefinitions, setRoleDefinitions] = useState<CustomRoleDefinition[]>([]);
+  const [workflowTemplates, setWorkflowTemplates] = useState<WorkflowTemplate[]>([]);
+  const [workflowVersions, setWorkflowVersions] = useState<WorkflowVersion[]>([]);
   const [memberInvites, setMemberInvites] = useState<MemberInvite[]>([]);
   const [enrollmentRequests, setEnrollmentRequests] = useState<EnrollmentRequest[]>([]);
   const [bootstrapInfo, setBootstrapInfo] = useState<BootstrapConfigInfo | null>(null);
@@ -100,18 +121,16 @@ export const PortalDataProvider: React.FC<{ children: React.ReactNode }> = ({ ch
   useEffect(() => {
     if (gateState !== 'authenticated' || !identity) {
       setMembers([]);
-      setMemberInvites([]);
-      setEnrollmentRequests([]);
+      setRoleDefinitions([]);
+      setWorkflowTemplates([]);
+      setWorkflowVersions([]);
       setBootstrapInfo(null);
       setSuccessionRecord(null);
       setSessions([]);
       setActiveSessionPointer(null);
       setSelectedSessionIdState('');
       setEvents([]);
-      setTasks([]);
       setTeams([]);
-      setSubmissions([]);
-      setCreditTransactions([]);
       setAnnouncements([]);
       setNotifications([]);
       setAuditLogs([]);
@@ -128,27 +147,13 @@ export const PortalDataProvider: React.FC<{ children: React.ReactNode }> = ({ ch
     const unsubs: Array<() => void> = [];
 
     unsubs.push(subscribeAllMembers(setMembers, pushError('members')));
+    unsubs.push(subscribeRoleDefinitions(setRoleDefinitions, () => setRoleDefinitions([])));
+    unsubs.push(subscribeWorkflowTemplates(setWorkflowTemplates, () => setWorkflowTemplates([])));
+    unsubs.push(subscribeWorkflowVersions(setWorkflowVersions, () => setWorkflowVersions([])));
     unsubs.push(subscribeEvents(setEvents, pushError('events')));
-    unsubs.push(subscribeTasks(effectiveRole, identity.uid, setTasks, pushError('tasks')));
     unsubs.push(subscribeTeams(setTeams, pushError('teams')));
-    unsubs.push(subscribeTaskSubmissions(effectiveRole, identity.uid, setSubmissions, pushError('task_submissions')));
-    unsubs.push(
-      subscribeCreditTransactions(
-        effectiveRole === 'member' ? { memberUid: identity.uid, maxItems: 100 } : { maxItems: 200 },
-        setCreditTransactions,
-        pushError('credit_transactions'),
-      ),
-    );
     unsubs.push(subscribeAnnouncements(setAnnouncements, pushError('announcements')));
     unsubs.push(subscribeNotificationsForUser(identity.uid, setNotifications, pushError('notifications')));
-
-    if (effectiveRole === 'super_admin' || effectiveRole === 'secretary') {
-      unsubs.push(subscribeMemberInvites(setMemberInvites, pushError('member_invites')));
-      unsubs.push(subscribeEnrollmentRequests(setEnrollmentRequests, pushError('enrollment_requests')));
-    } else {
-      setMemberInvites([]);
-      setEnrollmentRequests([]);
-    }
 
     if (effectiveRole === 'super_admin') {
       unsubs.push(subscribeAuditLogs(setAuditLogs, pushError('audit_logs')));
@@ -178,6 +183,79 @@ export const PortalDataProvider: React.FC<{ children: React.ReactNode }> = ({ ch
       unsubs.forEach((u) => u());
     };
   }, [gateState, identity, effectiveRole]);
+
+  const myPermissions = useMemo(
+    () =>
+      resolveEffectivePermissions(
+        profile || (effectiveRole ? { role: effectiveRole, status: 'active', customRoleId: null } : null),
+        roleDefinitions,
+      ),
+    [profile, effectiveRole, roleDefinitions],
+  );
+
+  const hasPermission = useMemo(
+    () => (perm: PermissionKey) => Boolean(myPermissions[perm]),
+    [myPermissions],
+  );
+
+  const canReadAllTasks = Boolean(myPermissions['tasks.manage'] || myPermissions['submissions.review']);
+  const canReadAllSubmissions = Boolean(
+    myPermissions['submissions.review'] || myPermissions['tasks.manage'],
+  );
+  const canReadAllCredits = Boolean(
+    myPermissions['credits.award'] || myPermissions['submissions.review'],
+  );
+  const canReadDirectoryAdmin = Boolean(
+    myPermissions['member_directory.manage'] || myPermissions['membership.approve'],
+  );
+
+  useEffect(() => {
+    if (gateState !== 'authenticated' || !identity) {
+      setTasks([]);
+      setSubmissions([]);
+      setCreditTransactions([]);
+      setMemberInvites([]);
+      setEnrollmentRequests([]);
+      return;
+    }
+
+    const pushError = (source: string) => (err: Error) => {
+      const msg = `[${source}] ${err.message}`;
+      setDataErrors((prev) => (prev.includes(msg) ? prev : [...prev, msg]));
+    };
+
+    const unsubs: Array<() => void> = [];
+    unsubs.push(subscribeTasks(canReadAllTasks, identity.uid, setTasks, pushError('tasks')));
+    unsubs.push(
+      subscribeTaskSubmissions(canReadAllSubmissions, identity.uid, setSubmissions, pushError('task_submissions')),
+    );
+    unsubs.push(
+      subscribeCreditTransactions(
+        canReadAllCredits ? { maxItems: 200 } : { memberUid: identity.uid, maxItems: 100 },
+        setCreditTransactions,
+        pushError('credit_transactions'),
+      ),
+    );
+
+    if (canReadDirectoryAdmin) {
+      unsubs.push(subscribeMemberInvites(setMemberInvites, pushError('member_invites')));
+      unsubs.push(subscribeEnrollmentRequests(setEnrollmentRequests, pushError('enrollment_requests')));
+    } else {
+      setMemberInvites([]);
+      setEnrollmentRequests([]);
+    }
+
+    return () => {
+      unsubs.forEach((u) => u());
+    };
+  }, [
+    gateState,
+    identity,
+    canReadAllTasks,
+    canReadAllSubmissions,
+    canReadAllCredits,
+    canReadDirectoryAdmin,
+  ]);
 
   const activeSession = useMemo(
     () =>
@@ -245,6 +323,11 @@ export const PortalDataProvider: React.FC<{ children: React.ReactNode }> = ({ ch
     <PortalDataContext.Provider
       value={{
         members,
+        roleDefinitions,
+        myPermissions,
+        hasPermission,
+        workflowTemplates,
+        workflowVersions,
         memberInvites,
         enrollmentRequests,
         bootstrapInfo,

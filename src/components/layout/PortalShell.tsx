@@ -60,6 +60,7 @@ export const PortalShell: React.FC<{ children: React.ReactNode }> = ({ children 
     setSelectedSessionId,
     selectedSession,
     isViewingHistoricalSession,
+    hasPermission,
   } = usePortalData();
   const { config, isPreviewingDraft, setPreviewMode } = useConfiguration();
   const [mobileOpen, setMobileOpen] = useState(false);
@@ -68,7 +69,12 @@ export const PortalShell: React.FC<{ children: React.ReactNode }> = ({ children 
 
   const visibleNav = [...config.navigation.items]
     .sort((a, b) => a.sortOrder - b.sortOrder)
-    .filter((item) => item.visible && TIER_RANK[effectiveRole] >= TIER_RANK[item.minTier])
+    .filter((item) => {
+      if (!item.visible) return false;
+      if (TIER_RANK[effectiveRole] >= TIER_RANK[item.minTier]) return true;
+      if (item.moduleKey === 'admin' && hasPermission('config.edit_draft')) return true;
+      return false;
+    })
     .map((item) => ({
       to: item.route.replace('__self__', profile?.uid || ''),
       label: item.label,
@@ -147,10 +153,9 @@ export const PortalShell: React.FC<{ children: React.ReactNode }> = ({ children 
             end={item.to === '/'}
             onClick={() => setMobileOpen(false)}
             className={({ isActive }) =>
-              `flex items-center justify-between rounded-xl px-3.5 py-2.5 text-sm font-medium transition ${
-                isActive
-                  ? 'bg-beige-200 text-navy-950 font-semibold shadow-sm'
-                  : 'text-navy-100 hover:bg-navy-800/90 hover:text-white'
+              `flex items-center justify-between rounded-xl px-3.5 py-2.5 text-sm font-medium transition ${isActive
+                ? 'bg-beige-200 text-navy-950 font-semibold shadow-sm'
+                : 'text-navy-100 hover:bg-navy-800/90 hover:text-white'
               }`
             }
           >

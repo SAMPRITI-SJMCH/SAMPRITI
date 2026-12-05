@@ -14,8 +14,9 @@ export const PerformanceCreditsPage: React.FC = () => {
     selectedSession,
     selectedSessionId,
     isViewingHistoricalSession,
+    hasPermission,
   } = usePortalData();
-  const isStaff = effectiveRole === 'super_admin' || effectiveRole === 'secretary';
+  const isStaff = hasPermission('credits.award');
 
   const mySessionCredits = creditTransactions
     .filter((tx) => tx.memberUid === (profile?.uid || ''))

@@ -3,7 +3,7 @@ import { BrowserRouter, Navigate, Route, Routes } from 'react-router-dom';
 import { APP_CONFIG } from '@/config/app.config';
 import { AuthProvider, useAuth } from '@/contexts/AuthContext';
 import { ConfigurationProvider } from '@/contexts/ConfigurationContext';
-import { PortalDataProvider } from '@/contexts/PortalDataContext';
+import { PortalDataProvider, usePortalData } from '@/contexts/PortalDataContext';
 import { subscribeForegroundPushMessages } from '@/services/messaging/fcm.service';
 import {
   AccessDeniedScreen,
@@ -25,8 +25,27 @@ import { AnnouncementsPage } from '@/pages/AnnouncementsPage';
 import { NotificationsPage } from '@/pages/NotificationsPage';
 import { AdminSettingsPage } from '@/pages/AdminSettingsPage';
 
+const AdminStudioRouteGuard: React.FC = () => {
+  const { effectiveRole } = useAuth();
+  const { hasPermission } = usePortalData();
+  const canAccessStudio =
+    effectiveRole === 'super_admin' ||
+    effectiveRole === 'secretary' ||
+    hasPermission('config.edit_draft');
+  if (!canAccessStudio) {
+    return (
+      <AccessDeniedScreen
+        title="Restricted Section"
+        message="Administration Studio access requires Super Admin, Secretary, or authorized draft editor permissions."
+        showSignOut={false}
+      />
+    );
+  }
+  return <AdminSettingsPage />;
+};
+
 const ProtectedPortalRoutes: React.FC = () => {
-  const { gateState, missingEnvKeys, effectiveRole, authError } = useAuth();
+  const { gateState, missingEnvKeys, authError } = useAuth();
   const [pushToast, setPushToast] = useState<{ title: string; body: string } | null>(null);
 
   useEffect(() => {
@@ -86,17 +105,7 @@ const ProtectedPortalRoutes: React.FC = () => {
           <Route path="/notifications" element={<NotificationsPage />} />
           <Route
             path="/admin/*"
-            element={
-              effectiveRole === 'super_admin' || effectiveRole === 'secretary' ? (
-                <AdminSettingsPage />
-              ) : (
-                <AccessDeniedScreen
-                  title="Restricted Section"
-                  message="Administrative settings are only accessible to Super Admins and Secretaries."
-                  showSignOut={false}
-                />
-              )
-            }
+            element={<AdminStudioRouteGuard />}
           />
           <Route path="*" element={<Navigate to="/" replace />} />
         </Routes>

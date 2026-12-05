@@ -38,6 +38,41 @@ service firebase.storage {
       return effectiveRole() in ['super_admin', 'secretary', 'member'];
     }
 
+    function customRoleExists(roleId) {
+      return firestore.exists(/databases/(default)/documents/role_definitions/$(roleId));
+    }
+
+    function customRoleData(roleId) {
+      return firestore.get(/databases/(default)/documents/role_definitions/$(roleId)).data;
+    }
+
+    function roleHasPermission(roleData, perm) {
+      return roleData.status == 'active'
+        && ('permissions' in roleData)
+        && (perm in roleData.permissions)
+        && roleData.permissions[perm] == true;
+    }
+
+    function memberHasPermission(mData, perm) {
+      return mData.status == 'active'
+        && (
+          mData.role in ['super_admin', 'secretary']
+          || (
+            mData.role == 'member'
+            && ('customRoleId' in mData)
+            && mData.customRoleId is string
+            && customRoleExists(mData.customRoleId)
+            && roleHasPermission(customRoleData(mData.customRoleId), perm)
+          )
+        );
+    }
+
+    function hasPermission(perm) {
+      return isSignedIn()
+        && memberExists(request.auth.uid)
+        && memberHasPermission(memberData(request.auth.uid), perm);
+    }
+
     function isValidImage() {
       return request.resource != null
         && request.resource.size <= 5 * 1024 * 1024
@@ -65,9 +100,9 @@ service firebase.storage {
       allow delete: if isActiveMember() && (request.auth.uid == uid || isSuperAdmin());
     }
 
-    // Task submission files (readable by owner or staff)
+    // Task submission files (readable by owner, reviewers, or staff)
     match /task_submissions/{taskId}/{uid}/{fileName} {
-      allow read: if isActiveMember() && (request.auth.uid == uid || isStaff());
+      allow read: if isActiveMember() && (request.auth.uid == uid || hasPermission('submissions.review') || hasPermission('tasks.manage'));
       allow write: if isActiveMember() && request.auth.uid == uid && isValidDocumentOrImage();
       allow delete: if isActiveMember() && (request.auth.uid == uid || isSuperAdmin());
     }
@@ -75,25 +110,25 @@ service firebase.storage {
     // Task instruction attachments
     match /tasks/{taskId}/brief/{fileName} {
       allow read: if isActiveMember();
-      allow write: if isStaff() && isValidDocumentOrImage();
-      allow delete: if isStaff();
+      allow write: if hasPermission('tasks.manage') && isValidDocumentOrImage();
+      allow delete: if hasPermission('tasks.manage');
     }
 
     // Event documents and photographs
     match /events/{eventId}/{folder}/{fileName} {
       allow read: if isActiveMember();
-      allow write: if isStaff() && (
+      allow write: if hasPermission('events.manage') && (
         (folder == 'photos' && isValidImage()) ||
         (folder == 'documents' && isValidDocumentOrImage())
       );
-      allow delete: if isStaff();
+      allow delete: if hasPermission('events.manage');
     }
 
-    // Society branding & masthead assets (Stage 2.2)
+    // Society branding & masthead assets (Stage 2.2 + custom config.edit_draft permission)
     match /branding/{societyId}/{fileName} {
       allow read: if isActiveMember();
-      allow write: if isStaff() && isValidImage();
-      allow delete: if isStaff();
+      allow write: if hasPermission('config.edit_draft') && isValidImage();
+      allow delete: if hasPermission('config.edit_draft');
     }
 
     match /{allPaths=**} {

@@ -18,11 +18,10 @@ export function formatAuditLogEntry(log: AuditLogEntry): FormattedAuditEntry {
     case 'config.draft_saved':
       return {
         headline: 'Configuration draft saved',
-        description: `${actor} saved draft revision #${String(details.draftRevision ?? '?')} (${
-          Array.isArray(details.dirtySections) && details.dirtySections.length > 0
-            ? details.dirtySections.join(', ')
-            : 'general'
-        }).`,
+        description: `${actor} saved draft revision #${String(details.draftRevision ?? '?')} (${Array.isArray(details.dirtySections) && details.dirtySections.length > 0
+          ? details.dirtySections.join(', ')
+          : 'general'
+          }).`,
         tone: 'navy',
       };
     case 'config.published':
@@ -219,6 +218,69 @@ export function formatAuditLogEntry(log: AuditLogEntry): FormattedAuditEntry {
           log.targetId,
         )}.`,
         tone: 'emerald',
+      };
+    case 'role.created':
+    case 'role.updated':
+      return {
+        headline: log.action === 'role.created' ? 'Created custom role' : 'Updated custom role permissions',
+        description: `${actor} configured custom role "${str(details.name, log.targetId)}".`,
+        tone: 'navy',
+      };
+    case 'role.archived':
+      return {
+        headline: 'Archived custom society role',
+        description: `${actor} archived role "${str(details.roleName, log.targetId)}" and cleared ${String(
+          details.clearedMembers ?? 0,
+        )} assignments.`,
+        tone: 'amber',
+      };
+    case 'role.member_assigned':
+    case 'role.member_revoked':
+      return {
+        headline:
+          log.action === 'role.member_assigned'
+            ? 'Assigned custom society role'
+            : 'Revoked custom society role',
+        description: `${actor} ${log.action === 'role.member_assigned'
+          ? `assigned "${str(details.customRoleName, str(details.customRoleId))}" to`
+          : 'removed custom role from'
+          } member ${log.targetId}.`,
+        tone: log.action === 'role.member_assigned' ? 'emerald' : 'amber',
+      };
+    case 'workflow.defaults_initialized':
+      return {
+        headline: 'Initialized society workflow templates',
+        description: `${actor} loaded ${String(details.seededCount ?? 6)} initial editorial & society workflow templates.`,
+        tone: 'emerald',
+      };
+    case 'workflow.draft_saved':
+      return {
+        headline: 'Saved workflow template draft',
+        description: `${actor} updated draft workflow "${str(details.name, log.targetId)}" (${String(
+          details.stageCount ?? 0,
+        )} stages).`,
+        tone: 'navy',
+      };
+    case 'workflow.published':
+      return {
+        headline: `Published workflow v${String(details.versionNumber ?? '')}`.trim(),
+        description: `${actor} published immutable workflow version for "${str(details.name, log.targetId)}".`,
+        tone: 'emerald',
+      };
+    case 'workflow.rolled_back':
+      return {
+        headline: `Rolled back workflow to v${String(details.targetVersionNumber ?? '')}`.trim(),
+        description: `${actor} created forward workflow version v${String(details.newVersionNumber ?? '?')} for ${str(
+          details.templateId,
+          log.targetId,
+        )}.`,
+        tone: 'amber',
+      };
+    case 'workflow.archived':
+      return {
+        headline: 'Archived workflow template',
+        description: `${actor} archived workflow template "${str(details.name, log.targetId)}" (historical tasks unaffected).`,
+        tone: 'rose',
       };
     default:
       return {

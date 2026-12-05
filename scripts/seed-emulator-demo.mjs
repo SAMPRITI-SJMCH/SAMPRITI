@@ -68,6 +68,11 @@ async function run() {
     email: 'member.demo@sampriti.local',
     displayName: 'S. Dash (Demo Member)',
   });
+  const customReviewer = await ensureUser({
+    uid: 'demo_reviewer_1',
+    email: 'reviewer.demo@sampriti.local',
+    displayName: 'P. Sen (Demo Proofreading Lead)',
+  });
   const pendingUser = await ensureUser({
     uid: 'demo_pending_1',
     email: 'applicant.demo@sampriti.local',
@@ -88,6 +93,21 @@ async function run() {
     db.collection('academic_sessions').doc('2025-2026').delete().catch(() => {}),
     db.collection('academic_sessions').doc('2026-2027').delete().catch(() => {}),
     db.collection('academic_sessions').doc('2027-2028').delete().catch(() => {}),
+    db.collection('role_definitions').doc('proofreading_lead').delete().catch(() => {}),
+    db.collection('role_definitions').doc('event_convener').delete().catch(() => {}),
+    db.collection('role_definitions').doc('legacy_liaison').delete().catch(() => {}),
+    db.collection('workflow_templates').doc('general_task').delete().catch(() => {}),
+    db.collection('workflow_templates').doc('journal_article').delete().catch(() => {}),
+    db.collection('workflow_templates').doc('creative_writing').delete().catch(() => {}),
+    db.collection('workflow_templates').doc('photography').delete().catch(() => {}),
+    db.collection('workflow_templates').doc('research_activity').delete().catch(() => {}),
+    db.collection('workflow_templates').doc('editorial_review').delete().catch(() => {}),
+    db.collection('workflow_versions').doc('general_task_v0001').delete().catch(() => {}),
+    db.collection('workflow_versions').doc('journal_article_v0001').delete().catch(() => {}),
+    db.collection('workflow_versions').doc('creative_writing_v0001').delete().catch(() => {}),
+    db.collection('workflow_versions').doc('photography_v0001').delete().catch(() => {}),
+    db.collection('workflow_versions').doc('research_activity_v0001').delete().catch(() => {}),
+    db.collection('workflow_versions').doc('editorial_review_v0001').delete().catch(() => {}),
   ]);
 
   await db.collection('system_settings').doc('bootstrap').set({
@@ -290,6 +310,163 @@ async function run() {
     phone: '+91-9000000002',
     updatedAt: now,
   });
+
+  // Synthetic Custom Roles (Stage 2.3)
+  await db.collection('role_definitions').doc('proofreading_lead').set({
+    id: 'proofreading_lead',
+    name: 'Proofreading Lead',
+    description: 'Reviews manuscript submissions and approves peer edits within cap.',
+    badgeColor: 'indigo',
+    defaultDesignation: 'Proofreading Lead',
+    status: 'active',
+    permissions: {
+      'submissions.review': true,
+      'tasks.manage': false,
+      'events.manage': false,
+      'announcements.manage': false,
+      'config.edit_draft': false,
+    },
+    createdByUid: superAdmin.uid,
+    createdAt: now,
+    updatedAt: now,
+  });
+
+  await db.collection('role_definitions').doc('event_convener').set({
+    id: 'event_convener',
+    name: 'Event & Symposium Convener',
+    description: 'Coordinates society workshops, symposium venues, and notices.',
+    badgeColor: 'emerald',
+    defaultDesignation: 'Event Coordinator',
+    status: 'active',
+    permissions: {
+      'events.manage': true,
+      'announcements.manage': true,
+    },
+    createdByUid: superAdmin.uid,
+    createdAt: now,
+    updatedAt: now,
+  });
+
+  await db.collection('role_definitions').doc('legacy_liaison').set({
+    id: 'legacy_liaison',
+    name: 'Previous Volume Liaison',
+    description: 'Archived historical custom role sample.',
+    badgeColor: 'beige',
+    status: 'archived',
+    permissions: { 'announcements.manage': true },
+    createdByUid: superAdmin.uid,
+    createdAt: now,
+    updatedAt: now,
+    archivedAt: now,
+    archivedByUid: superAdmin.uid,
+  });
+
+  await db.collection('members').doc(customReviewer.uid).set({
+    uid: customReviewer.uid,
+    name: 'P. Sen',
+    email: 'reviewer.demo@sampriti.local',
+    role: 'member',
+    customRoleId: 'proofreading_lead',
+    customRoleName: 'Proofreading Lead',
+    customRoleBadgeColor: 'indigo',
+    designation: 'Proofreading Lead',
+    batchOrDepartment: 'MBBS 2022',
+    bio: 'Synthetic member assigned the custom Proofreading Lead role (submissions.review only).',
+    joinedAt: now,
+    status: 'active',
+    stats: { totalCredits: 0, completedTasks: 0, pendingTasks: 0, overdueTasks: 0, completionRate: 0, eventsParticipated: 1 },
+    achievements: [],
+    updatedAt: now,
+  });
+  await db.collection('members').doc(customReviewer.uid).collection('private').doc('contact').set({
+    phone: '+91-9000000003',
+    updatedAt: now,
+  });
+
+  // Synthetic Workflow Templates & Immutable v1 Versions (Stage 2.3)
+  const buildWorkflowPreset = (id, name, category, desc, labels, requireAttachment = false, checklistPrompt = undefined) => {
+    const reviewers = ['super_admin', 'secretary'];
+    const definition = {
+      name,
+      description: desc,
+      category,
+      stages: [
+        { id: 'assigned', label: labels.start, kind: 'start', responsibleRole: 'assignee', reviewerTiers: reviewers, allowSelfApproval: false, awardCreditsOnEnter: false, sortOrder: 1 },
+        { id: 'in_progress', label: labels.work, kind: 'work', responsibleRole: 'assignee', reviewerTiers: reviewers, allowSelfApproval: false, awardCreditsOnEnter: false, sortOrder: 2 },
+        { id: 'submitted', label: labels.submission, kind: 'submission', responsibleRole: 'assignee', reviewerTiers: reviewers, allowSelfApproval: false, awardCreditsOnEnter: false, sortOrder: 3 },
+        { id: 'under_review', label: labels.review, kind: 'review', responsibleRole: 'reviewer', reviewerTiers: reviewers, reviewerCustomRoleIds: id === 'journal_article' ? ['proofreading_lead'] : [], allowSelfApproval: false, awardCreditsOnEnter: false, sortOrder: 4 },
+        { id: 'revision_required', label: labels.revision, kind: 'revision', responsibleRole: 'assignee', reviewerTiers: reviewers, allowSelfApproval: false, awardCreditsOnEnter: false, sortOrder: 5 },
+        { id: 'approved', label: labels.approved, kind: 'approved', responsibleRole: 'reviewer', reviewerTiers: reviewers, reviewerCustomRoleIds: id === 'journal_article' ? ['proofreading_lead'] : [], allowSelfApproval: false, awardCreditsOnEnter: true, sortOrder: 6 },
+        { id: 'rejected', label: labels.rejected, kind: 'rejected', responsibleRole: 'reviewer', reviewerTiers: reviewers, allowSelfApproval: false, awardCreditsOnEnter: false, sortOrder: 7 },
+      ],
+      transitions: [
+        { id: 't1', fromStageId: 'assigned', toStageId: 'in_progress', label: 'Begin Work', actionType: 'start_work', allowedActor: 'assignee', requireNotes: false },
+        { id: 't2', fromStageId: 'assigned', toStageId: 'submitted', label: 'Submit Directly', actionType: 'submit_work', allowedActor: 'assignee', requireNotes: false },
+        { id: 't3', fromStageId: 'in_progress', toStageId: 'submitted', label: 'Submit for Review', actionType: 'submit_work', allowedActor: 'assignee', requireNotes: false },
+        { id: 't4', fromStageId: 'submitted', toStageId: 'under_review', label: 'Begin Review', actionType: 'begin_review', allowedActor: 'reviewer', requireNotes: false },
+        { id: 't5', fromStageId: 'submitted', toStageId: 'approved', label: 'Approve & Award Credits', actionType: 'approve_and_complete', allowedActor: 'reviewer', requireNotes: false },
+        { id: 't6', fromStageId: 'submitted', toStageId: 'revision_required', label: 'Request Revisions', actionType: 'request_revision', allowedActor: 'reviewer', requireNotes: true },
+        { id: 't7', fromStageId: 'submitted', toStageId: 'rejected', label: 'Reject', actionType: 'reject', allowedActor: 'reviewer', requireNotes: true },
+        { id: 't8', fromStageId: 'under_review', toStageId: 'approved', label: 'Approve & Award Credits', actionType: 'approve_and_complete', allowedActor: 'reviewer', requireNotes: false },
+        { id: 't9', fromStageId: 'under_review', toStageId: 'revision_required', label: 'Return for Revisions', actionType: 'request_revision', allowedActor: 'reviewer', requireNotes: true },
+        { id: 't10', fromStageId: 'under_review', toStageId: 'rejected', label: 'Reject', actionType: 'reject', allowedActor: 'reviewer', requireNotes: true },
+        { id: 't11', fromStageId: 'revision_required', toStageId: 'submitted', label: 'Resubmit', actionType: 'submit_work', allowedActor: 'assignee', requireNotes: false },
+      ],
+      submissionRequirements: {
+        requireSummary: true,
+        minSummaryLength: 15,
+        requireAttachment,
+        allowedAttachmentTypes: id === 'photography' ? ['image'] : ['pdf', 'doc', 'image', 'text'],
+        requireExternalLink: false,
+        ...(checklistPrompt ? { checklistPrompt } : {}),
+      },
+      creditRule: { trigger: 'on_final_approval' },
+    };
+    return { id, definition };
+  };
+
+  const wfPresets = [
+    buildWorkflowPreset('general_task', 'General Task Assignment', 'Operations', 'Standard society task workflow with verified credit release.', { start: 'Assigned', work: 'In Progress', submission: 'Submitted', review: 'Under Review', revision: 'Revision Required', approved: 'Approved', rejected: 'Rejected' }),
+    buildWorkflowPreset('journal_article', 'Journal Article Publication', 'Editorial & Journal', 'Academic manuscript drafting, peer screening, and print clearance.', { start: 'Manuscript Assigned', work: 'Drafting & Referencing', submission: 'Submitted for Peer Review', review: 'Editorial Screening', revision: 'Galley & Citation Revision', approved: 'Cleared for Publication', rejected: 'Declined' }, true, 'I confirm authorship declarations and Vancouver citations have been verified.'),
+    buildWorkflowPreset('creative_writing', 'Creative Writing', 'Humanities', 'Poetry, essays, and medical humanities prose with literary critique.', { start: 'Prompt Assigned', work: 'Drafting Piece', submission: 'Submitted Draft', review: 'Literary Critique', revision: 'Polish & Revision', approved: 'Selected for Print', rejected: 'Not Selected' }),
+    buildWorkflowPreset('photography', 'Photography', 'Visual Media', 'Campus event coverage requiring high-resolution image upload.', { start: 'Brief Assigned', work: 'Shoot & Curation', submission: 'Photos Uploaded', review: 'Visual Curation Review', revision: 'Crop & Caption Revision', approved: 'Approved for Archive', rejected: 'Rejected' }, true),
+    buildWorkflowPreset('research_activity', 'Research Activities', 'Research', 'Structured clinical study milestone tracking with document verification.', { start: 'Protocol Assigned', work: 'Literature & Data Work', submission: 'Report Submitted', review: 'Faculty Review', revision: 'Methodology Revision', approved: 'Research Verified', rejected: 'Rejected' }, true),
+    buildWorkflowPreset('editorial_review', 'Editorial Review', 'Editorial & Journal', 'Copyediting and Chief Editor press sign-off.', { start: 'Manuscript Queued', work: 'Copyediting & Proofing', submission: 'Proof Submitted', review: 'Chief Editor Sign-Off', revision: 'Final Proof Corrections', approved: 'Press Ready', rejected: 'Returned' }),
+  ];
+
+  await Promise.all(
+    wfPresets.flatMap(({ id, definition }) => {
+      const versionId = `${id}_v0001`;
+      return [
+        db.collection('workflow_versions').doc(versionId).set({
+          templateId: id,
+          templateName: definition.name,
+          versionNumber: 1,
+          changeSummary: 'Initial built-in Stage 2.3 preset',
+          definition,
+          publishedAt: now,
+          publishedByUid: superAdmin.uid,
+          publishedByName: superAdmin.displayName,
+        }),
+        db.collection('workflow_templates').doc(id).set({
+          id,
+          name: definition.name,
+          description: definition.description,
+          category: definition.category,
+          status: 'published',
+          draft: definition,
+          latestVersionNumber: 1,
+          latestPublishedVersionId: versionId,
+          latestPublishedDefinition: definition,
+          createdByUid: superAdmin.uid,
+          createdAt: now,
+          updatedAt: now,
+          publishedAt: now,
+          publishedByUid: superAdmin.uid,
+        }),
+      ];
+    }),
+  );
 
   await db.collection('enrollment_requests').doc(pendingUser.uid).set({
     uid: pendingUser.uid,
@@ -514,6 +691,8 @@ async function run() {
     updatedAt: now,
   });
 
+  const journalSnapshot = wfPresets.find((p) => p.id === 'journal_article').definition;
+
   await db.collection('tasks').doc('demo_task_1').set({
     title: 'Copyedit Original Research Manuscripts',
     description: 'Review Vancouver citations and abstract formatting for Volume 4.',
@@ -527,9 +706,30 @@ async function run() {
     deadline: taskDeadline,
     creditValue: 25,
     attachments: [],
+    workflowTemplateId: 'journal_article',
+    workflowTemplateName: 'Journal Article Publication',
+    workflowVersionId: 'journal_article_v0001',
+    workflowVersionNumber: 1,
+    workflowSnapshot: journalSnapshot,
     assigneeStates: {
-      [secretary.uid]: { uid: secretary.uid, status: 'in_progress', updatedAt: now, creditsAwarded: 0, history: [] },
-      [member1.uid]: { uid: member1.uid, status: 'assigned', updatedAt: now, creditsAwarded: 0, history: [] },
+      [secretary.uid]: {
+        uid: secretary.uid,
+        status: 'in_progress',
+        currentStageId: 'in_progress',
+        currentStageLabel: 'Drafting & Referencing',
+        updatedAt: now,
+        creditsAwarded: 0,
+        history: [],
+      },
+      [member1.uid]: {
+        uid: member1.uid,
+        status: 'assigned',
+        currentStageId: 'assigned',
+        currentStageLabel: 'Manuscript Assigned',
+        updatedAt: now,
+        creditsAwarded: 0,
+        history: [],
+      },
     },
     sessionId: '2026-2027',
     sessionLabel: '2026–2027',
