@@ -89,10 +89,21 @@ async function run() {
       societyName: 'SAMPRITI – Journal Society',
       institutionName: 'Shri Jagannath Medical College and Hospital, Puri',
       academicCycle: '2026–2027',
+      registrationMode: 'invite_only',
       allowSelfProfileEdit: true,
       enablePushNotifications: true,
       updatedAt: now,
       updatedByUid: user.uid,
+    },
+    { merge: true },
+  );
+
+  await db.collection('system_settings').doc('bootstrap').set(
+    {
+      superAdminEmail: (user.email || args.email).trim().toLowerCase(),
+      claimedByUid: user.uid,
+      claimedAt: now,
+      updatedAt: now,
     },
     { merge: true },
   );

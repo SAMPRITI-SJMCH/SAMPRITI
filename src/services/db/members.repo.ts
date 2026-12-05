@@ -10,7 +10,7 @@ import {
 } from 'firebase/firestore';
 import { getFirebaseClient } from '@/services/firebase/client';
 import { COLLECTIONS, toIsoString } from '@/services/db/collections';
-import type { MemberInvite, MemberProfile } from '@/types/domain';
+import type { EnrollmentRequest, MemberInvite, MemberProfile, PrivateContactInfo } from '@/types/domain';
 
 function mapMemberDoc(id: string, data: Record<string, unknown>): MemberProfile {
   const stats = (data.stats as Record<string, unknown> | undefined) || {};
@@ -133,6 +133,103 @@ export function subscribeMemberInvites(
           };
         }),
       );
+    },
+    (err) => onError?.(err),
+  );
+}
+
+export function subscribeMemberPrivateContact(
+  uid: string,
+  onData: (contact: PrivateContactInfo | null) => void,
+  onError?: (err: Error) => void,
+): Unsubscribe {
+  const { db } = getFirebaseClient();
+  return onSnapshot(
+    doc(db, COLLECTIONS.MEMBERS, uid, 'private', 'contact'),
+    (snap) => {
+      if (!snap.exists()) {
+        onData(null);
+        return;
+      }
+      const data = snap.data() as Record<string, unknown>;
+      onData({
+        phone: data.phone ? String(data.phone) : undefined,
+        updatedAt: data.updatedAt ? toIsoString(data.updatedAt) : undefined,
+      });
+    },
+    (err) => onError?.(err),
+  );
+}
+
+export function subscribeEnrollmentRequests(
+  onData: (requests: EnrollmentRequest[]) => void,
+  onError?: (err: Error) => void,
+): Unsubscribe {
+  const { db } = getFirebaseClient();
+  const q = query(
+    collection(db, COLLECTIONS.ENROLLMENT_REQUESTS),
+    where('status', '==', 'pending'),
+    orderBy('requestedAt', 'desc'),
+  );
+  return onSnapshot(
+    q,
+    (snapshot) => {
+      onData(
+        snapshot.docs.map((d) => {
+          const data = d.data() as Record<string, unknown>;
+          return {
+            uid: d.id,
+            name: String(data.name || ''),
+            email: String(data.email || ''),
+            designation: String(data.designation || 'Editorial Member'),
+            batchOrDepartment: data.batchOrDepartment ? String(data.batchOrDepartment) : undefined,
+            reason: data.reason ? String(data.reason) : undefined,
+            status: (data.status as EnrollmentRequest['status']) || 'pending',
+            requestedAt: toIsoString(data.requestedAt),
+            updatedAt: toIsoString(data.updatedAt),
+            reviewedByUid: data.reviewedByUid ? String(data.reviewedByUid) : undefined,
+            reviewedByName: data.reviewedByName ? String(data.reviewedByName) : undefined,
+            reviewedAt: data.reviewedAt ? toIsoString(data.reviewedAt) : undefined,
+            reviewNote: data.reviewNote ? String(data.reviewNote) : undefined,
+            assignedRole: data.assignedRole ? (data.assignedRole as EnrollmentRequest['assignedRole']) : undefined,
+          };
+        }),
+      );
+    },
+    (err) => onError?.(err),
+  );
+}
+
+export function subscribeOwnEnrollmentRequest(
+  uid: string,
+  onData: (request: EnrollmentRequest | null) => void,
+  onError?: (err: Error) => void,
+): Unsubscribe {
+  const { db } = getFirebaseClient();
+  return onSnapshot(
+    doc(db, COLLECTIONS.ENROLLMENT_REQUESTS, uid),
+    (snap) => {
+      if (!snap.exists()) {
+        onData(null);
+        return;
+      }
+      const data = snap.data() as Record<string, unknown>;
+      onData({
+        uid: snap.id,
+        name: String(data.name || ''),
+        email: String(data.email || ''),
+        designation: String(data.designation || 'Editorial Member'),
+        batchOrDepartment: data.batchOrDepartment ? String(data.batchOrDepartment) : undefined,
+        reason: data.reason ? String(data.reason) : undefined,
+        status: (data.status as EnrollmentRequest['status']) || 'pending',
+        requestedAt: toIsoString(data.requestedAt),
+        updatedAt: toIsoString(data.updatedAt),
+        reviewedByUid: data.reviewedByUid ? String(data.reviewedByUid) : undefined,
+        reviewedByName: data.reviewedByName ? String(data.reviewedByName) : undefined,
+        reviewedAt: data.reviewedAt ? toIsoString(data.reviewedAt) : undefined,
+        reviewNote: data.reviewNote ? String(data.reviewNote) : undefined,
+        assignedRole: data.assignedRole ? (data.assignedRole as EnrollmentRequest['assignedRole']) : undefined,
+      });
     },
     (err) => onError?.(err),
   );

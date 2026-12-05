@@ -1,6 +1,6 @@
 import React, { useMemo, useState } from 'react';
 import { Link } from 'react-router-dom';
-import { MailCheck, Search, Trash2, UserPlus, X } from 'lucide-react';
+import { Check, MailCheck, Search, Trash2, UserCheck, UserPlus, X } from 'lucide-react';
 import { USE_CLOUD_FUNCTIONS } from '@/config/firebase.config';
 import { useAuth } from '@/contexts/AuthContext';
 import { usePortalData } from '@/contexts/PortalDataContext';
@@ -10,8 +10,10 @@ import type { UserRole } from '@/types/domain';
 
 export const MembersDirectoryPage: React.FC = () => {
   const { effectiveRole } = useAuth();
-  const { members, memberInvites } = usePortalData();
+  const { members, memberInvites, enrollmentRequests } = usePortalData();
   const isStaff = effectiveRole === 'super_admin' || effectiveRole === 'secretary';
+  const [requestRoles, setRequestRoles] = useState<Record<string, 'member' | 'secretary'>>({});
+  const [reviewingUid, setReviewingUid] = useState<string | null>(null);
 
   const [queryText, setQueryText] = useState('');
   const [roleFilter, setRoleFilter] = useState<'all' | UserRole>('all');
@@ -126,6 +128,99 @@ export const MembersDirectoryPage: React.FC = () => {
           <option value="member">Member</option>
         </select>
       </div>
+
+      {/* Pending Access Requests Queue (Staff Only) */}
+      {isStaff && enrollmentRequests.length > 0 && (
+        <div className="portal-card-warm p-5 space-y-3">
+          <div className="flex items-center gap-2 text-xs font-bold uppercase tracking-wider text-navy-900">
+            <UserCheck className="h-4 w-4" />
+            Pending Access Requests ({enrollmentRequests.length})
+          </div>
+          <p className="text-xs text-slate-600">
+            The portal is in invite-only mode. Approve or decline new member enrollment requests below.
+          </p>
+          <div className="space-y-2.5">
+            {enrollmentRequests.map((req) => {
+              const selectedRole = requestRoles[req.uid] || 'member';
+              const isReviewing = reviewingUid === req.uid;
+              return (
+                <div
+                  key={req.uid}
+                  className="flex flex-col sm:flex-row sm:items-center justify-between gap-3 rounded-xl border border-beige-300 bg-white px-4 py-3 text-xs"
+                >
+                  <div className="min-w-0 space-y-0.5">
+                    <p className="font-semibold text-navy-900">
+                      {req.name} <span className="font-normal text-slate-500">({req.designation})</span>
+                    </p>
+                    <p className="text-slate-600 truncate">
+                      {req.email}
+                      {req.batchOrDepartment ? ` • ${req.batchOrDepartment}` : ''}
+                    </p>
+                    {req.reason && <p className="text-slate-500 italic">"{req.reason}"</p>}
+                  </div>
+                  <div className="flex flex-wrap items-center gap-2 shrink-0">
+                    {effectiveRole === 'super_admin' && (
+                      <select
+                        disabled={isReviewing}
+                        value={selectedRole}
+                        onChange={(e) =>
+                          setRequestRoles((prev) => ({
+                            ...prev,
+                            [req.uid]: e.target.value as 'member' | 'secretary',
+                          }))
+                        }
+                        className="input-field py-1.5 text-xs w-32"
+                      >
+                        <option value="member">Member</option>
+                        <option value="secretary">Secretary</option>
+                      </select>
+                    )}
+                    <button
+                      type="button"
+                      disabled={isReviewing}
+                      onClick={async () => {
+                        setReviewingUid(req.uid);
+                        try {
+                          await backendApi.reviewEnrollmentRequest({
+                            targetUid: req.uid,
+                            decision: 'approved',
+                            assignedRole: selectedRole,
+                          });
+                        } finally {
+                          setReviewingUid(null);
+                        }
+                      }}
+                      className="btn-primary py-1.5 px-3 text-xs"
+                    >
+                      <Check className="h-3.5 w-3.5" />
+                      Approve
+                    </button>
+                    <button
+                      type="button"
+                      disabled={isReviewing}
+                      onClick={async () => {
+                        setReviewingUid(req.uid);
+                        try {
+                          await backendApi.reviewEnrollmentRequest({
+                            targetUid: req.uid,
+                            decision: 'rejected',
+                          });
+                        } finally {
+                          setReviewingUid(null);
+                        }
+                      }}
+                      className="btn-secondary py-1.5 px-3 text-xs text-rose-700 hover:bg-rose-50"
+                    >
+                      <X className="h-3.5 w-3.5" />
+                      Decline
+                    </button>
+                  </div>
+                </div>
+              );
+            })}
+          </div>
+        </div>
+      )}
 
       {/* Pre-Approved Email Registry (Staff Only) */}
       {isStaff && unclaimedInvites.length > 0 && (

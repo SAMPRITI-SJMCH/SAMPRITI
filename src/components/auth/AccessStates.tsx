@@ -1,6 +1,9 @@
 import React, { useEffect, useState } from 'react';
-import { AlertTriangle, KeyRound, LogOut, ShieldOff } from 'lucide-react';
+import { AlertTriangle, Clock, KeyRound, LogOut, Send, ShieldOff } from 'lucide-react';
 import { useAuth } from '@/contexts/AuthContext';
+import { subscribeOwnEnrollmentRequest } from '@/services/db/members.repo';
+import { backendApi } from '@/services/functions/backendApi';
+import type { EnrollmentRequest } from '@/types/domain';
 
 export const FirebaseConfigMissingScreen: React.FC<{ missingKeys: string[] }> = ({
   missingKeys,
@@ -162,6 +165,164 @@ export const ProfileSetupErrorScreen: React.FC<{ errorMessage: string | null }> 
             Retry Connection
           </button>
           <button type="button" onClick={() => void signOut()} className="btn-secondary flex-1">
+            <LogOut className="h-4 w-4" />
+            Sign Out
+          </button>
+        </div>
+      </div>
+    </div>
+  );
+};
+
+export const PendingApprovalScreen: React.FC = () => {
+  const { identity, refreshSession, signOut } = useAuth();
+  const [requestDoc, setRequestDoc] = useState<EnrollmentRequest | null>(null);
+  const [name, setName] = useState(identity?.displayName || '');
+  const [designation, setDesignation] = useState('Editorial Member');
+  const [batchOrDepartment, setBatchOrDepartment] = useState('');
+  const [reason, setReason] = useState('');
+  const [busy, setBusy] = useState(false);
+  const [feedback, setFeedback] = useState<string | null>(null);
+  const [error, setError] = useState<string | null>(null);
+
+  useEffect(() => {
+    if (!identity?.uid) return;
+    return subscribeOwnEnrollmentRequest(identity.uid, (req) => {
+      setRequestDoc(req);
+      if (req?.status === 'approved') {
+        void refreshSession();
+      }
+    });
+  }, [identity?.uid, refreshSession]);
+
+  const handleSubmitRequest = async (e: React.FormEvent) => {
+    e.preventDefault();
+    setBusy(true);
+    setError(null);
+    setFeedback(null);
+    try {
+      await backendApi.submitEnrollmentRequest({
+        name: name.trim(),
+        designation: designation.trim(),
+        batchOrDepartment: batchOrDepartment.trim(),
+        reason: reason.trim(),
+      });
+      setFeedback('Access request submitted. An administrator or secretary will review your request.');
+    } catch (err) {
+      setError(err instanceof Error ? err.message : 'Unable to submit enrollment request.');
+    } finally {
+      setBusy(false);
+    }
+  };
+
+  return (
+    <div className="min-h-screen bg-beige-100 flex items-center justify-center p-6">
+      <div className="max-w-lg w-full portal-card p-8 shadow-elevated space-y-5">
+        <div className="flex items-center gap-3 text-navy-900">
+          <div className="flex h-12 w-12 items-center justify-center rounded-2xl bg-beige-200 border border-beige-300">
+            <Clock className="h-6 w-6 text-navy-800" />
+          </div>
+          <div>
+            <p className="text-[11px] font-bold uppercase tracking-widest text-navy-600">
+              Invite-Only Membership Portal
+            </p>
+            <h1 className="font-serif text-2xl font-bold text-navy-900">
+              {requestDoc?.status === 'pending'
+                ? 'Awaiting Administrative Approval'
+                : requestDoc?.status === 'rejected'
+                  ? 'Enrollment Request Declined'
+                  : 'Request SAMPRITI Portal Access'}
+            </h1>
+          </div>
+        </div>
+
+        <p className="text-sm text-slate-600">
+          Signed in as <span className="font-semibold text-navy-900">{identity?.email}</span>. New member enrollment is restricted to pre-approved invites or staff approval.
+        </p>
+
+        {error && (
+          <div className="rounded-xl border border-rose-200 bg-rose-50 p-3 text-xs text-rose-800">
+            {error}
+          </div>
+        )}
+        {feedback && (
+          <div className="rounded-xl border border-emerald-200 bg-emerald-50 p-3 text-xs text-emerald-800">
+            {feedback}
+          </div>
+        )}
+
+        {requestDoc?.status === 'pending' ? (
+          <div className="rounded-xl border border-beige-300 bg-beige-50 p-4 text-xs text-slate-700 space-y-1.5">
+            <p className="font-semibold text-navy-900">Request Submitted</p>
+            <p>
+              Name: <span className="font-medium">{requestDoc.name}</span> ({requestDoc.designation})
+            </p>
+            {requestDoc.requestedAt && (
+              <p className="text-slate-500">
+                Submitted: {new Date(requestDoc.requestedAt).toLocaleString('en-IN')}
+              </p>
+            )}
+          </div>
+        ) : requestDoc?.status === 'rejected' ? (
+          <div className="rounded-xl border border-rose-200 bg-rose-50 p-4 text-xs text-rose-800 space-y-1">
+            <p className="font-semibold">Previous request was not approved</p>
+            {requestDoc.reviewNote && <p>Note: {requestDoc.reviewNote}</p>}
+          </div>
+        ) : (
+          <form onSubmit={handleSubmitRequest} className="space-y-3">
+            <div>
+              <label className="text-xs font-semibold uppercase text-navy-800">Full Name</label>
+              <input
+                required
+                value={name}
+                onChange={(e) => setName(e.target.value)}
+                placeholder="Your full name"
+                className="input-field mt-1"
+              />
+            </div>
+            <div className="grid grid-cols-1 sm:grid-cols-2 gap-3">
+              <div>
+                <label className="text-xs font-semibold uppercase text-navy-800">Designation / Role</label>
+                <input
+                  required
+                  value={designation}
+                  onChange={(e) => setDesignation(e.target.value)}
+                  placeholder="Editorial Member"
+                  className="input-field mt-1"
+                />
+              </div>
+              <div>
+                <label className="text-xs font-semibold uppercase text-navy-800">Batch / Department</label>
+                <input
+                  value={batchOrDepartment}
+                  onChange={(e) => setBatchOrDepartment(e.target.value)}
+                  placeholder="e.g., 2023 MBBS"
+                  className="input-field mt-1"
+                />
+              </div>
+            </div>
+            <div>
+              <label className="text-xs font-semibold uppercase text-navy-800">Reason / Verification Note</label>
+              <textarea
+                rows={2}
+                value={reason}
+                onChange={(e) => setReason(e.target.value)}
+                placeholder="Mention your committee or contributor role in SAMPRITI..."
+                className="input-field mt-1"
+              />
+            </div>
+            <button type="submit" disabled={busy} className="btn-primary w-full">
+              <Send className="h-4 w-4" />
+              {busy ? 'Submitting Request...' : 'Submit Access Request'}
+            </button>
+          </form>
+        )}
+
+        <div className="flex flex-wrap gap-3 pt-2 border-t border-beige-200">
+          <button type="button" onClick={() => void refreshSession()} className="btn-secondary flex-1 text-xs">
+            Check Approval Status
+          </button>
+          <button type="button" onClick={() => void signOut()} className="btn-secondary flex-1 text-xs">
             <LogOut className="h-4 w-4" />
             Sign Out
           </button>

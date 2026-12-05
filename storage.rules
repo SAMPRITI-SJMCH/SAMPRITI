@@ -5,14 +5,44 @@ service firebase.storage {
       return request.auth != null;
     }
 
+    // Cross-service Firestore lookup works on Spark & Blaze when targeting the (default) Firestore database.
+    // Note: each evaluation that falls back from custom claims consumes up to 1 Firestore document read.
+    function memberExists(uid) {
+      return firestore.exists(/databases/(default)/documents/members/$(uid));
+    }
+
+    function memberData(uid) {
+      return firestore.get(/databases/(default)/documents/members/$(uid)).data;
+    }
+
     function roleClaim() {
-      return isSignedIn() && ('role' in request.auth.token)
+      return isSignedIn()
+        && ('role' in request.auth.token)
+        && request.auth.token.role in ['super_admin', 'secretary', 'member']
         ? request.auth.token.role
         : null;
     }
 
+    function effectiveRole() {
+      return !isSignedIn()
+        ? null
+        : memberExists(request.auth.uid)
+          ? (memberData(request.auth.uid).status == 'active'
+              ? memberData(request.auth.uid).role
+              : null)
+          : roleClaim();
+    }
+
+    function isSuperAdmin() {
+      return effectiveRole() == 'super_admin';
+    }
+
     function isStaff() {
-      return roleClaim() == 'super_admin' || roleClaim() == 'secretary';
+      return effectiveRole() in ['super_admin', 'secretary'];
+    }
+
+    function isActiveMember() {
+      return effectiveRole() in ['super_admin', 'secretary', 'member'];
     }
 
     function isValidImage() {
@@ -35,30 +65,30 @@ service firebase.storage {
         );
     }
 
-    // Authorised profile photographs
+    // Authorised profile photographs (readable by active members or the owner)
     match /profiles/{uid}/{fileName} {
-      allow read: if isSignedIn();
-      allow write: if isSignedIn() && (request.auth.uid == uid || roleClaim() == 'super_admin') && isValidImage();
-      allow delete: if isSignedIn() && (request.auth.uid == uid || roleClaim() == 'super_admin');
+      allow read: if isActiveMember() || (isSignedIn() && request.auth.uid == uid);
+      allow write: if isActiveMember() && (request.auth.uid == uid || isSuperAdmin()) && isValidImage();
+      allow delete: if isActiveMember() && (request.auth.uid == uid || isSuperAdmin());
     }
 
-    // Task submission files
+    // Task submission files (readable by owner or staff)
     match /task_submissions/{taskId}/{uid}/{fileName} {
-      allow read: if isSignedIn() && (request.auth.uid == uid || isStaff());
-      allow write: if isSignedIn() && request.auth.uid == uid && isValidDocumentOrImage();
-      allow delete: if isSignedIn() && (request.auth.uid == uid || roleClaim() == 'super_admin');
+      allow read: if isActiveMember() && (request.auth.uid == uid || isStaff());
+      allow write: if isActiveMember() && request.auth.uid == uid && isValidDocumentOrImage();
+      allow delete: if isActiveMember() && (request.auth.uid == uid || isSuperAdmin());
     }
 
     // Task instruction attachments
     match /tasks/{taskId}/brief/{fileName} {
-      allow read: if isSignedIn();
+      allow read: if isActiveMember();
       allow write: if isStaff() && isValidDocumentOrImage();
       allow delete: if isStaff();
     }
 
     // Event documents and photographs
     match /events/{eventId}/{folder}/{fileName} {
-      allow read: if isSignedIn();
+      allow read: if isActiveMember();
       allow write: if isStaff() && (
         (folder == 'photos' && isValidImage()) ||
         (folder == 'documents' && isValidDocumentOrImage())

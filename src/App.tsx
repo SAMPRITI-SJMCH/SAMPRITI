@@ -8,6 +8,7 @@ import {
   AccessDeniedScreen,
   FirebaseConfigMissingScreen,
   LoadingPortalScreen,
+  PendingApprovalScreen,
   ProfileSetupErrorScreen,
 } from '@/components/auth/AccessStates';
 import { LoginPage } from '@/components/auth/LoginPage';
@@ -47,6 +48,9 @@ const ProtectedPortalRoutes: React.FC = () => {
   }
   if (gateState === 'unauthenticated') {
     return <LoginPage />;
+  }
+  if (gateState === 'pending_approval') {
+    return <PendingApprovalScreen />;
   }
   if (gateState === 'error') {
     return <ProfileSetupErrorScreen errorMessage={authError} />;

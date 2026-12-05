@@ -35,8 +35,27 @@ const cloudFunctionsApi = {
   }) =>
     callBackend<
       typeof payload,
-      { created: boolean; role: UserRole; pendingVerifiedRole?: UserRole | null }
+      {
+        created: boolean;
+        role: UserRole;
+        pendingVerifiedRole?: UserRole | null;
+        enrollmentRequired?: boolean;
+      }
     >('syncSelfMemberProfile', payload),
+
+  submitEnrollmentRequest: (payload: {
+    name: string;
+    designation: string;
+    batchOrDepartment?: string;
+    reason?: string;
+  }) => callBackend<typeof payload, { success: boolean }>('submitEnrollmentRequest', payload),
+
+  reviewEnrollmentRequest: (payload: {
+    targetUid: string;
+    decision: 'approved' | 'rejected';
+    assignedRole?: Extract<UserRole, 'secretary' | 'member'>;
+    reviewNote?: string;
+  }) => callBackend<typeof payload, { success: boolean }>('reviewEnrollmentRequest', payload),
 
   createMemberInvite: (payload: {
     email: string;
@@ -66,6 +85,12 @@ const cloudFunctionsApi = {
     status?: MemberStatus;
     designation?: string;
   }) => callBackend<typeof payload, { success: boolean }>('assignMemberRole', payload),
+
+  transferSuperAdminSuccession: (payload: {
+    incomingUid: string;
+    confirmEmail: string;
+    demoteSelfTo?: Extract<UserRole, 'secretary' | 'member'>;
+  }) => callBackend<typeof payload, { success: boolean; incomingUid: string }>('transferSuperAdminSuccession', payload),
 
   createOrUpdateEvent: (payload: {
     eventId?: string;

@@ -1,6 +1,10 @@
 import React, { createContext, useContext, useEffect, useState } from 'react';
 import { useAuth } from '@/contexts/AuthContext';
-import { subscribeAllMembers, subscribeMemberInvites } from '@/services/db/members.repo';
+import {
+  subscribeAllMembers,
+  subscribeEnrollmentRequests,
+  subscribeMemberInvites,
+} from '@/services/db/members.repo';
 import { subscribeEvents } from '@/services/db/events.repo';
 import { subscribeTasks, subscribeTaskSubmissions, subscribeTeams } from '@/services/db/tasks.repo';
 import { subscribeCreditTransactions } from '@/services/db/credits.repo';
@@ -10,12 +14,15 @@ import {
   DEFAULT_CREDIT_POLICY,
   DEFAULT_PORTAL_CONFIG,
   subscribeAuditLogs,
+  subscribeBootstrapInfo,
   subscribeSystemSettings,
 } from '@/services/db/admin.repo';
 import type {
   AuditLogEntry,
+  BootstrapConfigInfo,
   CreditPolicySettings,
   CreditTransaction,
+  EnrollmentRequest,
   MemberInvite,
   MemberProfile,
   PortalConfigSettings,
@@ -30,6 +37,8 @@ import type {
 interface PortalDataContextValue {
   members: MemberProfile[];
   memberInvites: MemberInvite[];
+  enrollmentRequests: EnrollmentRequest[];
+  bootstrapInfo: BootstrapConfigInfo | null;
   events: SocietyEvent[];
   tasks: SocietyTask[];
   teams: SocietyTeam[];
@@ -51,6 +60,8 @@ export const PortalDataProvider: React.FC<{ children: React.ReactNode }> = ({ ch
 
   const [members, setMembers] = useState<MemberProfile[]>([]);
   const [memberInvites, setMemberInvites] = useState<MemberInvite[]>([]);
+  const [enrollmentRequests, setEnrollmentRequests] = useState<EnrollmentRequest[]>([]);
+  const [bootstrapInfo, setBootstrapInfo] = useState<BootstrapConfigInfo | null>(null);
   const [events, setEvents] = useState<SocietyEvent[]>([]);
   const [tasks, setTasks] = useState<SocietyTask[]>([]);
   const [teams, setTeams] = useState<SocietyTeam[]>([]);
@@ -67,6 +78,8 @@ export const PortalDataProvider: React.FC<{ children: React.ReactNode }> = ({ ch
     if (gateState !== 'authenticated' || !identity) {
       setMembers([]);
       setMemberInvites([]);
+      setEnrollmentRequests([]);
+      setBootstrapInfo(null);
       setEvents([]);
       setTasks([]);
       setTeams([]);
@@ -113,14 +126,18 @@ export const PortalDataProvider: React.FC<{ children: React.ReactNode }> = ({ ch
 
     if (effectiveRole === 'super_admin' || effectiveRole === 'secretary') {
       unsubs.push(subscribeMemberInvites(setMemberInvites, pushError('member_invites')));
+      unsubs.push(subscribeEnrollmentRequests(setEnrollmentRequests, pushError('enrollment_requests')));
     } else {
       setMemberInvites([]);
+      setEnrollmentRequests([]);
     }
 
     if (effectiveRole === 'super_admin') {
       unsubs.push(subscribeAuditLogs(setAuditLogs, pushError('audit_logs')));
+      unsubs.push(subscribeBootstrapInfo(setBootstrapInfo, pushError('bootstrap')));
     } else {
       setAuditLogs([]);
+      setBootstrapInfo(null);
     }
 
     return () => {
@@ -135,6 +152,8 @@ export const PortalDataProvider: React.FC<{ children: React.ReactNode }> = ({ ch
       value={{
         members,
         memberInvites,
+        enrollmentRequests,
+        bootstrapInfo,
         events,
         tasks,
         teams,

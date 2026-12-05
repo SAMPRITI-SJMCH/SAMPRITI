@@ -47,23 +47,41 @@ async function uploadToPath(
 ): Promise<AttachmentRef> {
   const { storage } = getFirebaseClient();
   const storageRef = ref(storage, storagePath);
-  const snapshot = await uploadBytes(storageRef, file, {
-    contentType: file.type,
-    customMetadata: {
+  try {
+    const snapshot = await uploadBytes(storageRef, file, {
+      contentType: file.type,
+      customMetadata: {
+        uploadedByUid,
+        originalName: file.name,
+      },
+    });
+    const url = await getDownloadURL(snapshot.ref);
+    return {
+      name: file.name,
+      storagePath,
+      url,
+      contentType: file.type,
+      sizeBytes: file.size,
       uploadedByUid,
-      originalName: file.name,
-    },
-  });
-  const url = await getDownloadURL(snapshot.ref);
-  return {
-    name: file.name,
-    storagePath,
-    url,
-    contentType: file.type,
-    sizeBytes: file.size,
-    uploadedByUid,
-    uploadedAt: new Date().toISOString(),
-  };
+      uploadedAt: new Date().toISOString(),
+    };
+  } catch (err: unknown) {
+    const code =
+      typeof err === 'object' && err !== null && 'code' in err
+        ? String((err as { code?: unknown }).code || '')
+        : '';
+    if (code === 'storage/unauthorized') {
+      throw new Error(
+        'Upload denied by Firebase Storage security rules. Ensure your membership is active, storage.rules are deployed, and you have permission for this upload path.',
+      );
+    }
+    if (code === 'storage/bucket-not-found' || code === 'storage/unknown') {
+      throw new Error(
+        'Firebase Storage bucket is unavailable or not yet initialized in Firebase Console for this project.',
+      );
+    }
+    throw err;
+  }
 }
 
 export async function uploadProfileAvatar(uid: string, file: File): Promise<AttachmentRef> {

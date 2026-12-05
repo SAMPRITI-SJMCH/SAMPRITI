@@ -25,15 +25,17 @@ service cloud.firestore {
       return get(/databases/$(database)/documents/members/$(uid)).data;
     }
 
-    // Role comes from Firebase Custom Claims first, falling back to the tamper-protected members/{uid}.role
-    // so the portal also works securely on Spark plan before Cloud Functions are deployed.
+    // Firestore members/{uid} status & role are authoritative when the document exists so demotions
+    // and suspensions take effect immediately on Spark, falling back to token claims only if absent.
     function effectiveRole() {
       return !isSignedIn()
         ? null
-        : (('role' in request.auth.token) && request.auth.token.role in ['super_admin', 'secretary', 'member'])
-          ? request.auth.token.role
-          : (memberDocExists(request.auth.uid) && memberDocData(request.auth.uid).status == 'active'
+        : memberDocExists(request.auth.uid)
+          ? (memberDocData(request.auth.uid).status == 'active'
               ? memberDocData(request.auth.uid).role
+              : null)
+          : (('role' in request.auth.token) && request.auth.token.role in ['super_admin', 'secretary', 'member']
+              ? request.auth.token.role
               : null);
     }
 
@@ -56,6 +58,61 @@ service cloud.firestore {
       );
     }
 
+    function bootstrapDocExists() {
+      return exists(/databases/$(database)/documents/system_settings/bootstrap);
+    }
+
+    function bootstrapDocData() {
+      return get(/databases/$(database)/documents/system_settings/bootstrap).data;
+    }
+
+    // Single-use bootstrap Super Admin claim: locked once claimedByUid is recorded.
+    function isBootstrapSuperAdminCaller() {
+      return isEmailVerified()
+        && bootstrapDocExists()
+        && ('superAdminEmail' in bootstrapDocData())
+        && bootstrapDocData().superAdminEmail is string
+        && bootstrapDocData().superAdminEmail.lower() == emailLower()
+        && (
+          !('claimedByUid' in bootstrapDocData())
+          || bootstrapDocData().claimedByUid == null
+          || bootstrapDocData().claimedByUid == request.auth.uid
+        );
+    }
+
+    function portalConfigExists() {
+      return exists(/databases/$(database)/documents/system_settings/portal_config);
+    }
+
+    function portalConfigData() {
+      return get(/databases/$(database)/documents/system_settings/portal_config).data;
+    }
+
+    // Secure default: invite_only enrollment unless explicitly opened by Super Admin.
+    function registrationMode() {
+      return portalConfigExists()
+        && ('registrationMode' in portalConfigData())
+        && portalConfigData().registrationMode in ['invite_only', 'open']
+        ? portalConfigData().registrationMode
+        : 'invite_only';
+    }
+
+    function creditPolicyExists() {
+      return exists(/databases/$(database)/documents/system_settings/credit_policy);
+    }
+
+    function creditPolicyData() {
+      return get(/databases/$(database)/documents/system_settings/credit_policy).data;
+    }
+
+    function secretaryCreditCap() {
+      return creditPolicyExists()
+        && ('secretaryMaxAwardPerAction' in creditPolicyData())
+        && (creditPolicyData().secretaryMaxAwardPerAction is int || creditPolicyData().secretaryMaxAwardPerAction is float)
+        ? creditPolicyData().secretaryMaxAwardPerAction
+        : 50;
+    }
+
     function inviteExistsForCaller() {
       return hasEmail() && exists(/databases/$(database)/documents/member_invites/$(emailLower()));
     }
@@ -64,48 +121,71 @@ service cloud.firestore {
       return get(/databases/$(database)/documents/member_invites/$(emailLower())).data;
     }
 
-    function isBootstrapSuperAdminCaller() {
-      return isEmailVerified()
-        && exists(/databases/$(database)/documents/system_settings/bootstrap)
-        && ('superAdminEmail' in get(/databases/$(database)/documents/system_settings/bootstrap).data)
-        && get(/databases/$(database)/documents/system_settings/bootstrap).data.superAdminEmail is string
-        && get(/databases/$(database)/documents/system_settings/bootstrap).data.superAdminEmail.lower() == emailLower();
+    function unclaimedOrOwnInviteForCaller() {
+      return inviteExistsForCaller()
+        && (
+          !('claimedByUid' in inviteDataForCaller())
+          || inviteDataForCaller().claimedByUid == null
+          || inviteDataForCaller().claimedByUid == request.auth.uid
+        );
     }
 
     function allowedInitialRoleForSelf() {
       return isBootstrapSuperAdminCaller()
         ? 'super_admin'
-        : (inviteExistsForCaller() && !('claimedByUid' in inviteDataForCaller()))
+        : unclaimedOrOwnInviteForCaller()
           ? ((inviteDataForCaller().role == 'member' || isEmailVerified())
               ? inviteDataForCaller().role
               : 'member')
           : 'member';
     }
 
-    // Member profiles
+    // Members directory documents & private subcollections
     match /members/{uid} {
       allow read: if isActiveMember() || (isSignedIn() && request.auth.uid == uid);
 
-      // Users may only create their own profile with zeroed stats and a server/invite-validated role.
-      allow create: if isSignedIn()
+      allow create: if (
+        isSuperAdmin()
+        && request.resource.data.uid == uid
+        && request.resource.data.role in ['super_admin', 'secretary', 'member']
+        && request.resource.data.status in ['active', 'suspended']
+      ) || (
+        isSecretary()
+        && request.resource.data.uid == uid
+        && request.resource.data.role == 'member'
+        && request.resource.data.status == 'active'
+        && request.resource.data.stats.totalCredits == 0
+        && request.resource.data.stats.completedTasks == 0
+      ) || (
+        isSignedIn()
         && request.auth.uid == uid
         && request.resource.data.uid == uid
         && request.resource.data.status == 'active'
         && request.resource.data.role == allowedInitialRoleForSelf()
         && request.resource.data.stats.totalCredits == 0
-        && request.resource.data.stats.completedTasks == 0;
+        && request.resource.data.stats.completedTasks == 0
+        && !('phone' in request.resource.data)
+        && (
+          isBootstrapSuperAdminCaller()
+          || unclaimedOrOwnInviteForCaller()
+          || registrationMode() == 'open'
+        )
+      );
 
-      // Self profile edits cannot alter role, status, stats, or achievements.
-      // Staff can update member stats/achievements; only super_admin can alter roles or status.
       allow update: if (
+        // Self editable profile fields (cannot touch role, status, stats, or write PII phone to public doc)
         isSignedIn()
         && request.auth.uid == uid
         && isActiveMember()
         && !request.resource.data.diff(resource.data).affectedKeys().hasAny([
           'uid', 'role', 'status', 'stats', 'achievements', 'joinedAt'
         ])
+        && (
+          !request.resource.data.diff(resource.data).affectedKeys().hasAny(['phone'])
+          || !('phone' in request.resource.data)
+        )
       ) || (
-        // Allow user to claim their pre-approved invite/bootstrap role once email is verified
+        // Claim pre-approved invite or single-use bootstrap Super Admin role once email is verified
         isSignedIn()
         && request.auth.uid == uid
         && isActiveMember()
@@ -113,29 +193,70 @@ service cloud.firestore {
         && request.resource.data.diff(resource.data).affectedKeys().hasOnly(['role', 'designation', 'updatedAt'])
         && request.resource.data.role == allowedInitialRoleForSelf()
       ) || (
+        // Secretaries can only update stats/achievements during approved task review or bonus issuance within cap
         isSecretary()
-        && !request.resource.data.diff(resource.data).affectedKeys().hasAny([
-          'uid', 'role', 'status', 'joinedAt'
-        ])
+        && request.resource.data.diff(resource.data).affectedKeys().hasOnly(['stats', 'achievements', 'updatedAt'])
+        && request.resource.data.stats.totalCredits >= resource.data.stats.totalCredits
+        && (request.resource.data.stats.totalCredits - resource.data.stats.totalCredits) <= secretaryCreditCap()
       ) || isSuperAdmin();
 
       allow delete: if false;
 
-      // Private FCM device tokens per user
+      // Private member contact info (phone, emergency contact) isolated from directory reads
+      match /private/{docId} {
+        allow read: if isSignedIn() && (request.auth.uid == uid || isStaff());
+        allow create, update: if isSignedIn() && (request.auth.uid == uid || isSuperAdmin());
+        allow delete: if isSuperAdmin();
+      }
+
+      // Per-member FCM device registration tokens
       match /devices/{deviceId} {
         allow read, create, update, delete: if isSignedIn() && request.auth.uid == uid;
       }
     }
 
-    // Pre-approved email-to-role invites
+    // Pending enrollment / access requests when portal is in invite_only mode
+    match /enrollment_requests/{uid} {
+      allow read: if isStaff() || (isSignedIn() && request.auth.uid == uid);
+      allow create: if isSignedIn()
+        && request.auth.uid == uid
+        && request.resource.data.uid == uid
+        && request.resource.data.status == 'pending'
+        && request.resource.data.email is string
+        && !memberDocExists(uid)
+        && !('reviewedByUid' in request.resource.data);
+      allow update: if (
+        isSignedIn()
+        && request.auth.uid == uid
+        && resource.data.status == 'pending'
+        && request.resource.data.diff(resource.data).affectedKeys().hasOnly([
+          'name', 'designation', 'batchOrDepartment', 'reason', 'updatedAt'
+        ])
+      ) || (
+        isStaff()
+        && resource.data.status == 'pending'
+        && request.resource.data.status in ['approved', 'rejected']
+        && request.resource.data.reviewedByUid == request.auth.uid
+      );
+      allow delete: if isSuperAdmin();
+    }
+
+    // Member pre-invites keyed by lowercase email
     match /member_invites/{emailKey} {
       allow read: if isStaff() || (hasEmail() && emailLower() == emailKey);
-      allow create, update: if isSuperAdmin() || (
-        isSecretary() && request.resource.data.role == 'member'
+      allow create: if isSuperAdmin() || (
+        isSecretary()
+        && request.resource.data.role == 'member'
+        && !('claimedByUid' in request.resource.data)
+      );
+      allow update: if isSuperAdmin() || (
+        isSecretary()
+        && request.resource.data.role == 'member'
+        && !('claimedByUid' in request.resource.data)
       ) || (
-        // Allow user to mark their own invite claimed upon initial signup
         hasEmail()
         && emailLower() == emailKey
+        && !('claimedByUid' in resource.data && resource.data.claimedByUid != null)
         && request.resource.data.diff(resource.data).affectedKeys().hasOnly(['claimedByUid', 'claimedAt'])
         && request.resource.data.claimedByUid == request.auth.uid
       );
@@ -155,14 +276,26 @@ service cloud.firestore {
       allow delete: if isSuperAdmin();
     }
 
-    // Tasks — staff manage tasks; members can only read tasks assigned to them and update their own progress state.
+    // Tasks — staff manage tasks; members can only read assigned tasks and update strictly their own UID entry
     match /tasks/{taskId} {
       allow read: if isStaff() || (isActiveMember() && request.auth.uid in resource.data.assignedTo);
-      allow create: if isStaff();
-      allow update: if isStaff() || (
+      allow create: if isSuperAdmin() || (
+        isSecretary()
+        && (request.resource.data.creditValue is int || request.resource.data.creditValue is float)
+        && request.resource.data.creditValue >= 0
+        && request.resource.data.creditValue <= secretaryCreditCap()
+      );
+      allow update: if isSuperAdmin() || (
+        isSecretary()
+        && (request.resource.data.creditValue is int || request.resource.data.creditValue is float)
+        && request.resource.data.creditValue >= 0
+        && request.resource.data.creditValue <= secretaryCreditCap()
+      ) || (
         isActiveMember()
         && request.auth.uid in resource.data.assignedTo
         && request.resource.data.diff(resource.data).affectedKeys().hasOnly(['assigneeStates', 'updatedAt'])
+        && request.resource.data.assigneeStates.diff(resource.data.assigneeStates).affectedKeys().hasOnly([request.auth.uid])
+        && resource.data.assigneeStates[request.auth.uid].status != 'approved'
         && request.resource.data.assigneeStates[request.auth.uid].creditsAwarded
            == resource.data.assigneeStates[request.auth.uid].creditsAwarded
         && request.resource.data.assigneeStates[request.auth.uid].status in ['assigned', 'in_progress', 'submitted']
@@ -170,24 +303,51 @@ service cloud.firestore {
       allow delete: if isSuperAdmin();
     }
 
-    // Task submissions — members can create/read their own; staff can review (never their own submission).
+    // Task submissions — must belong to an assigned task; approved submissions cannot be re-reviewed
     match /task_submissions/{submissionId} {
       allow read: if isStaff() || (isActiveMember() && resource.data.memberUid == request.auth.uid);
       allow create: if isActiveMember()
         && request.resource.data.memberUid == request.auth.uid
-        && request.resource.data.status == 'submitted';
-      allow update: if isStaff() && resource.data.memberUid != request.auth.uid;
+        && request.resource.data.status == 'submitted'
+        && request.resource.data.taskId is string
+        && exists(/databases/$(database)/documents/tasks/$(request.resource.data.taskId))
+        && (request.auth.uid in get(/databases/$(database)/documents/tasks/$(request.resource.data.taskId)).data.assignedTo);
+      allow update: if isStaff()
+        && resource.data.memberUid != request.auth.uid
+        && resource.data.status in ['submitted', 'under_review', 'revision_required']
+        && request.resource.data.status in ['under_review', 'approved', 'revision_required', 'rejected']
+        && request.resource.data.reviewedByUid == request.auth.uid
+        && (
+          isSuperAdmin()
+          || !('creditsAwarded' in request.resource.data)
+          || request.resource.data.creditsAwarded <= secretaryCreditCap()
+        );
       allow delete: if false;
     }
 
-    // Credit transactions — strictly append-only immutable ledger.
-    // Secretaries cannot deduct credits; deterministic task_{taskId}_{uid} prevents duplicate creates.
+    // Credit transactions — strictly append-only immutable ledger with authenticated actor & cap enforcement
     match /credit_transactions/{txId} {
       allow read: if isStaff() || (isActiveMember() && resource.data.memberUid == request.auth.uid);
-      allow create: if isSuperAdmin() || (
-        isSecretary()
-        && request.resource.data.amount > 0
-        && request.resource.data.type != 'admin_deduction'
+      allow create: if (
+        request.resource.data.issuedByUid == request.auth.uid
+        && request.resource.data.issuedByRole == effectiveRole()
+        && request.resource.data.memberUid is string
+        && (request.resource.data.amount is int || request.resource.data.amount is float)
+        && (
+          isSuperAdmin() || (
+            isSecretary()
+            && request.resource.data.amount > 0
+            && request.resource.data.amount <= secretaryCreditCap()
+            && request.resource.data.type in ['task_reward', 'admin_bonus', 'event_contribution']
+            && (
+              request.resource.data.type != 'task_reward'
+              || (
+                request.resource.data.taskId is string
+                && txId == ('task_' + request.resource.data.taskId + '_' + request.resource.data.memberUid)
+              )
+            )
+          )
+        )
       );
       allow update, delete: if false;
     }
@@ -199,10 +359,16 @@ service cloud.firestore {
       allow delete: if isSuperAdmin() || (isSecretary() && resource.data.authorUid == request.auth.uid);
     }
 
-    // In-app notifications
+    // Notifications — staff may dispatch freely; members may notify staff only on submission
     match /notifications/{notificationId} {
       allow read: if isSignedIn() && resource.data.recipientUid == request.auth.uid;
-      allow create: if isStaff() || isActiveMember();
+      allow create: if isStaff() || (
+        isActiveMember()
+        && request.resource.data.type == 'submission_received'
+        && request.resource.data.recipientUid is string
+        && memberDocExists(request.resource.data.recipientUid)
+        && memberDocData(request.resource.data.recipientUid).role in ['super_admin', 'secretary']
+      );
       allow update: if isSignedIn()
         && resource.data.recipientUid == request.auth.uid
         && request.resource.data.diff(resource.data).affectedKeys().hasOnly(['read'])
@@ -210,22 +376,36 @@ service cloud.firestore {
       allow delete: if false;
     }
 
-    // Audit logs — append-only; readable only by super_admin.
+    // Audit logs — immutable activity stream restricted to active members & authenticated role/uid
     match /audit_logs/{logId} {
       allow read: if isSuperAdmin();
-      allow create: if isSignedIn() && request.resource.data.actorUid == request.auth.uid;
+      allow create: if isActiveMember()
+        && request.resource.data.actorUid == request.auth.uid
+        && request.resource.data.actorRole == effectiveRole()
+        && (
+          isStaff()
+          || request.resource.data.action in [
+            'member.self_provisioned',
+            'member.auto_matched_role',
+            'task.status_updated',
+            'task.work_submitted'
+          ]
+        );
       allow update, delete: if false;
     }
 
-    // System settings
+    // System settings (bootstrap config readable by signed-in callers; writable once by matching verified bootstrap email)
     match /system_settings/{docId} {
-      allow read: if isActiveMember() || (docId == 'bootstrap' && isSignedIn());
-      allow write: if isSuperAdmin();
-    }
-
-    // Deny all other paths by default
-    match /{document=**} {
-      allow read, write: if false;
+      allow read: if isActiveMember() || (docId in ['bootstrap', 'portal_config'] && isSignedIn());
+      allow create: if isSuperAdmin();
+      allow update: if isSuperAdmin() || (
+        docId == 'bootstrap'
+        && isBootstrapSuperAdminCaller()
+        && !('claimedByUid' in resource.data && resource.data.claimedByUid != null)
+        && request.resource.data.diff(resource.data).affectedKeys().hasOnly(['claimedByUid', 'claimedAt', 'updatedAt'])
+        && request.resource.data.claimedByUid == request.auth.uid
+      );
+      allow delete: if false;
     }
   }
 }

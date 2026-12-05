@@ -11,6 +11,7 @@ import { getFirebaseClient } from '@/services/firebase/client';
 import { COLLECTIONS, toIsoString } from '@/services/db/collections';
 import type {
   AuditLogEntry,
+  BootstrapConfigInfo,
   CreditPolicySettings,
   PortalConfigSettings,
 } from '@/types/domain';
@@ -54,6 +55,7 @@ export const DEFAULT_PORTAL_CONFIG: PortalConfigSettings = {
   societyName: 'SAMPRITI – Journal Society',
   institutionName: 'Shri Jagannath Medical College and Hospital, Puri',
   academicCycle: '2026–2027',
+  registrationMode: 'invite_only',
   allowSelfProfileEdit: true,
   enablePushNotifications: true,
 };
@@ -124,4 +126,28 @@ export function subscribeSystemSettings(
     unsubPolicy();
     unsubPortal();
   };
+}
+
+export function subscribeBootstrapInfo(
+  onData: (info: BootstrapConfigInfo | null) => void,
+  onError?: (err: Error) => void,
+): Unsubscribe {
+  const { db } = getFirebaseClient();
+  return onSnapshot(
+    doc(db, COLLECTIONS.SYSTEM_SETTINGS, 'bootstrap'),
+    (snap) => {
+      if (!snap.exists()) {
+        onData(null);
+        return;
+      }
+      const data = snap.data() as Record<string, unknown>;
+      onData({
+        superAdminEmail: data.superAdminEmail ? String(data.superAdminEmail) : undefined,
+        claimedByUid: data.claimedByUid ? String(data.claimedByUid) : undefined,
+        claimedAt: data.claimedAt ? toIsoString(data.claimedAt) : undefined,
+        updatedAt: data.updatedAt ? toIsoString(data.updatedAt) : undefined,
+      });
+    },
+    (err) => onError?.(err),
+  );
 }

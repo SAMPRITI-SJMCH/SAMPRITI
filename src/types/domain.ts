@@ -2,6 +2,30 @@ export type UserRole = 'super_admin' | 'secretary' | 'member';
 
 export type MemberStatus = 'active' | 'suspended';
 
+export type EnrollmentRequestStatus = 'pending' | 'approved' | 'rejected';
+
+export interface EnrollmentRequest {
+  uid: string;
+  name: string;
+  email: string;
+  designation: string;
+  batchOrDepartment?: string;
+  reason?: string;
+  status: EnrollmentRequestStatus;
+  requestedAt: string;
+  updatedAt: string;
+  reviewedByUid?: string;
+  reviewedByName?: string;
+  reviewedAt?: string;
+  reviewNote?: string;
+  assignedRole?: UserRole;
+}
+
+export interface PrivateContactInfo {
+  phone?: string;
+  updatedAt?: string;
+}
+
 export interface MemberAchievement {
   id: string;
   title: string;
@@ -249,7 +273,7 @@ export interface AuditLogEntry {
   actorEmail?: string;
   actorRole: UserRole;
   action: string;
-  targetType: 'member' | 'task' | 'submission' | 'event' | 'credit' | 'announcement' | 'settings';
+  targetType: 'member' | 'task' | 'submission' | 'event' | 'credit' | 'announcement' | 'settings' | 'enrollment';
   targetId: string;
   details: Record<string, unknown>;
   createdAt: string;
@@ -277,8 +301,16 @@ export interface PortalConfigSettings {
   societyName: string;
   institutionName: string;
   academicCycle: string;
+  registrationMode: 'invite_only' | 'open';
   allowSelfProfileEdit: boolean;
   enablePushNotifications: boolean;
   updatedAt?: string;
   updatedByUid?: string;
+}
+
+export interface BootstrapConfigInfo {
+  superAdminEmail?: string;
+  claimedByUid?: string;
+  claimedAt?: string;
+  updatedAt?: string;
 }

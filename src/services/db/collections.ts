@@ -3,6 +3,7 @@ import { Timestamp } from 'firebase/firestore';
 export const COLLECTIONS = {
   MEMBERS: 'members',
   MEMBER_INVITES: 'member_invites',
+  ENROLLMENT_REQUESTS: 'enrollment_requests',
   TEAMS: 'teams',
   EVENTS: 'events',
   TASKS: 'tasks',

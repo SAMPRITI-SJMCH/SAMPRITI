@@ -8,7 +8,7 @@ import type { MemberStatus, UserRole } from '@/types/domain';
 
 export const AdminSettingsPage: React.FC = () => {
   const { effectiveRole, identity } = useAuth();
-  const { members, creditPolicy, portalConfig, auditLogs } = usePortalData();
+  const { members, creditPolicy, portalConfig, auditLogs, bootstrapInfo } = usePortalData();
   const isSuperAdmin = effectiveRole === 'super_admin';
 
   const [tab, setTab] = useState<'roles' | 'policy' | 'audit'>(isSuperAdmin ? 'roles' : 'policy');
@@ -19,7 +19,14 @@ export const AdminSettingsPage: React.FC = () => {
   const [highCr, setHighCr] = useState(creditPolicy.defaultHighPriorityCredits);
   const [urgentCr, setUrgentCr] = useState(creditPolicy.defaultUrgentPriorityCredits);
   const [cycle, setCycle] = useState(portalConfig.academicCycle);
+  const [registrationMode, setRegistrationMode] = useState<'invite_only' | 'open'>(
+    portalConfig.registrationMode || 'invite_only',
+  );
   const [allowSelfEdit, setAllowSelfEdit] = useState(portalConfig.allowSelfProfileEdit);
+
+  const [incomingUid, setIncomingUid] = useState('');
+  const [confirmEmail, setConfirmEmail] = useState('');
+  const [demoteSelfTo, setDemoteSelfTo] = useState<'keep' | 'secretary' | 'member'>('keep');
 
   const [busy, setBusy] = useState(false);
   const [msg, setMsg] = useState<string | null>(null);
@@ -33,6 +40,7 @@ export const AdminSettingsPage: React.FC = () => {
     setHighCr(creditPolicy.defaultHighPriorityCredits);
     setUrgentCr(creditPolicy.defaultUrgentPriorityCredits);
     setCycle(portalConfig.academicCycle);
+    setRegistrationMode(portalConfig.registrationMode || 'invite_only');
     setAllowSelfEdit(portalConfig.allowSelfProfileEdit);
   }, [creditPolicy, portalConfig]);
 
@@ -79,6 +87,7 @@ export const AdminSettingsPage: React.FC = () => {
         },
         portalConfig: {
           academicCycle: cycle,
+          registrationMode,
           allowSelfProfileEdit: allowSelfEdit,
         },
       });
@@ -150,60 +159,159 @@ export const AdminSettingsPage: React.FC = () => {
       )}
 
       {tab === 'roles' && isSuperAdmin && (
-        <div className="portal-card p-6 overflow-x-auto">
-          <h2 className="font-serif text-xl font-bold text-navy-900 mb-4">
-            Appoint Secretaries &amp; Manage Access
-          </h2>
-          <table className="w-full text-left text-xs">
-            <thead>
-              <tr className="border-b border-beige-200 uppercase tracking-wider text-slate-500">
-                <th className="py-2.5 pr-4">Member</th>
-                <th className="py-2.5 pr-4">Current Role</th>
-                <th className="py-2.5 pr-4">Assign Role</th>
-                <th className="py-2.5">Account Status</th>
-              </tr>
-            </thead>
-            <tbody className="divide-y divide-beige-100">
-              {members.map((m) => (
-                <tr key={m.uid}>
-                  <td className="py-3 pr-4">
-                    <p className="font-semibold text-navy-900">{m.name}</p>
-                    <p className="text-slate-500">{m.email}</p>
-                  </td>
-                  <td className="py-3 pr-4">
-                    <RoleBadge role={m.role} />
-                  </td>
-                  <td className="py-3 pr-4">
-                    <select
-                      disabled={busy || m.uid === identity?.uid}
-                      value={m.role}
-                      onChange={(e) =>
-                        void handleRoleChange(m.uid, e.target.value as UserRole, m.status)
-                      }
-                      className="input-field py-1.5 w-40 text-xs"
-                    >
-                      <option value="member">Member</option>
-                      <option value="secretary">Secretary</option>
-                      <option value="super_admin">Super Admin</option>
-                    </select>
-                  </td>
-                  <td className="py-3">
-                    <select
-                      disabled={busy || m.uid === identity?.uid}
-                      value={m.status}
-                      onChange={(e) =>
-                        void handleRoleChange(m.uid, m.role, e.target.value as MemberStatus)
-                      }
-                      className="input-field py-1.5 w-32 text-xs"
-                    >
-                      <option value="active">Active</option>
-                      <option value="suspended">Suspended</option>
-                    </select>
-                  </td>
+        <div className="space-y-6">
+          <div className="portal-card p-6 overflow-x-auto">
+            <h2 className="font-serif text-xl font-bold text-navy-900 mb-4">
+              Appoint Secretaries &amp; Manage Access
+            </h2>
+            <table className="w-full text-left text-xs">
+              <thead>
+                <tr className="border-b border-beige-200 uppercase tracking-wider text-slate-500">
+                  <th className="py-2.5 pr-4">Member</th>
+                  <th className="py-2.5 pr-4">Current Role</th>
+                  <th className="py-2.5 pr-4">Assign Role</th>
+                  <th className="py-2.5">Account Status</th>
                 </tr>
-              ))}
-            </tbody>
-          </table>
+              </thead>
+              <tbody className="divide-y divide-beige-100">
+                {members.map((m) => (
+                  <tr key={m.uid}>
+                    <td className="py-3 pr-4">
+                      <p className="font-semibold text-navy-900">{m.name}</p>
+                      <p className="text-slate-500">{m.email}</p>
+                    </td>
+                    <td className="py-3 pr-4">
+                      <RoleBadge role={m.role} />
+                    </td>
+                    <td className="py-3 pr-4">
+                      <select
+                        disabled={busy || m.uid === identity?.uid}
+                        value={m.role}
+                        onChange={(e) =>
+                          void handleRoleChange(m.uid, e.target.value as UserRole, m.status)
+                        }
+                        className="input-field py-1.5 w-40 text-xs"
+                      >
+                        <option value="member">Member</option>
+                        <option value="secretary">Secretary</option>
+                        <option value="super_admin">Super Admin</option>
+                      </select>
+                    </td>
+                    <td className="py-3">
+                      <select
+                        disabled={busy || m.uid === identity?.uid}
+                        value={m.status}
+                        onChange={(e) =>
+                          void handleRoleChange(m.uid, m.role, e.target.value as MemberStatus)
+                        }
+                        className="input-field py-1.5 w-32 text-xs"
+                      >
+                        <option value="active">Active</option>
+                        <option value="suspended">Suspended</option>
+                      </select>
+                    </td>
+                  </tr>
+                ))}
+              </tbody>
+            </table>
+          </div>
+
+          <div className="portal-card-warm p-6 space-y-4">
+            <div>
+              <h2 className="font-serif text-xl font-bold text-navy-900">
+                Super Admin Succession &amp; Institutional Ownership
+              </h2>
+              <p className="mt-1 text-xs text-slate-600">
+                Safely hand over Super Admin privileges to a verified active account. The incoming account is
+                promoted and locked to bootstrap settings before any step-down of the current Super Admin.
+              </p>
+              {bootstrapInfo?.superAdminEmail && (
+                <p className="mt-2 rounded-lg border border-beige-300 bg-white px-3 py-2 text-xs text-navy-900">
+                  Institutional Bootstrap Lock:{' '}
+                  <span className="font-mono font-semibold">{bootstrapInfo.superAdminEmail}</span>
+                  {bootstrapInfo.claimedByUid ? ' (Claimed & Locked)' : ' (Unclaimed)'}
+                </p>
+              )}
+            </div>
+
+            <form
+              onSubmit={async (e) => {
+                e.preventDefault();
+                setBusy(true);
+                setErr(null);
+                setMsg(null);
+                try {
+                  await backendApi.transferSuperAdminSuccession({
+                    incomingUid,
+                    confirmEmail,
+                    demoteSelfTo: demoteSelfTo === 'keep' ? undefined : demoteSelfTo,
+                  });
+                  setMsg('Super Admin succession completed cleanly.');
+                  setIncomingUid('');
+                  setConfirmEmail('');
+                } catch (e2) {
+                  setErr(e2 instanceof Error ? e2.message : 'Succession transfer failed.');
+                } finally {
+                  setBusy(false);
+                }
+              }}
+              className="grid grid-cols-1 sm:grid-cols-3 gap-4"
+            >
+              <div>
+                <label className="text-xs font-semibold uppercase text-navy-800">
+                  Incoming Active Member
+                </label>
+                <select
+                  required
+                  value={incomingUid}
+                  onChange={(e) => setIncomingUid(e.target.value)}
+                  className="input-field mt-1 text-xs"
+                >
+                  <option value="">Select active account...</option>
+                  {members
+                    .filter((m) => m.status === 'active' && m.uid !== identity?.uid)
+                    .map((m) => (
+                      <option key={m.uid} value={m.uid}>
+                        {m.name} ({m.email})
+                      </option>
+                    ))}
+                </select>
+              </div>
+              <div>
+                <label className="text-xs font-semibold uppercase text-navy-800">
+                  Confirm Incoming Email
+                </label>
+                <input
+                  required
+                  type="email"
+                  value={confirmEmail}
+                  onChange={(e) => setConfirmEmail(e.target.value)}
+                  placeholder="Verify exact email address"
+                  className="input-field mt-1 text-xs"
+                />
+              </div>
+              <div>
+                <label className="text-xs font-semibold uppercase text-navy-800">
+                  Your Role After Transfer
+                </label>
+                <select
+                  value={demoteSelfTo}
+                  onChange={(e) => setDemoteSelfTo(e.target.value as 'keep' | 'secretary' | 'member')}
+                  className="input-field mt-1 text-xs"
+                >
+                  <option value="keep">Remain Co-Super Admin</option>
+                  <option value="secretary">Step Down to Secretary</option>
+                  <option value="member">Step Down to Member</option>
+                </select>
+              </div>
+              <div className="sm:col-span-3 flex justify-end">
+                <button type="submit" disabled={busy} className="btn-primary text-xs">
+                  <Shield className="h-4 w-4" />
+                  {busy ? 'Transferring...' : 'Execute Verified Succession'}
+                </button>
+              </div>
+            </form>
+          </div>
         </div>
       )}
 
@@ -252,6 +360,20 @@ export const AdminSettingsPage: React.FC = () => {
                 onChange={(e) => setCycle(e.target.value)}
                 className="input-field mt-1"
               />
+            </div>
+            <div>
+              <label className="text-xs font-semibold uppercase text-navy-800">
+                Member Registration Mode
+              </label>
+              <select
+                disabled={!isSuperAdmin}
+                value={registrationMode}
+                onChange={(e) => setRegistrationMode(e.target.value as 'invite_only' | 'open')}
+                className="input-field mt-1"
+              >
+                <option value="invite_only">Invite-Only (Recommended — Requires Pre-Approval)</option>
+                <option value="open">Open Cohort Window (Self-Provision Member)</option>
+              </select>
             </div>
             <div>
               <label className="text-xs font-semibold uppercase text-navy-800">

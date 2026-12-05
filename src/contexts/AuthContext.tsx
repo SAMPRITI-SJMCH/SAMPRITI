@@ -16,6 +16,7 @@ export type AuthGateState =
   | 'config_missing'
   | 'loading'
   | 'unauthenticated'
+  | 'pending_approval'
   | 'suspended'
   | 'error'
   | 'authenticated';
@@ -116,6 +117,11 @@ export const AuthProvider: React.FC<{ children: React.ReactNode }> = ({ children
     const refreshed = await firebaseAuthAdapter.refreshIdentity();
     if (refreshed) {
       setIdentity(refreshed);
+    }
+    if (res.enrollmentRequired) {
+      setProfile(null);
+      setGateState('pending_approval');
+      return;
     }
     const memberDoc = await withTimeout(
       getMemberByUid(uid),

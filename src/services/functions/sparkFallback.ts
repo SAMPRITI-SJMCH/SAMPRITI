@@ -14,7 +14,8 @@ import {
 } from 'firebase/firestore';
 import { getFirebaseClient } from '@/services/firebase/client';
 import { COLLECTIONS } from '@/services/db/collections';
-import { DEFAULT_CREDIT_POLICY } from '@/services/db/admin.repo';
+import { DEFAULT_CREDIT_POLICY, DEFAULT_PORTAL_CONFIG } from '@/services/db/admin.repo';
+import { assertRoleStatusChangeAllowed } from '@/services/functions/governanceGuards';
 import type {
   AttachmentRef,
   CreditPolicySettings,
@@ -54,12 +55,28 @@ async function getCallerRole(uid: string): Promise<UserRole> {
   return (snap.data().role as UserRole) || 'member';
 }
 
+async function getCreditPolicySpark(): Promise<CreditPolicySettings> {
+  const { db } = getFirebaseClient();
+  const snap = await getDoc(doc(db, COLLECTIONS.SYSTEM_SETTINGS, 'credit_policy')).catch(() => null);
+  return snap && snap.exists()
+    ? { ...DEFAULT_CREDIT_POLICY, ...(snap.data() as Partial<CreditPolicySettings>) }
+    : DEFAULT_CREDIT_POLICY;
+}
+
+async function getPortalConfigSpark(): Promise<PortalConfigSettings> {
+  const { db } = getFirebaseClient();
+  const snap = await getDoc(doc(db, COLLECTIONS.SYSTEM_SETTINGS, 'portal_config')).catch(() => null);
+  return snap && snap.exists()
+    ? { ...DEFAULT_PORTAL_CONFIG, ...(snap.data() as Partial<PortalConfigSettings>) }
+    : DEFAULT_PORTAL_CONFIG;
+}
+
 async function writeAudit(params: {
   actorUid: string;
   actorEmail?: string | null;
   actorRole: UserRole;
   action: string;
-  targetType: 'member' | 'task' | 'submission' | 'event' | 'credit' | 'announcement' | 'settings';
+  targetType: 'member' | 'task' | 'submission' | 'event' | 'credit' | 'announcement' | 'settings' | 'enrollment';
   targetId: string;
   details: Record<string, unknown>;
 }) {
@@ -198,7 +215,12 @@ export const sparkBackendApi = {
     bio?: string;
     avatarUrl?: string;
     avatarStoragePath?: string;
-  }): Promise<{ created: boolean; role: UserRole; pendingVerifiedRole?: UserRole | null }> {
+  }): Promise<{
+    created: boolean;
+    role: UserRole;
+    pendingVerifiedRole?: UserRole | null;
+    enrollmentRequired?: boolean;
+  }> {
     const user = getCallerIdentity();
     const { db } = getFirebaseClient();
     const normalizedEmail = (user.email || '').trim().toLowerCase();
@@ -206,29 +228,39 @@ export const sparkBackendApi = {
     const inviteRef = normalizedEmail ? doc(db, COLLECTIONS.MEMBER_INVITES, normalizedEmail) : null;
     const bootstrapRef = doc(db, COLLECTIONS.SYSTEM_SETTINGS, 'bootstrap');
 
-    const [memberSnap, inviteSnap, bootstrapSnap] = await Promise.all([
+    const [memberSnap, inviteSnap, bootstrapSnap, portalConfig] = await Promise.all([
       getDoc(memberRef),
       inviteRef ? getDoc(inviteRef).catch(() => null) : Promise.resolve(null),
       getDoc(bootstrapRef).catch(() => null),
+      getPortalConfigSpark(),
     ]);
 
     const now = new Date().toISOString();
     let matchedRole: UserRole | null = null;
     let matchedInvite: Record<string, unknown> | null = null;
     let pendingVerifiedRole: UserRole | null = null;
+    let claimedBootstrap = false;
 
     if (bootstrapSnap && bootstrapSnap.exists()) {
-      const bootEmail = String(bootstrapSnap.data().superAdminEmail || '').trim().toLowerCase();
-      if (bootEmail && bootEmail === normalizedEmail) {
+      const bootData = bootstrapSnap.data();
+      const bootEmail = String(bootData.superAdminEmail || '').trim().toLowerCase();
+      const claimedByUid = bootData.claimedByUid ? String(bootData.claimedByUid) : '';
+      if (bootEmail && bootEmail === normalizedEmail && (!claimedByUid || claimedByUid === user.uid)) {
         if (user.emailVerified) {
           matchedRole = 'super_admin';
+          claimedBootstrap = !claimedByUid;
         } else {
           pendingVerifiedRole = 'super_admin';
         }
       }
     }
 
-    if (!matchedRole && inviteSnap && inviteSnap.exists() && !inviteSnap.data().claimedByUid) {
+    if (
+      !matchedRole &&
+      inviteSnap &&
+      inviteSnap.exists() &&
+      (!inviteSnap.data().claimedByUid || inviteSnap.data().claimedByUid === user.uid)
+    ) {
       const inv = inviteSnap.data();
       const invRole = inv.role as UserRole;
       if (invRole === 'member' || user.emailVerified) {
@@ -240,6 +272,16 @@ export const sparkBackendApi = {
     }
 
     if (!memberSnap.exists()) {
+      const registrationMode = portalConfig.registrationMode || 'invite_only';
+      if (!matchedRole && !matchedInvite && registrationMode !== 'open') {
+        return {
+          created: false,
+          role: 'member',
+          pendingVerifiedRole,
+          enrollmentRequired: true,
+        };
+      }
+
       const initialRole: UserRole = matchedRole || 'member';
       const displayName = String(
         (matchedInvite?.name && String(matchedInvite.name)) ||
@@ -265,7 +307,6 @@ export const sparkBackendApi = {
         batchOrDepartment: matchedInvite?.batchOrDepartment
           ? String(matchedInvite.batchOrDepartment)
           : '',
-        phone: '',
         bio: '',
         avatarUrl: user.photoURL || '',
         joinedAt: now,
@@ -282,8 +323,24 @@ export const sparkBackendApi = {
         updatedAt: now,
       });
 
-      if (inviteRef && matchedInvite) {
+      if (payload.phone !== undefined) {
+        await setDoc(
+          doc(db, COLLECTIONS.MEMBERS, user.uid, 'private', 'contact'),
+          { phone: payload.phone.trim().slice(0, 32), updatedAt: now },
+          { merge: true },
+        ).catch(() => {});
+      }
+
+      if (inviteRef && matchedInvite && !matchedInvite.claimedByUid) {
         await updateDoc(inviteRef, { claimedByUid: user.uid, claimedAt: now }).catch(() => {});
+      }
+
+      if (claimedBootstrap) {
+        await updateDoc(bootstrapRef, {
+          claimedByUid: user.uid,
+          claimedAt: now,
+          updatedAt: now,
+        }).catch(() => {});
       }
 
       await writeAudit({
@@ -312,8 +369,15 @@ export const sparkBackendApi = {
         ...(matchedInvite?.designation ? { designation: String(matchedInvite.designation) } : {}),
         updatedAt: now,
       });
-      if (inviteRef && matchedInvite) {
+      if (inviteRef && matchedInvite && !matchedInvite.claimedByUid) {
         await updateDoc(inviteRef, { claimedByUid: user.uid, claimedAt: now }).catch(() => {});
+      }
+      if (claimedBootstrap) {
+        await updateDoc(bootstrapRef, {
+          claimedByUid: user.uid,
+          claimedAt: now,
+          updatedAt: now,
+        }).catch(() => {});
       }
       await writeAudit({
         actorUid: user.uid,
@@ -331,11 +395,21 @@ export const sparkBackendApi = {
       if (payload.name !== undefined) updates.name = payload.name.trim().slice(0, 120);
       if (payload.designation !== undefined) updates.designation = payload.designation.trim().slice(0, 120);
       if (payload.batchOrDepartment !== undefined) updates.batchOrDepartment = payload.batchOrDepartment.trim().slice(0, 120);
-      if (payload.phone !== undefined) updates.phone = payload.phone.trim().slice(0, 32);
       if (payload.bio !== undefined) updates.bio = payload.bio.trim().slice(0, 800);
       if (payload.avatarUrl !== undefined) updates.avatarUrl = payload.avatarUrl.trim().slice(0, 500);
       if (payload.avatarStoragePath !== undefined) updates.avatarStoragePath = payload.avatarStoragePath.trim().slice(0, 300);
-      await updateDoc(memberRef, updates);
+
+      if (Object.keys(updates).length > 1) {
+        await updateDoc(memberRef, updates);
+      }
+
+      if (payload.phone !== undefined) {
+        await setDoc(
+          doc(db, COLLECTIONS.MEMBERS, user.uid, 'private', 'contact'),
+          { phone: payload.phone.trim().slice(0, 32), updatedAt: now },
+          { merge: true },
+        );
+      }
     }
 
     return {
@@ -343,6 +417,130 @@ export const sparkBackendApi = {
       role: currentRole,
       pendingVerifiedRole,
     };
+  },
+
+  async submitEnrollmentRequest(payload: {
+    name: string;
+    designation: string;
+    batchOrDepartment?: string;
+    reason?: string;
+  }) {
+    const user = getCallerIdentity();
+    const { db } = getFirebaseClient();
+    const reqRef = doc(db, COLLECTIONS.ENROLLMENT_REQUESTS, user.uid);
+    const [memberSnap, existingReq] = await Promise.all([
+      getDoc(doc(db, COLLECTIONS.MEMBERS, user.uid)),
+      getDoc(reqRef),
+    ]);
+    if (memberSnap.exists()) {
+      throw new Error('Your member profile already exists.');
+    }
+    const now = new Date().toISOString();
+    await setDoc(
+      reqRef,
+      {
+        uid: user.uid,
+        email: user.email || '',
+        name: payload.name.trim().slice(0, 120),
+        designation: payload.designation.trim().slice(0, 120),
+        batchOrDepartment: payload.batchOrDepartment?.trim().slice(0, 120) || '',
+        reason: payload.reason?.trim().slice(0, 600) || '',
+        status: 'pending',
+        requestedAt: existingReq.exists() ? String(existingReq.data().requestedAt || now) : now,
+        updatedAt: now,
+      },
+      { merge: true },
+    );
+    return { success: true };
+  },
+
+  async reviewEnrollmentRequest(payload: {
+    targetUid: string;
+    decision: 'approved' | 'rejected';
+    assignedRole?: Extract<UserRole, 'secretary' | 'member'>;
+    reviewNote?: string;
+  }) {
+    const user = getCallerIdentity();
+    const { db } = getFirebaseClient();
+    const [callerRole, reviewerSnap] = await Promise.all([
+      getCallerRole(user.uid),
+      getDoc(doc(db, COLLECTIONS.MEMBERS, user.uid)),
+    ]);
+    if (callerRole !== 'super_admin' && callerRole !== 'secretary') {
+      throw new Error('Only staff can review enrollment requests.');
+    }
+    const reviewerName = reviewerSnap.exists() ? String(reviewerSnap.data().name) : user.email || 'Staff';
+    const assignedRole: Extract<UserRole, 'secretary' | 'member'> =
+      callerRole === 'super_admin' && payload.assignedRole === 'secretary' ? 'secretary' : 'member';
+
+    const reqRef = doc(db, COLLECTIONS.ENROLLMENT_REQUESTS, payload.targetUid);
+    const reqSnap = await getDoc(reqRef);
+    if (!reqSnap.exists()) {
+      throw new Error('Enrollment request not found.');
+    }
+    const reqData = reqSnap.data();
+    if (reqData.status !== 'pending') {
+      throw new Error('This enrollment request has already been reviewed.');
+    }
+
+    const now = new Date().toISOString();
+    if (payload.decision === 'approved') {
+      const memberRef = doc(db, COLLECTIONS.MEMBERS, payload.targetUid);
+      const memberSnap = await getDoc(memberRef);
+      if (!memberSnap.exists()) {
+        await setDoc(memberRef, {
+          uid: payload.targetUid,
+          name: String(reqData.name || 'SAMPRITI Member').slice(0, 120),
+          email: String(reqData.email || ''),
+          role: assignedRole,
+          designation: String(reqData.designation || 'Editorial Member').slice(0, 120),
+          batchOrDepartment: reqData.batchOrDepartment ? String(reqData.batchOrDepartment) : '',
+          bio: '',
+          avatarUrl: '',
+          joinedAt: now,
+          status: 'active',
+          stats: {
+            totalCredits: 0,
+            completedTasks: 0,
+            pendingTasks: 0,
+            overdueTasks: 0,
+            completionRate: 0,
+            eventsParticipated: 0,
+          },
+          achievements: [],
+          updatedAt: now,
+        });
+      }
+      await dispatchInAppNotifications({
+        recipientUids: [payload.targetUid],
+        type: 'role_changed',
+        title: 'SAMPRITI Access Approved',
+        body: `Your enrollment request was approved by ${reviewerName}. Welcome to SAMPRITI!`,
+        actionRoute: '/dashboard',
+      });
+    }
+
+    await updateDoc(reqRef, {
+      status: payload.decision,
+      reviewedByUid: user.uid,
+      reviewedByName: reviewerName,
+      reviewedAt: now,
+      reviewNote: payload.reviewNote?.trim().slice(0, 400) || '',
+      assignedRole,
+      updatedAt: now,
+    });
+
+    await writeAudit({
+      actorUid: user.uid,
+      actorEmail: user.email,
+      actorRole: callerRole,
+      action: `enrollment.${payload.decision}`,
+      targetType: 'enrollment',
+      targetId: payload.targetUid,
+      details: { email: String(reqData.email || ''), assignedRole },
+    });
+
+    return { success: true };
   },
 
   async createMemberInvite(payload: {
@@ -428,20 +626,55 @@ export const sparkBackendApi = {
     const user = getCallerIdentity();
     const { db } = getFirebaseClient();
     const callerRole = await getCallerRole(user.uid);
+    if (callerRole !== 'super_admin') {
+      throw new Error('Only Super Admins can assign roles or suspend accounts.');
+    }
+
+    const targetRef = doc(db, COLLECTIONS.MEMBERS, payload.targetUid);
+    const targetSnap = await getDoc(targetRef);
+    if (!targetSnap.exists()) {
+      throw new Error('Member profile does not exist.');
+    }
+
+    const currentRole = (targetSnap.data().role as UserRole) || 'member';
+    const currentStatus: MemberStatus = (targetSnap.data().status as MemberStatus) || 'active';
+    const nextStatus: MemberStatus = payload.status || 'active';
+
+    const adminsSnap =
+      currentRole === 'super_admin' &&
+      currentStatus === 'active' &&
+      (payload.role !== 'super_admin' || nextStatus === 'suspended')
+        ? await getDocs(
+            query(
+              collection(db, COLLECTIONS.MEMBERS),
+              where('role', '==', 'super_admin'),
+              where('status', '==', 'active'),
+            ),
+          )
+        : null;
+
+    assertRoleStatusChangeAllowed({
+      callerRole,
+      currentRole,
+      currentStatus,
+      nextRole: payload.role,
+      nextStatus,
+      activeSuperAdminCount: adminsSnap ? adminsSnap.size : 1,
+    });
 
     const updates: Record<string, unknown> = {
       role: payload.role,
-      status: payload.status || 'active',
+      status: nextStatus,
       updatedAt: new Date().toISOString(),
     };
     if (payload.designation) updates.designation = payload.designation;
 
-    await updateDoc(doc(db, COLLECTIONS.MEMBERS, payload.targetUid), updates);
+    await updateDoc(targetRef, updates);
     await dispatchInAppNotifications({
       recipientUids: [payload.targetUid],
       type: 'role_changed',
       title: 'Society Role Updated',
-      body: `Your SAMPRITI portal role is now ${payload.role.replace('_', ' ')}.`,
+      body: `Your SAMPRITI portal role is now ${payload.role.replace('_', ' ')} (${nextStatus}).`,
       actionRoute: `/members/${payload.targetUid}`,
     });
     await writeAudit({
@@ -451,9 +684,92 @@ export const sparkBackendApi = {
       action: 'member.role_assigned',
       targetType: 'member',
       targetId: payload.targetUid,
-      details: { role: payload.role, status: payload.status || 'active' },
+      details: { previousRole: currentRole, role: payload.role, status: nextStatus },
     });
     return { success: true };
+  },
+
+  async transferSuperAdminSuccession(payload: {
+    incomingUid: string;
+    confirmEmail: string;
+    demoteSelfTo?: Extract<UserRole, 'secretary' | 'member'>;
+  }) {
+    const user = getCallerIdentity();
+    const { db } = getFirebaseClient();
+    const callerRole = await getCallerRole(user.uid);
+    if (callerRole !== 'super_admin') {
+      throw new Error('Only the active Super Admin can perform Super Admin succession.');
+    }
+    if (payload.incomingUid === user.uid) {
+      throw new Error('Select a different active member as the incoming Super Admin.');
+    }
+
+    const incomingRef = doc(db, COLLECTIONS.MEMBERS, payload.incomingUid);
+    const incomingSnap = await getDoc(incomingRef);
+    if (!incomingSnap.exists()) {
+      throw new Error('Incoming Super Admin must first sign in to verify their account and create a member profile.');
+    }
+    const incomingData = incomingSnap.data();
+    if (incomingData.status !== 'active') {
+      throw new Error('Incoming Super Admin account must be active.');
+    }
+    const incomingEmail = String(incomingData.email || '').trim().toLowerCase();
+    if (!incomingEmail || incomingEmail !== payload.confirmEmail.trim().toLowerCase()) {
+      throw new Error('Confirmation email does not match the selected member account.');
+    }
+
+    const now = new Date().toISOString();
+    // Step 1: Promote incoming Super Admin first so at least one active Super Admin always exists
+    await updateDoc(incomingRef, {
+      role: 'super_admin',
+      status: 'active',
+      updatedAt: now,
+    });
+
+    // Step 2: Update single-use bootstrap metadata to bind institutional ownership
+    await setDoc(
+      doc(db, COLLECTIONS.SYSTEM_SETTINGS, 'bootstrap'),
+      {
+        superAdminEmail: incomingEmail,
+        claimedByUid: payload.incomingUid,
+        claimedAt: now,
+        updatedAt: now,
+        transferredFromUid: user.uid,
+      },
+      { merge: true },
+    );
+
+    await writeAudit({
+      actorUid: user.uid,
+      actorEmail: user.email,
+      actorRole: callerRole,
+      action: 'member.super_admin_succession',
+      targetType: 'member',
+      targetId: payload.incomingUid,
+      details: {
+        incomingUid: payload.incomingUid,
+        incomingEmail,
+        demoteSelfTo: payload.demoteSelfTo || null,
+      },
+    });
+
+    await dispatchInAppNotifications({
+      recipientUids: [payload.incomingUid],
+      type: 'role_changed',
+      title: 'Super Admin Ownership Transferred',
+      body: 'You are now an active Super Admin for the SAMPRITI Management Portal.',
+      actionRoute: '/settings',
+    });
+
+    // Step 3: Only step down current Super Admin after incoming Super Admin is verified active
+    if (payload.demoteSelfTo) {
+      await updateDoc(doc(db, COLLECTIONS.MEMBERS, user.uid), {
+        role: payload.demoteSelfTo,
+        updatedAt: now,
+      });
+    }
+
+    return { success: true, incomingUid: payload.incomingUid };
   },
 
   async createOrUpdateEvent(payload: {
@@ -640,6 +956,17 @@ export const sparkBackendApi = {
     const user = getCallerIdentity();
     const { db } = getFirebaseClient();
     const callerRole = await getCallerRole(user.uid);
+    if (!Number.isFinite(payload.creditValue) || payload.creditValue < 0 || payload.creditValue > 1000) {
+      throw new Error('Credit value must be between 0 and 1000.');
+    }
+    if (callerRole === 'secretary') {
+      const policy = await getCreditPolicySpark();
+      if (payload.creditValue > policy.secretaryMaxAwardPerAction) {
+        throw new Error(
+          `Secretaries can configure at most ${policy.secretaryMaxAwardPerAction} credits per task.`,
+        );
+      }
+    }
     const ref = payload.taskId
       ? doc(db, COLLECTIONS.TASKS, payload.taskId)
       : doc(collection(db, COLLECTIONS.TASKS));
@@ -862,9 +1189,10 @@ export const sparkBackendApi = {
   }) {
     const user = getCallerIdentity();
     const { db } = getFirebaseClient();
-    const [callerRole, reviewerSnap] = await Promise.all([
+    const [callerRole, reviewerSnap, creditPolicy] = await Promise.all([
       getCallerRole(user.uid),
       getDoc(doc(db, COLLECTIONS.MEMBERS, user.uid)),
+      getCreditPolicySpark(),
     ]);
     const reviewerName = reviewerSnap.exists() ? String(reviewerSnap.data().name) : user.email || 'Reviewer';
     const submissionRef = doc(db, COLLECTIONS.TASK_SUBMISSIONS, payload.submissionId);
@@ -873,6 +1201,9 @@ export const sparkBackendApi = {
       const subSnap = await tx.get(submissionRef);
       if (!subSnap.exists()) throw new Error('Submission not found.');
       const subData = subSnap.data();
+      if (subData.status === 'approved') {
+        throw new Error('This submission has already been approved.');
+      }
       const taskId = String(subData.taskId);
       const memberUid = String(subData.memberUid);
       if (memberUid === user.uid) throw new Error('You cannot review your own submission.');
@@ -908,6 +1239,14 @@ export const sparkBackendApi = {
           payload.awardedCreditsOverride !== undefined
             ? payload.awardedCreditsOverride
             : Number(taskData.creditValue || 0);
+        if (!Number.isFinite(creditsAwarded) || creditsAwarded < 0 || creditsAwarded > 1000) {
+          throw new Error('Awarded credits must be between 0 and 1000.');
+        }
+        if (callerRole === 'secretary' && creditsAwarded > creditPolicy.secretaryMaxAwardPerAction) {
+          throw new Error(
+            `Secretaries cannot award more than ${creditPolicy.secretaryMaxAwardPerAction} credits per action.`,
+          );
+        }
         transactionId = deterministicTxId;
 
         if (creditsAwarded > 0) {
@@ -986,7 +1325,21 @@ export const sparkBackendApi = {
     const user = getCallerIdentity();
     const { db } = getFirebaseClient();
     const callerRole = await getCallerRole(user.uid);
+    if (!Number.isFinite(payload.amount) || payload.amount === 0) {
+      throw new Error('Credit amount must be non-zero.');
+    }
     const signedAmount = payload.type === 'admin_deduction' ? -Math.abs(payload.amount) : Math.abs(payload.amount);
+    if (callerRole === 'secretary') {
+      if (payload.type === 'admin_deduction') {
+        throw new Error('Only Super Admins can deduct member credits.');
+      }
+      const policy = await getCreditPolicySpark();
+      if (Math.abs(signedAmount) > policy.secretaryMaxAwardPerAction) {
+        throw new Error(
+          `Secretaries can award up to ${policy.secretaryMaxAwardPerAction} credits per adjustment.`,
+        );
+      }
+    }
     const txRef = doc(collection(db, COLLECTIONS.CREDIT_TRANSACTIONS));
     const memberSnap = await getDoc(doc(db, COLLECTIONS.MEMBERS, payload.memberUid));
     if (!memberSnap.exists()) throw new Error('Member not found.');

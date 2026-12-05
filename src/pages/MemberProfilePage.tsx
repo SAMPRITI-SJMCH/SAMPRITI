@@ -15,8 +15,9 @@ import { usePortalData } from '@/contexts/PortalDataContext';
 import { backendApi } from '@/services/functions/backendApi';
 import { uploadProfileAvatar } from '@/services/storage/storage.service';
 import { subscribeCreditTransactions } from '@/services/db/credits.repo';
+import { subscribeMemberPrivateContact } from '@/services/db/members.repo';
 import { MemberAvatar, RoleBadge, TaskStatusBadge } from '@/components/ui/Badges';
-import type { CreditTransaction } from '@/types/domain';
+import type { CreditTransaction, PrivateContactInfo } from '@/types/domain';
 
 export const MemberProfilePage: React.FC = () => {
   const { uid: routeUid } = useParams();
@@ -26,13 +27,17 @@ export const MemberProfilePage: React.FC = () => {
   const targetUid = routeUid || identity?.uid || '';
   const member = members.find((m) => m.uid === targetUid);
   const isSelf = identity?.uid === targetUid;
+  const isStaff = effectiveRole === 'super_admin' || effectiveRole === 'secretary';
+  const canViewPrivateContact = isSelf || isStaff;
   const canEdit = isSelf && portalConfig.allowSelfProfileEdit;
 
   const [memberTransactions, setMemberTransactions] = useState<CreditTransaction[]>([]);
+  const [privateContact, setPrivateContact] = useState<PrivateContactInfo | null>(null);
   const [editing, setEditing] = useState(false);
   const [name, setName] = useState('');
   const [designation, setDesignation] = useState('');
   const [batchOrDepartment, setBatchOrDepartment] = useState('');
+  const [phone, setPhone] = useState('');
   const [bio, setBio] = useState('');
   const [busy, setBusy] = useState(false);
   const [error, setError] = useState<string | null>(null);
@@ -47,12 +52,21 @@ export const MemberProfilePage: React.FC = () => {
   }, [targetUid, effectiveRole, isSelf]);
 
   useEffect(() => {
+    if (!targetUid || !canViewPrivateContact) {
+      setPrivateContact(null);
+      return;
+    }
+    return subscribeMemberPrivateContact(targetUid, setPrivateContact);
+  }, [targetUid, canViewPrivateContact]);
+
+  useEffect(() => {
     if (!member) return;
     setName(member.name);
     setDesignation(member.designation);
     setBatchOrDepartment(member.batchOrDepartment || '');
+    setPhone(privateContact?.phone ?? member.phone ?? '');
     setBio(member.bio || '');
-  }, [member]);
+  }, [member, privateContact]);
 
   const memberTasks = useMemo(
     () => tasks.filter((t) => t.assignedTo.includes(targetUid)),
@@ -98,6 +112,7 @@ export const MemberProfilePage: React.FC = () => {
         name,
         designation,
         batchOrDepartment,
+        phone,
         bio,
       });
       setEditing(false);
@@ -157,6 +172,12 @@ export const MemberProfilePage: React.FC = () => {
                   {member.batchOrDepartment || 'SJMCH, Puri'} • Joined{' '}
                   {new Date(member.joinedAt).toLocaleDateString('en-IN')}
                 </p>
+                {canViewPrivateContact && (privateContact?.phone || member.phone) && (
+                  <p className="mt-1 text-xs text-navy-700">
+                    Private Contact: <span className="font-mono">{privateContact?.phone || member.phone}</span>{' '}
+                    <span className="text-[10px] text-slate-400">(visible only to you &amp; staff)</span>
+                  </p>
+                )}
               </div>
             </div>
 
@@ -198,13 +219,25 @@ export const MemberProfilePage: React.FC = () => {
                   className="input-field mt-1"
                 />
               </div>
-              <div className="sm:col-span-2">
+              <div>
                 <label className="text-xs font-semibold uppercase text-navy-800">
                   Batch / Department
                 </label>
                 <input
                   value={batchOrDepartment}
                   onChange={(e) => setBatchOrDepartment(e.target.value)}
+                  className="input-field mt-1"
+                />
+              </div>
+              <div>
+                <label className="text-xs font-semibold uppercase text-navy-800">
+                  Private Phone (Staff &amp; Self Only)
+                </label>
+                <input
+                  type="tel"
+                  value={phone}
+                  onChange={(e) => setPhone(e.target.value)}
+                  placeholder="Stored securely outside public directory"
                   className="input-field mt-1"
                 />
               </div>

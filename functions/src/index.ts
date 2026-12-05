@@ -41,11 +41,13 @@ export const syncSelfMemberProfile = onCall(async (request) => {
   const inviteRef = normalizedEmail
     ? adminDb.collection(COLLECTIONS.MEMBER_INVITES).doc(normalizedEmail)
     : null;
+  const bootstrapRef = adminDb.collection(COLLECTIONS.SYSTEM_SETTINGS).doc('bootstrap');
 
-  const [memberSnap, portalConfigSnap, inviteSnap] = await Promise.all([
+  const [memberSnap, portalConfigSnap, inviteSnap, bootstrapSnap] = await Promise.all([
     memberRef.get(),
     adminDb.collection(COLLECTIONS.SYSTEM_SETTINGS).doc('portal_config').get(),
     inviteRef ? inviteRef.get() : Promise.resolve(null),
+    bootstrapRef.get(),
   ]);
 
   const data = (request.data || {}) as Record<string, unknown>;
@@ -55,8 +57,13 @@ export const syncSelfMemberProfile = onCall(async (request) => {
   let matchedRole: UserRole | null = null;
   let matchedInvite: Record<string, unknown> | null = null;
   let pendingVerifiedRole: UserRole | null = null;
+  let claimedBootstrap = false;
 
-  if (inviteSnap && inviteSnap.exists && !inviteSnap.data()?.claimedByUid) {
+  if (
+    inviteSnap &&
+    inviteSnap.exists &&
+    (!inviteSnap.data()?.claimedByUid || inviteSnap.data()?.claimedByUid === uid)
+  ) {
     const inv = inviteSnap.data()!;
     const invRole = inv.role as UserRole;
     if (invRole === 'member' || authUser.emailVerified) {
@@ -67,16 +74,30 @@ export const syncSelfMemberProfile = onCall(async (request) => {
     }
   }
 
-  const bootstrapEmail = (process.env.BOOTSTRAP_SUPER_ADMIN_EMAIL || '').trim().toLowerCase();
-  if (!matchedRole && normalizedEmail && bootstrapEmail && normalizedEmail === bootstrapEmail) {
+  const bootstrapDocEmail = bootstrapSnap.exists
+    ? String(bootstrapSnap.data()?.superAdminEmail || '').trim().toLowerCase()
+    : '';
+  const bootstrapClaimedUid = bootstrapSnap.exists && bootstrapSnap.data()?.claimedByUid
+    ? String(bootstrapSnap.data()?.claimedByUid)
+    : '';
+  const bootstrapEmail = bootstrapDocEmail || (process.env.BOOTSTRAP_SUPER_ADMIN_EMAIL || '').trim().toLowerCase();
+
+  if (
+    !matchedRole &&
+    normalizedEmail &&
+    bootstrapEmail &&
+    normalizedEmail === bootstrapEmail &&
+    (!bootstrapClaimedUid || bootstrapClaimedUid === uid)
+  ) {
     const existingAdmins = await adminDb
       .collection(COLLECTIONS.MEMBERS)
       .where('role', '==', 'super_admin')
       .limit(1)
       .get();
-    if (existingAdmins.empty) {
+    if (existingAdmins.empty || bootstrapClaimedUid === uid) {
       if (authUser.emailVerified) {
         matchedRole = 'super_admin';
+        claimedBootstrap = !bootstrapClaimedUid;
       } else {
         pendingVerifiedRole = 'super_admin';
       }
@@ -84,7 +105,20 @@ export const syncSelfMemberProfile = onCall(async (request) => {
   }
 
   if (!memberSnap.exists) {
+    const registrationMode = portalConfigSnap.exists && portalConfigSnap.data()?.registrationMode === 'open'
+      ? 'open'
+      : 'invite_only';
     const existingClaimRole = request.auth.token.role as UserRole | undefined;
+
+    if (!matchedRole && !matchedInvite && !existingClaimRole && registrationMode !== 'open') {
+      return {
+        created: false,
+        role: 'member' as UserRole,
+        pendingVerifiedRole,
+        enrollmentRequired: true,
+      };
+    }
+
     const initialRole: UserRole =
       matchedRole ||
       (existingClaimRole === 'super_admin' ||
@@ -122,7 +156,6 @@ export const syncSelfMemberProfile = onCall(async (request) => {
       batchOrDepartment: matchedInvite?.batchOrDepartment
         ? String(matchedInvite.batchOrDepartment)
         : '',
-      phone: '',
       bio: '',
       avatarUrl: authUser.photoURL || '',
       joinedAt: now,
@@ -139,8 +172,27 @@ export const syncSelfMemberProfile = onCall(async (request) => {
       updatedAt: now,
     });
 
-    if (inviteRef && matchedInvite) {
+    if (typeof data.phone === 'string') {
+      await memberRef
+        .collection('private')
+        .doc('contact')
+        .set({ phone: data.phone.trim().slice(0, 32), updatedAt: now }, { merge: true });
+    }
+
+    if (inviteRef && matchedInvite && !matchedInvite.claimedByUid) {
       await inviteRef.update({ claimedByUid: uid, claimedAt: now });
+    }
+
+    if (claimedBootstrap) {
+      await bootstrapRef.set(
+        {
+          superAdminEmail: bootstrapEmail,
+          claimedByUid: uid,
+          claimedAt: now,
+          updatedAt: now,
+        },
+        { merge: true },
+      );
     }
 
     await writeAuditLog({
@@ -174,8 +226,19 @@ export const syncSelfMemberProfile = onCall(async (request) => {
       ...(matchedInvite?.designation ? { designation: String(matchedInvite.designation) } : {}),
       updatedAt: now,
     });
-    if (inviteRef && matchedInvite) {
+    if (inviteRef && matchedInvite && !matchedInvite.claimedByUid) {
       await inviteRef.update({ claimedByUid: uid, claimedAt: now });
+    }
+    if (claimedBootstrap) {
+      await bootstrapRef.set(
+        {
+          superAdminEmail: bootstrapEmail,
+          claimedByUid: uid,
+          claimedAt: now,
+          updatedAt: now,
+        },
+        { merge: true },
+      );
     }
     await writeAuditLog({
       actorUid: uid,
@@ -203,9 +266,6 @@ export const syncSelfMemberProfile = onCall(async (request) => {
     if (typeof data.batchOrDepartment === 'string') {
       updates.batchOrDepartment = data.batchOrDepartment.trim().slice(0, 120);
     }
-    if (typeof data.phone === 'string') {
-      updates.phone = data.phone.trim().slice(0, 32);
-    }
     if (typeof data.bio === 'string') {
       updates.bio = data.bio.trim().slice(0, 800);
     }
@@ -215,7 +275,15 @@ export const syncSelfMemberProfile = onCall(async (request) => {
     if (typeof data.avatarStoragePath === 'string') {
       updates.avatarStoragePath = data.avatarStoragePath.trim().slice(0, 300);
     }
-    await memberRef.update(updates);
+    if (Object.keys(updates).length > 1) {
+      await memberRef.update(updates);
+    }
+    if (typeof data.phone === 'string') {
+      await memberRef
+        .collection('private')
+        .doc('contact')
+        .set({ phone: data.phone.trim().slice(0, 32), updatedAt: now }, { merge: true });
+    }
   }
 
   return {
@@ -223,6 +291,141 @@ export const syncSelfMemberProfile = onCall(async (request) => {
     role: currentRole,
     pendingVerifiedRole,
   };
+});
+
+/**
+ * Uninvited user submits an enrollment request in invite_only registration mode.
+ */
+export const submitEnrollmentRequest = onCall(async (request) => {
+  if (!request.auth) {
+    throw new HttpsError('unauthenticated', 'Authentication is required.');
+  }
+  const uid = request.auth.uid;
+  const authUser = await adminAuth.getUser(uid);
+  const payload = (request.data || {}) as Record<string, unknown>;
+  const name = assertNonEmptyString(payload.name, 'Name', 120);
+  const designation = assertNonEmptyString(payload.designation, 'Designation', 120);
+
+  const memberSnap = await adminDb.collection(COLLECTIONS.MEMBERS).doc(uid).get();
+  if (memberSnap.exists) {
+    throw new HttpsError('already-exists', 'Your member profile already exists.');
+  }
+
+  const reqRef = adminDb.collection(COLLECTIONS.ENROLLMENT_REQUESTS).doc(uid);
+  const existingReq = await reqRef.get();
+  const now = new Date().toISOString();
+
+  await reqRef.set(
+    {
+      uid,
+      email: authUser.email || '',
+      name,
+      designation,
+      batchOrDepartment:
+        typeof payload.batchOrDepartment === 'string' ? payload.batchOrDepartment.trim().slice(0, 120) : '',
+      reason: typeof payload.reason === 'string' ? payload.reason.trim().slice(0, 600) : '',
+      status: 'pending',
+      requestedAt: existingReq.exists ? String(existingReq.data()?.requestedAt || now) : now,
+      updatedAt: now,
+    },
+    { merge: true },
+  );
+
+  return { success: true };
+});
+
+/**
+ * Super Admin or Secretary approves or rejects a pending enrollment request.
+ */
+export const reviewEnrollmentRequest = onCall(async (request) => {
+  const caller = await requireAuthenticatedCaller(request, ['super_admin', 'secretary']);
+  const payload = (request.data || {}) as Record<string, unknown>;
+  const targetUid = assertNonEmptyString(payload.targetUid, 'targetUid', 128);
+  const decision = payload.decision;
+  if (decision !== 'approved' && decision !== 'rejected') {
+    throw new HttpsError('invalid-argument', 'Decision must be approved or rejected.');
+  }
+  const assignedRole: Extract<UserRole, 'secretary' | 'member'> =
+    caller.role === 'super_admin' && payload.assignedRole === 'secretary' ? 'secretary' : 'member';
+  const reviewNote = typeof payload.reviewNote === 'string' ? payload.reviewNote.trim().slice(0, 400) : '';
+
+  const [reqSnap, reviewerSnap] = await Promise.all([
+    adminDb.collection(COLLECTIONS.ENROLLMENT_REQUESTS).doc(targetUid).get(),
+    adminDb.collection(COLLECTIONS.MEMBERS).doc(caller.uid).get(),
+  ]);
+  if (!reqSnap.exists) {
+    throw new HttpsError('not-found', 'Enrollment request not found.');
+  }
+  const reqData = reqSnap.data()!;
+  if (reqData.status !== 'pending') {
+    throw new HttpsError('failed-precondition', 'This enrollment request has already been reviewed.');
+  }
+
+  const reviewerName = reviewerSnap.exists ? String(reviewerSnap.data()!.name) : caller.email;
+  const now = new Date().toISOString();
+
+  if (decision === 'approved') {
+    const authUser = await adminAuth.getUser(targetUid);
+    await adminAuth.setCustomUserClaims(targetUid, {
+      ...(authUser.customClaims || {}),
+      role: assignedRole,
+    });
+    const memberRef = adminDb.collection(COLLECTIONS.MEMBERS).doc(targetUid);
+    const memberSnap = await memberRef.get();
+    if (!memberSnap.exists) {
+      await memberRef.set({
+        uid: targetUid,
+        name: String(reqData.name || 'SAMPRITI Member').slice(0, 120),
+        email: String(reqData.email || authUser.email || ''),
+        role: assignedRole,
+        designation: String(reqData.designation || 'Editorial Member').slice(0, 120),
+        batchOrDepartment: reqData.batchOrDepartment ? String(reqData.batchOrDepartment) : '',
+        bio: '',
+        avatarUrl: authUser.photoURL || '',
+        joinedAt: now,
+        status: 'active',
+        stats: {
+          totalCredits: 0,
+          completedTasks: 0,
+          pendingTasks: 0,
+          overdueTasks: 0,
+          completionRate: 0,
+          eventsParticipated: 0,
+        },
+        achievements: [],
+        updatedAt: now,
+      });
+    }
+    await dispatchNotifications({
+      recipientUids: [targetUid],
+      type: 'role_changed',
+      title: 'SAMPRITI Access Approved',
+      body: `Your enrollment request was approved by ${reviewerName}. Welcome to SAMPRITI!`,
+      actionRoute: '/dashboard',
+    });
+  }
+
+  await reqSnap.ref.update({
+    status: decision,
+    reviewedByUid: caller.uid,
+    reviewedByName: reviewerName,
+    reviewedAt: now,
+    reviewNote,
+    assignedRole,
+    updatedAt: now,
+  });
+
+  await writeAuditLog({
+    actorUid: caller.uid,
+    actorEmail: caller.email,
+    actorRole: caller.role,
+    action: `enrollment.${decision}`,
+    targetType: 'member',
+    targetId: targetUid,
+    details: { email: String(reqData.email || ''), assignedRole },
+  });
+
+  return { success: true };
 });
 
 /**
@@ -419,7 +622,8 @@ export const assignMemberRole = onCall(async (request) => {
   }
 
   const currentRole = targetSnap.data()!.role as UserRole;
-  if (currentRole === 'super_admin' && newRole !== 'super_admin') {
+  const newStatus = payload.status === 'suspended' ? 'suspended' : 'active';
+  if (currentRole === 'super_admin' && (newRole !== 'super_admin' || newStatus === 'suspended')) {
     const adminsSnap = await adminDb
       .collection(COLLECTIONS.MEMBERS)
       .where('role', '==', 'super_admin')
@@ -428,7 +632,7 @@ export const assignMemberRole = onCall(async (request) => {
     if (adminsSnap.size <= 1) {
       throw new HttpsError(
         'failed-precondition',
-        'Cannot demote the last active Super Admin.',
+        'Cannot demote or suspend the last active Super Admin.',
       );
     }
   }
@@ -439,7 +643,6 @@ export const assignMemberRole = onCall(async (request) => {
     role: newRole,
   });
 
-  const newStatus = payload.status === 'suspended' ? 'suspended' : 'active';
   if (newStatus === 'suspended' || currentRole !== newRole) {
     await adminAuth.revokeRefreshTokens(targetUid);
   }
@@ -474,6 +677,102 @@ export const assignMemberRole = onCall(async (request) => {
   });
 
   return { success: true };
+});
+
+/**
+ * Super Admin succession: verifies the incoming Super Admin's Firebase Auth emailVerified flag and
+ * active membership BEFORE promoting them and optionally stepping down the outgoing Super Admin.
+ */
+export const transferSuperAdminSuccession = onCall(async (request) => {
+  const caller = await requireAuthenticatedCaller(request, ['super_admin']);
+  const payload = (request.data || {}) as Record<string, unknown>;
+  const incomingUid = assertNonEmptyString(payload.incomingUid, 'incomingUid', 128);
+  const confirmEmail = assertNonEmptyString(payload.confirmEmail, 'confirmEmail', 180).toLowerCase();
+  const demoteSelfTo =
+    payload.demoteSelfTo === 'secretary' || payload.demoteSelfTo === 'member'
+      ? payload.demoteSelfTo
+      : undefined;
+
+  if (incomingUid === caller.uid) {
+    throw new HttpsError('invalid-argument', 'Incoming Super Admin must be a different account.');
+  }
+
+  const [incomingSnap, incomingAuth] = await Promise.all([
+    adminDb.collection(COLLECTIONS.MEMBERS).doc(incomingUid).get(),
+    adminAuth.getUser(incomingUid).catch(() => null),
+  ]);
+
+  if (!incomingSnap.exists || !incomingAuth) {
+    throw new HttpsError('not-found', 'Incoming Super Admin profile or auth account does not exist.');
+  }
+  if (!incomingAuth.emailVerified) {
+    throw new HttpsError(
+      'failed-precondition',
+      'Incoming Super Admin must verify their email address before assuming ownership.',
+    );
+  }
+  if (incomingSnap.data()!.status !== 'active') {
+    throw new HttpsError('failed-precondition', 'Incoming Super Admin account must be active.');
+  }
+  const incomingEmail = (incomingAuth.email || '').trim().toLowerCase();
+  if (!incomingEmail || incomingEmail !== confirmEmail) {
+    throw new HttpsError('invalid-argument', 'Confirmation email does not match the incoming account.');
+  }
+
+  const now = new Date().toISOString();
+  await adminAuth.setCustomUserClaims(incomingUid, {
+    ...(incomingAuth.customClaims || {}),
+    role: 'super_admin',
+  });
+  await adminDb.collection(COLLECTIONS.MEMBERS).doc(incomingUid).update({
+    role: 'super_admin',
+    status: 'active',
+    updatedAt: now,
+  });
+
+  await adminDb.collection(COLLECTIONS.SYSTEM_SETTINGS).doc('bootstrap').set(
+    {
+      superAdminEmail: incomingEmail,
+      claimedByUid: incomingUid,
+      claimedAt: now,
+      updatedAt: now,
+      transferredFromUid: caller.uid,
+    },
+    { merge: true },
+  );
+
+  await dispatchNotifications({
+    recipientUids: [incomingUid],
+    type: 'role_changed',
+    title: 'Super Admin Ownership Transferred',
+    body: 'You are now an active Super Admin for the SAMPRITI Management Portal.',
+    actionRoute: '/settings',
+  });
+
+  await writeAuditLog({
+    actorUid: caller.uid,
+    actorEmail: caller.email,
+    actorRole: caller.role,
+    action: 'member.super_admin_succession',
+    targetType: 'member',
+    targetId: incomingUid,
+    details: { incomingUid, incomingEmail, demoteSelfTo: demoteSelfTo || null },
+  });
+
+  if (demoteSelfTo) {
+    const outgoingAuth = await adminAuth.getUser(caller.uid);
+    await adminAuth.setCustomUserClaims(caller.uid, {
+      ...(outgoingAuth.customClaims || {}),
+      role: demoteSelfTo,
+    });
+    await adminDb.collection(COLLECTIONS.MEMBERS).doc(caller.uid).update({
+      role: demoteSelfTo,
+      updatedAt: now,
+    });
+    await adminAuth.revokeRefreshTokens(caller.uid);
+  }
+
+  return { success: true, incomingUid };
 });
 
 /**
@@ -994,6 +1293,9 @@ export const reviewTaskSubmission = onCall(async (request) => {
       throw new HttpsError('not-found', 'Submission not found.');
     }
     const subData = subSnap.data()!;
+    if (subData.status === 'approved') {
+      throw new HttpsError('failed-precondition', 'This submission has already been approved.');
+    }
     const taskId = String(subData.taskId);
     const memberUid = String(subData.memberUid);
 
