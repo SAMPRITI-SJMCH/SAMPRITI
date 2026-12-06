@@ -33,6 +33,17 @@ export const COLLECTIONS = {
   RUBRIC_VERSIONS: 'rubric_versions',
   JUDGE_SCORES: 'judge_scores',
   COMPETITION_RESULTS: 'competition_results',
+  WEBSITE_DRAFTS: 'website_drafts',
+  WEBSITE_PUBLISHED: 'website_published',
+  WEBSITE_RELEASES: 'website_releases',
+  WEBSITE_PAGES: 'website_pages',
+  WEBSITE_PAGE_VERSIONS: 'website_page_versions',
+  PUBLICATIONS: 'publications',
+  EDITORIAL_BOARDS: 'editorial_boards',
+  MEDIA_ASSETS: 'media_assets',
+  PUBLIC_ANNOUNCEMENTS: 'public_announcements',
+  PUBLIC_ACHIEVEMENTS: 'public_achievements',
+  PUBLIC_RESULTS: 'public_results',
 } as const;
 
 export function toIsoString(value: unknown, fallback = ''): string {

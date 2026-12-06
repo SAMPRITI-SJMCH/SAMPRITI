@@ -39,6 +39,19 @@ import {
   validateJudgingRubric,
 } from '@/config/competitionEngine';
 import {
+  buildPublicResultProjection,
+  buildSitemapUrls,
+  containsUnsafeMarkup,
+  isSafeCmsUrl,
+  validateWebsiteForPublish,
+} from '@/config/websiteEngine';
+import {
+  WEBSITE_PAGE_TEMPLATES,
+  createInitialWebsiteDraft,
+  createStarterPageFromSpec,
+} from '@/config/websiteTemplates';
+import { getBuiltinTierPermissions } from '@/config/permissionCatalog';
+import {
   FORM_FIELD_TYPE_CATALOG,
   STARTER_FORM_TEMPLATES,
   exportResponsesToCsv,
@@ -661,5 +674,104 @@ describe('Stage 2.4 Universal Competitions, Dynamic Forms & Deterministic Scorin
     expect(asRecord.organizerUids).toBeUndefined();
     expect(asRecord.roundRules).toBeUndefined();
     expect(computeMaxEventAwardCredits({ winnerCredits: 40, participationCredits: 10 })).toBe(40);
+  });
+});
+
+describe('Stage 2.5 Website CMS Permissions, Validation & Safe Projections', () => {
+  it('separates website editing permissions from cms.publish and revokes immediately upon archival', () => {
+    const secPerms = getBuiltinTierPermissions('secretary');
+    expect(secPerms['cms.content.edit']).toBe(true);
+    expect(secPerms['cms.pages.manage']).toBe(true);
+    expect(secPerms['cms.media.manage']).toBe(true);
+    expect(secPerms['cms.publish']).toBe(false);
+    expect(secPerms['website.manage_reserved']).toBe(false);
+
+    const adminPerms = getBuiltinTierPermissions('super_admin');
+    expect(adminPerms['cms.publish']).toBe(true);
+
+    const editorRole = {
+      id: 'web_editor',
+      name: 'Website Content Editor',
+      description: 'Edits drafts & pages without release publishing',
+      badgeColor: 'indigo' as const,
+      status: 'active' as const,
+      permissions: { 'cms.content.edit': true, 'cms.pages.manage': true, 'cms.publish': false },
+      createdByUid: 'admin1',
+      createdAt: 'now',
+      updatedAt: 'now',
+    };
+    const resolvedEditor = resolveEffectivePermissions(
+      { role: 'member', status: 'active', customRoleId: 'web_editor' },
+      [editorRole],
+    );
+    expect(resolvedEditor['cms.content.edit']).toBe(true);
+    expect(resolvedEditor['cms.publish']).toBe(false);
+
+    const archivedRevoked = resolveEffectivePermissions(
+      { role: 'member', status: 'active', customRoleId: 'web_editor' },
+      [{ ...editorRole, status: 'archived' }],
+    );
+    expect(archivedRevoked['cms.content.edit']).toBe(false);
+  });
+
+  it('rejects unsafe URLs/markup, broken nav slugs & archived media during publish validation', () => {
+    expect(isSafeCmsUrl('https://sampriti.live/assets/logo.png', false)).toBe(true);
+    expect(isSafeCmsUrl('/publications', false)).toBe(true);
+    expect(isSafeCmsUrl('javascript:alert(1)', false)).toBe(false);
+    expect(isSafeCmsUrl('data:text/html,<script>alert(1)</script>', false)).toBe(false);
+    expect(containsUnsafeMarkup({ text: '<iframe src="https://evil"></iframe>' })).toBe(true);
+
+    const draft = createInitialWebsiteDraft('admin1', 'Dr. Patnaik');
+    const homePage = createStarterPageFromSpec(WEBSITE_PAGE_TEMPLATES[0], 'page_home', 1, 'admin1');
+    const validReport = validateWebsiteForPublish({
+      draft: { ...draft, navigation: [draft.navigation[0]] },
+      pages: [homePage],
+      mediaAssets: [],
+    });
+    expect(validReport.valid).toBe(true);
+
+    const brokenNavReport = validateWebsiteForPublish({
+      draft, // references page_about etc. not present in pages[]
+      pages: [homePage],
+      mediaAssets: [],
+    });
+    expect(brokenNavReport.valid).toBe(false);
+    expect(brokenNavReport.errors.some((e) => /archived or missing page/i.test(e))).toBe(true);
+  });
+
+  it('forbids projecting unpublished draft competition rankings and builds valid sitemap URLs', () => {
+    expect(() =>
+      buildPublicResultProjection({
+        actorUid: 'admin1',
+        result: {
+          id: 'ev1__overall',
+          eventId: 'ev1',
+          eventTitle: 'Essay Contest',
+          scope: 'overall',
+          status: 'draft',
+          rows: [],
+          winnerEntryIds: [],
+          runnerUpEntryIds: [],
+          thirdPlaceEntryIds: [],
+          correctionVersion: 0,
+          correctionHistory: [],
+          createdByUid: 'admin1',
+          createdAt: 'now',
+          updatedAt: 'now',
+        },
+      }),
+    ).toThrow(/explicitly published/i);
+
+    const urls = buildSitemapUrls(
+      {
+        sitemapEntries: [
+          { pageId: 'p1', slug: 'home', title: 'Home', isHomepage: true, noIndex: false, updatedAt: 'now' },
+          { pageId: 'p2', slug: 'publications', title: 'Pubs', isHomepage: false, noIndex: false, updatedAt: 'now' },
+          { pageId: 'p3', slug: 'internal-notes', title: 'Hidden', isHomepage: false, noIndex: true, updatedAt: 'now' },
+        ],
+      },
+      'https://sampriti.live/',
+    );
+    expect(urls).toEqual(['https://sampriti.live/', 'https://sampriti.live/publications']);
   });
 });

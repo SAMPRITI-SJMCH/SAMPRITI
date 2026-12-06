@@ -32,6 +32,24 @@ import {
   subscribeRubricVersions,
 } from '@/services/db/competitions.repo';
 import {
+  subscribeEditorialBoards,
+  subscribeMediaAssets,
+  subscribePublicAchievements,
+  subscribePublicAnnouncements,
+  subscribePublicEventsProjection,
+  subscribePublicResults,
+  subscribePublications,
+  subscribePublishedEditorialBoardsOnly,
+  subscribePublishedMediaAssetsOnly,
+  subscribePublishedPublicationsOnly,
+  subscribeWebsiteDraft,
+  subscribeWebsitePageVersions,
+  subscribeWebsitePages,
+  subscribeWebsitePublished,
+  subscribeWebsiteReleases,
+} from '@/services/db/website.repo';
+import {
+  hasAnyCmsPermission,
   resolveEffectivePermissions,
   type EffectivePermissionMap,
 } from '@/config/permissionCatalog';
@@ -93,6 +111,18 @@ interface PortalDataContextValue {
   rubricVersions: RubricVersion[];
   judgeScores: JudgeScore[];
   competitionResults: CompetitionResult[];
+  websiteDraft: import('@/types/domain').WebsiteDraftConfig | null;
+  websitePublished: import('@/types/domain').WebsitePublishedManifest | null;
+  websiteReleases: import('@/types/domain').WebsiteRelease[];
+  websitePages: import('@/types/domain').WebsitePage[];
+  websitePageVersions: import('@/types/domain').WebsitePageVersion[];
+  publications: import('@/types/domain').SocietyPublication[];
+  editorialBoards: import('@/types/domain').EditorialBoard[];
+  mediaAssets: import('@/types/domain').MediaAsset[];
+  publicEvents: import('@/types/domain').PublicEventProjection[];
+  publicAnnouncements: import('@/types/domain').PublicAnnouncementProjection[];
+  publicAchievements: import('@/types/domain').PublicAchievementProjection[];
+  publicResults: import('@/types/domain').PublicCompetitionResultProjection[];
   memberInvites: MemberInvite[];
   enrollmentRequests: EnrollmentRequest[];
   bootstrapInfo: BootstrapConfigInfo | null;
@@ -144,6 +174,18 @@ export const PortalDataProvider: React.FC<{ children: React.ReactNode }> = ({ ch
   const [rubricVersions, setRubricVersions] = useState<RubricVersion[]>([]);
   const [judgeScores, setJudgeScores] = useState<JudgeScore[]>([]);
   const [competitionResults, setCompetitionResults] = useState<CompetitionResult[]>([]);
+  const [websiteDraft, setWebsiteDraft] = useState<import('@/types/domain').WebsiteDraftConfig | null>(null);
+  const [websitePublished, setWebsitePublished] = useState<import('@/types/domain').WebsitePublishedManifest | null>(null);
+  const [websiteReleases, setWebsiteReleases] = useState<import('@/types/domain').WebsiteRelease[]>([]);
+  const [websitePages, setWebsitePages] = useState<import('@/types/domain').WebsitePage[]>([]);
+  const [websitePageVersions, setWebsitePageVersions] = useState<import('@/types/domain').WebsitePageVersion[]>([]);
+  const [publications, setPublications] = useState<import('@/types/domain').SocietyPublication[]>([]);
+  const [editorialBoards, setEditorialBoards] = useState<import('@/types/domain').EditorialBoard[]>([]);
+  const [mediaAssets, setMediaAssets] = useState<import('@/types/domain').MediaAsset[]>([]);
+  const [publicEvents, setPublicEvents] = useState<import('@/types/domain').PublicEventProjection[]>([]);
+  const [publicAnnouncements, setPublicAnnouncements] = useState<import('@/types/domain').PublicAnnouncementProjection[]>([]);
+  const [publicAchievements, setPublicAchievements] = useState<import('@/types/domain').PublicAchievementProjection[]>([]);
+  const [publicResults, setPublicResults] = useState<import('@/types/domain').PublicCompetitionResultProjection[]>([]);
   const [memberInvites, setMemberInvites] = useState<MemberInvite[]>([]);
   const [enrollmentRequests, setEnrollmentRequests] = useState<EnrollmentRequest[]>([]);
   const [bootstrapInfo, setBootstrapInfo] = useState<BootstrapConfigInfo | null>(null);
@@ -257,6 +299,7 @@ export const PortalDataProvider: React.FC<{ children: React.ReactNode }> = ({ ch
     myPermissions['member_directory.manage'] || myPermissions['membership.approve'],
   );
   const canManageEvents = Boolean(myPermissions['events.manage']);
+  const canAccessCms = useMemo(() => hasAnyCmsPermission(myPermissions), [myPermissions]);
 
   useEffect(() => {
     if (gateState !== 'authenticated' || !identity) {
@@ -271,6 +314,18 @@ export const PortalDataProvider: React.FC<{ children: React.ReactNode }> = ({ ch
       setEventEntryLinks([]);
       setJudgeScores([]);
       setCompetitionResults([]);
+      setWebsiteDraft(null);
+      setWebsitePublished(null);
+      setWebsiteReleases([]);
+      setWebsitePages([]);
+      setWebsitePageVersions([]);
+      setPublications([]);
+      setEditorialBoards([]);
+      setMediaAssets([]);
+      setPublicEvents([]);
+      setPublicAnnouncements([]);
+      setPublicAchievements([]);
+      setPublicResults([]);
       return;
     }
 
@@ -332,6 +387,29 @@ export const PortalDataProvider: React.FC<{ children: React.ReactNode }> = ({ ch
       setEnrollmentRequests([]);
     }
 
+    // Stage 2.5 Website CMS subscriptions (public-safe collections for everyone + draft collections for authorized CMS editors)
+    unsubs.push(subscribeWebsitePublished('sampriti', setWebsitePublished, () => setWebsitePublished(null)));
+    unsubs.push(subscribeWebsiteReleases('sampriti', setWebsiteReleases, () => setWebsiteReleases([])));
+    unsubs.push(subscribeWebsitePageVersions(setWebsitePageVersions, () => setWebsitePageVersions([])));
+    unsubs.push(subscribePublicEventsProjection(setPublicEvents, () => setPublicEvents([])));
+    unsubs.push(subscribePublicAnnouncements(setPublicAnnouncements, () => setPublicAnnouncements([])));
+    unsubs.push(subscribePublicAchievements(setPublicAchievements, () => setPublicAchievements([])));
+    unsubs.push(subscribePublicResults(setPublicResults, () => setPublicResults([])));
+
+    if (canAccessCms) {
+      unsubs.push(subscribeWebsiteDraft('sampriti', setWebsiteDraft, () => setWebsiteDraft(null)));
+      unsubs.push(subscribeWebsitePages(setWebsitePages, () => setWebsitePages([])));
+      unsubs.push(subscribePublications(setPublications, () => setPublications([])));
+      unsubs.push(subscribeEditorialBoards(setEditorialBoards, () => setEditorialBoards([])));
+      unsubs.push(subscribeMediaAssets(setMediaAssets, () => setMediaAssets([])));
+    } else {
+      setWebsiteDraft(null);
+      setWebsitePages([]);
+      unsubs.push(subscribePublishedPublicationsOnly(setPublications, () => setPublications([])));
+      unsubs.push(subscribePublishedEditorialBoardsOnly(setEditorialBoards, () => setEditorialBoards([])));
+      unsubs.push(subscribePublishedMediaAssetsOnly(setMediaAssets, () => setMediaAssets([])));
+    }
+
     return () => {
       unsubs.forEach((u) => u());
     };
@@ -343,6 +421,7 @@ export const PortalDataProvider: React.FC<{ children: React.ReactNode }> = ({ ch
     canReadAllCredits,
     canReadDirectoryAdmin,
     canManageEvents,
+    canAccessCms,
   ]);
 
   const activeSession = useMemo(
@@ -427,6 +506,18 @@ export const PortalDataProvider: React.FC<{ children: React.ReactNode }> = ({ ch
         rubricVersions,
         judgeScores,
         competitionResults,
+        websiteDraft,
+        websitePublished,
+        websiteReleases,
+        websitePages,
+        websitePageVersions,
+        publications,
+        editorialBoards,
+        mediaAssets,
+        publicEvents,
+        publicAnnouncements,
+        publicAchievements,
+        publicResults,
         memberInvites,
         enrollmentRequests,
         bootstrapInfo,

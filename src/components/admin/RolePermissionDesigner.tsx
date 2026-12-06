@@ -335,11 +335,18 @@ export const RolePermissionDesigner: React.FC<RolePermissionDesignerProps> = ({
               </div>
             ))}
 
-            <div className="rounded-xl border border-beige-200 bg-beige-50 px-3.5 py-2.5 text-[11px] text-slate-600">
-              <strong>Reserved for Stage 2.4:</strong>{' '}
-              {RESERVED_FUTURE_PERMISSIONS.map((r) => `${r.label} (${r.key})`).join(', ')} will
-              unlock once the Website &amp; Publication Manager module is introduced.
-            </div>
+            {RESERVED_FUTURE_PERMISSIONS.length > 0 ? (
+              <div className="rounded-xl border border-beige-200 bg-beige-50 px-3.5 py-2.5 text-[11px] text-slate-600">
+                <strong>Reserved for future stages:</strong>{' '}
+                {RESERVED_FUTURE_PERMISSIONS.map((r) => `${r.label} (${r.key})`).join(', ')}
+              </div>
+            ) : (
+              <div className="rounded-xl border border-emerald-200 bg-emerald-50/70 px-3.5 py-2.5 text-[11px] text-emerald-950">
+                <strong>Stage 2.5 Granular Website Permissions Active:</strong> Editing capabilities
+                (content, pages, publications, editorial board, media) are separated from{' '}
+                <code>cms.publish</code> (release publishing &amp; rollback).
+              </div>
+            )}
           </div>
 
           {isSuperAdmin && (

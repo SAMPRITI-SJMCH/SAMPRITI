@@ -109,12 +109,19 @@ export const AuthProvider: React.FC<{ children: React.ReactNode }> = ({ children
   const syncingUidRef = useRef<string | null>(null);
 
   const runProfileSync = useCallback(async (uid: string, displayName?: string | null) => {
+    // Force-refresh Firebase Auth user & ID token claims before syncSelfMemberProfile so
+    // Firestore Rules (`request.auth.token.email_verified`) observe up-to-date Google/verification claims.
+    const preRefreshed = await firebaseAuthAdapter.refreshIdentity().catch(() => null);
+    if (preRefreshed) {
+      setIdentity(preRefreshed);
+    }
+
     const res = await withTimeout(
       backendApi.syncSelfMemberProfile(displayName ? { name: displayName } : {}),
       'Cloud Function syncSelfMemberProfile',
     );
     setPendingVerifiedRole(res.pendingVerifiedRole || null);
-    const refreshed = await firebaseAuthAdapter.refreshIdentity();
+    const refreshed = await firebaseAuthAdapter.refreshIdentity().catch(() => null);
     if (refreshed) {
       setIdentity(refreshed);
     }

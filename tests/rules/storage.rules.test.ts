@@ -7,7 +7,7 @@ import {
   type RulesTestEnvironment,
 } from '@firebase/rules-unit-testing';
 import { doc, setDoc } from 'firebase/firestore';
-import { getBytes, ref, uploadBytes } from 'firebase/storage';
+import { deleteObject, getBytes, ref, uploadBytes } from 'firebase/storage';
 
 const PROJECT_ID = 'demo-sampriti-rules-test';
 let testEnv: RulesTestEnvironment;
@@ -26,7 +26,7 @@ beforeAll(async () => {
       port: 9199,
     },
   });
-});
+}, 30_000);
 
 afterAll(async () => {
   await testEnv?.cleanup();
@@ -286,5 +286,45 @@ describe('Storage Security Rules — Spark Cross-Service & Claims Support', () =
     await assertFails(
       getBytes(ref(mem2Storage, 'competition_entries/comp_blind/round_1/uk_opaque_991/blind_submission_1.pdf')),
     );
+  });
+
+  it('isolates draft CMS media from public reads, enforces MIME safety, and blocks deleting referenced public assets', async () => {
+    await testEnv.withSecurityRulesDisabled(async (ctx) => {
+      const db = ctx.firestore();
+      await setDoc(doc(db, 'media_assets', 'med_draft_1'), {
+        id: 'med_draft_1',
+        status: 'draft',
+        activePublishedReleaseRefs: 0,
+      });
+      await setDoc(doc(db, 'media_assets', 'med_pub_1'), {
+        id: 'med_pub_1',
+        status: 'published',
+        activePublishedReleaseRefs: 1,
+      });
+    });
+
+    const secStorage = testEnv.authenticatedContext('sec1').storage();
+    const memStorage = testEnv.authenticatedContext('mem1').storage();
+    const unauthStorage = testEnv.unauthenticatedContext().storage();
+
+    // Draft CMS upload succeeds for Secretary, rejects disallowed executable/SVG MIME, and blocks unauth/members from reading
+    await assertSucceeds(
+      uploadBytes(ref(secStorage, 'cms_media/draft/med_draft_1/preview.png'), sampleImage, { contentType: 'image/png' }),
+    );
+    await assertFails(
+      uploadBytes(ref(secStorage, 'cms_media/draft/med_draft_1/xss.svg'), sampleImage, { contentType: 'image/svg+xml' }),
+    );
+    await assertFails(getBytes(ref(unauthStorage, 'cms_media/draft/med_draft_1/preview.png')));
+    await assertFails(getBytes(ref(memStorage, 'cms_media/draft/med_draft_1/preview.png')));
+
+    // Public CMS upload succeeds cleanly, is readable by visitors only when media_assets status == 'published', and cannot be deleted while published
+    await assertSucceeds(
+      uploadBytes(ref(secStorage, 'cms_media/public/med_pub_1/banner.png'), sampleImage, { contentType: 'image/png' }),
+    );
+    await assertSucceeds(getBytes(ref(unauthStorage, 'cms_media/public/med_pub_1/banner.png')));
+    await assertFails(deleteObject(ref(secStorage, 'cms_media/public/med_pub_1/banner.png')));
+
+    // Draft unused file CAN be deleted by Secretary
+    await assertSucceeds(deleteObject(ref(secStorage, 'cms_media/draft/med_draft_1/preview.png')));
   });
 });

@@ -9,6 +9,7 @@ process.env.FIREBASE_AUTH_EMULATOR_HOST = process.env.FIREBASE_AUTH_EMULATOR_HOS
 process.env.FIRESTORE_EMULATOR_HOST = process.env.FIRESTORE_EMULATOR_HOST || '127.0.0.1:8080';
 process.env.GCLOUD_PROJECT = 'demo-sampriti-local-test';
 
+import { existsSync, readFileSync } from 'node:fs';
 import { createRequire } from 'node:module';
 
 const require = createRequire(new URL('../functions/package.json', import.meta.url));
@@ -32,6 +33,87 @@ const auth = getAuth();
 const db = getFirestore();
 
 const DEMO_PASSWORD = 'DemoPassword#2026';
+
+function readEnvKey(filePath, key) {
+  if (!existsSync(filePath)) return '';
+  for (const line of readFileSync(filePath, 'utf8').split(/\r?\n/)) {
+    const trimmed = line.trim();
+    if (!trimmed || trimmed.startsWith('#')) continue;
+    const eqIdx = trimmed.indexOf('=');
+    if (eqIdx === -1) continue;
+    if (trimmed.slice(0, eqIdx).trim() === key) {
+      return trimmed.slice(eqIdx + 1).trim();
+    }
+  }
+  return '';
+}
+
+function resolveOptionalDesignatedGoogleEmail() {
+  const cliArg = process.argv.find((arg) => arg.startsWith('--designated-email='));
+  const cliEmail = cliArg ? cliArg.slice('--designated-email='.length).trim().toLowerCase() : '';
+  if (cliEmail) return cliEmail;
+
+  const envEmail = (
+    process.env.EMULATOR_DESIGNATED_SUPER_ADMIN_EMAIL ||
+    readEnvKey('.env.emulator.local', 'EMULATOR_DESIGNATED_SUPER_ADMIN_EMAIL')
+  )
+    .trim()
+    .toLowerCase();
+  if (envEmail) return envEmail;
+
+  const useFunctionsBootstrap =
+    process.argv.includes('--use-functions-bootstrap') ||
+    process.env.EMULATOR_USE_FUNCTIONS_BOOTSTRAP === 'true' ||
+    readEnvKey('.env.emulator.local', 'EMULATOR_USE_FUNCTIONS_BOOTSTRAP') === 'true';
+  if (useFunctionsBootstrap) {
+    const bootEmail = readEnvKey('functions/.env', 'BOOTSTRAP_SUPER_ADMIN_EMAIL').trim().toLowerCase();
+    if (bootEmail && bootEmail !== 'superadmin.demo@sampriti.local') {
+      return bootEmail;
+    }
+  }
+  return '';
+}
+
+async function ensureDesignatedGoogleSuperAdmin(email) {
+  const uid = 'demo_google_super_admin_1';
+  const displayName = 'Designated Custodian (Emulator Google)';
+  try {
+    const existing = await auth.getUserByEmail(email);
+    if (existing.uid !== uid) {
+      await auth.deleteUser(existing.uid);
+    }
+  } catch {
+    // User does not exist yet in Auth Emulator
+  }
+  try {
+    const byUid = await auth.getUser(uid);
+    if (byUid.email?.toLowerCase() !== email) {
+      await auth.deleteUser(uid);
+    }
+  } catch {
+    // UID does not exist yet in Auth Emulator
+  }
+  const importRes = await auth.importUsers([
+    {
+      uid,
+      email,
+      displayName,
+      emailVerified: true,
+      providerData: [
+        {
+          uid: `google_${email}`,
+          email,
+          displayName,
+          providerId: 'google.com',
+        },
+      ],
+    },
+  ]);
+  if (importRes.failureCount > 0) {
+    throw new Error(`Failed to seed emulator Google Super Admin: ${JSON.stringify(importRes.errors)}`);
+  }
+  return await auth.getUser(uid);
+}
 
 async function ensureUser(params) {
   try {
@@ -110,9 +192,17 @@ async function run() {
     db.collection('workflow_versions').doc('editorial_review_v0001').delete().catch(() => {}),
   ]);
 
+  const designatedGoogleEmail = resolveOptionalDesignatedGoogleEmail();
+  const designatedGoogleAdmin = designatedGoogleEmail
+    ? await ensureDesignatedGoogleSuperAdmin(designatedGoogleEmail)
+    : null;
+
+  await db.collection('members').doc('demo_google_super_admin_1').delete().catch(() => {});
+
+  const custodyHolder = designatedGoogleAdmin || superAdmin;
   await db.collection('system_settings').doc('bootstrap').set({
-    superAdminEmail: 'superadmin.demo@sampriti.local',
-    claimedByUid: superAdmin.uid,
+    superAdminEmail: (custodyHolder.email || 'superadmin.demo@sampriti.local').trim().toLowerCase(),
+    claimedByUid: custodyHolder.uid,
     bootstrapLocked: true,
     claimedAt: now,
     updatedAt: now,
@@ -252,6 +342,23 @@ async function run() {
     lastEditedAt: now,
     dirtySections: [],
   });
+
+  if (designatedGoogleAdmin) {
+    await db.collection('members').doc(designatedGoogleAdmin.uid).set({
+      uid: designatedGoogleAdmin.uid,
+      name: designatedGoogleAdmin.displayName || 'Designated Custodian (Emulator Google)',
+      email: designatedGoogleAdmin.email,
+      role: 'super_admin',
+      designation: 'Super Admin / Chief Editor',
+      batchOrDepartment: 'Institutional Custodian (Emulator Google)',
+      bio: 'Optional emulator-only Google Sign-In Super Admin account.',
+      joinedAt: now,
+      status: 'active',
+      stats: { totalCredits: 0, completedTasks: 0, pendingTasks: 0, overdueTasks: 0, completionRate: 0, eventsParticipated: 0 },
+      achievements: [],
+      updatedAt: now,
+    });
+  }
 
   await db.collection('members').doc(superAdmin.uid).set({
     uid: superAdmin.uid,
@@ -1169,6 +1276,697 @@ async function run() {
     targetId: 'sampriti_v0001',
     details: { versionNumber: 1, changeSummary: 'Initial emulator demo baseline' },
     createdAt: now,
+  });
+
+  // =========================================================================
+  // Stage 2.5 Synthetic SAMPRITI Website CMS Seed
+  // =========================================================================
+  const siteAppearance = {
+    siteTitle: 'SAMPRITI — SJMCH Puri',
+    tagline: 'Literary, Scientific & Cultural Journal Society',
+    institutionName: 'Sri Jagannath Medical College & Hospital, Puri',
+    themePreset: 'navy_cream_institutional',
+    primaryColor: '#102a43',
+    secondaryColor: '#f5efe6',
+    accentColor: '#9c7a3c',
+    typography: 'serif_classic',
+    headerStyle: 'institutional_bar',
+    showDraftNoticeBanner: false,
+    footerSummary: 'Official public journal, editorial archive & literary competition portal of SAMPRITI, SJMCH Puri.',
+    copyrightText: '© SAMPRITI Journal Society, SJMCH Puri',
+    socialLinks: [{ id: 'soc_web', platform: 'website', label: 'sampriti.live', url: 'https://sampriti.live' }],
+    contactInfo: {
+      email: 'editorial@sampriti.live',
+      address: 'Sri Jagannath Medical College & Hospital, Puri, Odisha',
+      officeHours: 'Mon–Sat • 04:00 PM – 05:30 PM',
+    },
+  };
+
+  const siteNavigation = [
+    { id: 'nav_home', label: 'Home', linkType: 'internal_page', pageId: 'page_home', slug: 'home', visible: true, sortOrder: 1, children: [] },
+    { id: 'nav_about', label: 'About', linkType: 'internal_page', pageId: 'page_about', slug: 'about', visible: true, sortOrder: 2, children: [] },
+    { id: 'nav_pubs', label: 'Publications', linkType: 'internal_page', pageId: 'page_publications', slug: 'publications', visible: true, sortOrder: 3, children: [] },
+    { id: 'nav_board', label: 'Editorial Board', linkType: 'internal_page', pageId: 'page_editorial_board', slug: 'editorial-board', visible: true, sortOrder: 4, children: [] },
+    { id: 'nav_events', label: 'Events', linkType: 'internal_page', pageId: 'page_events', slug: 'events', visible: true, sortOrder: 5, children: [] },
+    { id: 'nav_gallery', label: 'Gallery', linkType: 'internal_page', pageId: 'page_gallery', slug: 'gallery', visible: true, sortOrder: 6, children: [] },
+    { id: 'nav_contact', label: 'Contact', linkType: 'internal_page', pageId: 'page_contact', slug: 'contact', visible: true, sortOrder: 7, children: [] },
+  ];
+
+  const siteSeo = {
+    titleTemplate: '%page% | SAMPRITI — SJMCH Puri',
+    defaultDescription: 'Official journal publications, editorial board, literary competitions, and society updates of SAMPRITI at SJMCH Puri.',
+    canonicalBaseUrl: 'https://sampriti.live',
+    allowIndexing: true,
+    robotsPolicy: 'index,follow',
+  };
+
+  const sitePublicFeeds = {
+    featuredEventIds: ['demo_comp_1'],
+    featuredAnnouncementIds: ['demo_ann_1'],
+    featuredPublicationIds: ['pub_vol4_issue1'],
+    featuredBoardIds: ['board_2026_2027'],
+    featuredAchievementIds: ['ach_demo_1'],
+    featuredResultIds: [],
+    publicRegistrationEnabled: false,
+  };
+
+  // Seed Media Assets (Published referenced public assets + Draft unreferenced asset)
+  await db.collection('media_assets').doc('med_symposium_banner').set({
+    id: 'med_symposium_banner',
+    title: 'Annual Literary Symposium Hall Banner',
+    assetType: 'banner',
+    folder: 'banners',
+    caption: 'SJMCH Academic Block Symposium Setup',
+    altText: 'SAMPRITI annual literary and scientific symposium banner',
+    attribution: 'SAMPRITI Visual Media Wing',
+    status: 'published',
+    sourceType: 'external_url',
+    url: 'https://sampriti.live/assets/demo-symposium-banner.jpg',
+    contentType: 'image/jpeg',
+    sizeBytes: 184320,
+    usedByPages: ['page_home', 'page_gallery'],
+    usedByPublications: [],
+    usedByBoards: [],
+    activePublishedReleaseRefs: 1,
+    createdByUid: superAdmin.uid,
+    createdAt: now,
+    updatedAt: now,
+    publishedAt: now,
+  });
+
+  await db.collection('media_assets').doc('med_vol4_cover').set({
+    id: 'med_vol4_cover',
+    title: 'SAMPRITI Volume 4 Journal Cover',
+    assetType: 'image',
+    folder: 'publications',
+    caption: 'Volume 4 Issue 1 Cover Artwork',
+    altText: 'SAMPRITI Volume 4 Journal cover design',
+    attribution: 'Editorial Art Desk',
+    status: 'published',
+    sourceType: 'external_url',
+    url: 'https://sampriti.live/assets/vol4-cover.jpg',
+    contentType: 'image/jpeg',
+    sizeBytes: 142000,
+    usedByPages: [],
+    usedByPublications: ['pub_vol4_issue1'],
+    usedByBoards: [],
+    activePublishedReleaseRefs: 1,
+    createdByUid: superAdmin.uid,
+    createdAt: now,
+    updatedAt: now,
+    publishedAt: now,
+  });
+
+  await db.collection('media_assets').doc('med_draft_unused').set({
+    id: 'med_draft_unused',
+    title: 'Unpublished Draft Poster Candidate',
+    assetType: 'image',
+    folder: 'drafts',
+    caption: 'Private working draft image (never public)',
+    altText: 'Draft poster graphic under review',
+    status: 'draft',
+    sourceType: 'external_url',
+    url: 'https://sampriti.live/assets/draft-candidate.jpg',
+    contentType: 'image/jpeg',
+    sizeBytes: 96000,
+    usedByPages: [],
+    usedByPublications: [],
+    usedByBoards: [],
+    activePublishedReleaseRefs: 0,
+    createdByUid: secretary.uid,
+    createdAt: now,
+    updatedAt: now,
+  });
+
+  // Seed Publications
+  await db.collection('publications').doc('pub_vol4_issue1').set({
+    id: 'pub_vol4_issue1',
+    title: 'SAMPRITI Journal — Volume 4, Issue 1 (Medical Humanities)',
+    category: 'journal_issue',
+    categoryLabel: 'Journal Issue',
+    volume: 'Vol. 4',
+    issueNumber: 'Issue 1',
+    publicationDate: '2026-08-15',
+    description: 'Peer-reviewed student clinical reflections, narrative ethics essays, and undergraduate research abstracts.',
+    coverImageAssetId: 'med_vol4_cover',
+    coverImageUrl: 'https://sampriti.live/assets/vol4-cover.jpg',
+    pdfSourceType: 'external_url',
+    pdfUrl: 'https://sampriti.live/publications/sampriti-vol4-issue1.pdf',
+    authors: ['Dr. A. Patnaik', 'R. Mohanty', 'S. Dash'],
+    tableOfContents: [
+      { id: 't1', title: 'Editorial: Bedside Humanities in Modern Wards', authors: 'Dr. A. Patnaik', pageRange: '1–5' },
+      { id: 't2', title: 'Community Health Storytelling in Coastal Odisha', authors: 'S. Dash', pageRange: '6–14' },
+    ],
+    featured: true,
+    status: 'published',
+    sessionId: '2026-2027',
+    sessionLabel: '2026–2027',
+    createdByUid: superAdmin.uid,
+    publishedAt: now,
+    createdAt: now,
+    updatedAt: now,
+  });
+
+  await db.collection('publications').doc('pub_vol3_annual_mag').set({
+    id: 'pub_vol3_annual_mag',
+    title: 'SAMPRITI Annual College Magazine (Volume 3 Archive)',
+    category: 'annual_magazine',
+    categoryLabel: 'Annual College Magazine',
+    volume: 'Vol. 3',
+    issueNumber: 'Annual Edition',
+    publicationDate: '2025-12-20',
+    description: 'Complete 2025–2026 annual campus magazine archive of prose, poetry, and event chronicles.',
+    pdfSourceType: 'none',
+    authors: ['Volume 3 Editorial Collective'],
+    tableOfContents: [{ id: 't3', title: 'Founders & Faculty Reflections', authors: 'Editorial Advisory', pageRange: '1–10' }],
+    featured: false,
+    status: 'published',
+    sessionId: '2025-2026',
+    sessionLabel: '2025–2026',
+    createdByUid: superAdmin.uid,
+    publishedAt: lastYearArchivedAt,
+    createdAt: lastYearArchivedAt,
+    updatedAt: lastYearArchivedAt,
+  });
+
+  // Seed Session Editorial Boards (Public fields only — zero private phone exposure!)
+  await db.collection('editorial_boards').doc('board_2026_2027').set({
+    id: 'board_2026_2027',
+    title: 'SAMPRITI Editorial Board 2026–2027',
+    description: 'Approved public directory of faculty patrons and student editorial leadership.',
+    sessionId: '2026-2027',
+    sessionLabel: '2026–2027',
+    isCurrentBoard: true,
+    status: 'published',
+    members: [
+      {
+        id: 'bm_fac_1',
+        displayName: 'Prof. (Dr.) M. Tripathy',
+        publicDesignation: 'Chief Faculty Patron',
+        departmentOrBatch: 'Dept. of Medicine, SJMCH Puri',
+        groupType: 'faculty_advisors',
+        groupLabel: 'Faculty Advisors',
+        bio: 'Faculty advisor overseeing academic integrity and institutional continuity of student research publications.',
+        sortOrder: 1,
+        approvedForPublicDisplay: true,
+      },
+      {
+        id: 'bm_ed_1',
+        importedFromUid: superAdmin.uid,
+        displayName: 'Dr. A. Patnaik',
+        publicDesignation: 'Chief Editor',
+        departmentOrBatch: 'SJMCH Literary Faculty',
+        groupType: 'office_bearers',
+        groupLabel: 'Office Bearers',
+        bio: 'Chief editor and institutional custodian for Volume 4 publications.',
+        sortOrder: 2,
+        approvedForPublicDisplay: true,
+      },
+      {
+        id: 'bm_sec_1',
+        importedFromUid: secretary.uid,
+        displayName: 'R. Mohanty',
+        publicDesignation: 'General Secretary',
+        departmentOrBatch: 'MBBS 2022',
+        groupType: 'office_bearers',
+        groupLabel: 'Office Bearers',
+        bio: 'Coordinates competitions, workshops, and editorial scheduling.',
+        sortOrder: 3,
+        approvedForPublicDisplay: true,
+      },
+      {
+        id: 'bm_rev_1',
+        importedFromUid: customReviewer.uid,
+        displayName: 'P. Sen',
+        publicDesignation: 'Proofreading Lead',
+        departmentOrBatch: 'MBBS 2022',
+        groupType: 'editorial_committee',
+        groupLabel: 'Editorial Committee',
+        bio: 'Leads peer screening and Vancouver citation proofing.',
+        sortOrder: 4,
+        approvedForPublicDisplay: true,
+      },
+    ],
+    createdByUid: superAdmin.uid,
+    publishedAt: now,
+    createdAt: now,
+    updatedAt: now,
+  });
+
+  await db.collection('editorial_boards').doc('board_2025_2026').set({
+    id: 'board_2025_2026',
+    title: 'Historical Editorial Board 2025–2026 (Volume 3)',
+    sessionId: '2025-2026',
+    sessionLabel: '2025–2026',
+    isCurrentBoard: false,
+    status: 'published',
+    members: [
+      {
+        id: 'bm_hist_1',
+        displayName: 'Dr. A. Patnaik',
+        publicDesignation: 'Volume 3 Founding Chief Editor',
+        departmentOrBatch: 'SJMCH Faculty',
+        groupType: 'office_bearers',
+        groupLabel: 'Office Bearers',
+        bio: 'Stewarded the Volume 3 inaugural printed issue.',
+        sortOrder: 1,
+        approvedForPublicDisplay: true,
+      },
+    ],
+    createdByUid: superAdmin.uid,
+    publishedAt: lastYearArchivedAt,
+    createdAt: lastYearArchivedAt,
+    updatedAt: lastYearArchivedAt,
+  });
+
+  // Public Projections (Notices & Curated Achievements)
+  await db.collection('public_announcements').doc('demo_ann_1').set({
+    id: 'demo_ann_1',
+    sourceAnnouncementId: 'demo_ann_1',
+    title: 'Call for Manuscripts & Competition Entries — Volume 4',
+    summary: 'Submissions for Medical Humanities Essays and Volume 4 Journal Articles are open via the SJMCH Member Portal.',
+    category: 'editorial',
+    pinned: true,
+    publishedAt: now,
+    sessionId: '2026-2027',
+    sessionLabel: '2026–2027',
+    approvedByUid: superAdmin.uid,
+    updatedAt: now,
+  });
+
+  await db.collection('public_achievements').doc('ach_demo_1').set({
+    id: 'ach_demo_1',
+    title: 'State Inter-Medical Literary Essay First Prize',
+    recipientLabel: 'S. Dash (MBBS 2023)',
+    category: 'Literary Excellence',
+    description: 'Awarded First Prize at the Odisha Inter-Medical Humanities Symposium for clinical reflective prose.',
+    awardedDate: '2026-02-14',
+    featured: true,
+    sessionId: '2026-2027',
+    sessionLabel: '2026–2027',
+    approvedByUid: superAdmin.uid,
+    createdAt: now,
+    updatedAt: now,
+  });
+
+  // Seed Website Pages + Published Versions + Atomic Release #1
+  const defAppearance = { tone: 'default', alignment: 'left', spacing: 'normal', maxWidth: 'standard' };
+  const seedPages = [
+    {
+      id: 'page_home',
+      title: 'Home',
+      slug: 'home',
+      templateId: 'homepage',
+      isHomepage: true,
+      navOrder: 1,
+      seo: { metaTitle: 'Home — SAMPRITI SJMCH Puri', metaDescription: 'Official journal and literary society portal.', noIndex: false },
+      sections: [
+        {
+          id: 'sec_hero_1',
+          type: 'hero_banner',
+          visible: true,
+          sortOrder: 1,
+          heading: 'SAMPRITI — Literary, Scientific & Cultural Journal Society',
+          subheading: 'Sri Jagannath Medical College & Hospital, Puri',
+          appearance: { ...defAppearance, tone: 'navy' },
+          schemaVersion: 1,
+          settings: {
+            eyebrow: 'Volume 4 Academic Cycle 2026–2027',
+            body: 'Cultivating medical humanities, student research publications, and peer-evaluated literary dialogue at SJMCH Puri.',
+            primaryCtaLabel: 'Explore Publications',
+            primaryCtaSlug: 'publications',
+            secondaryCtaLabel: 'Upcoming Events',
+            secondaryCtaSlug: 'events',
+            bannerAssetId: 'med_symposium_banner',
+            bannerUrl: 'https://sampriti.live/assets/demo-symposium-banner.jpg',
+          },
+        },
+        {
+          id: 'sec_notice_1',
+          type: 'notice_banner',
+          visible: true,
+          sortOrder: 2,
+          heading: 'Latest Society Notice',
+          appearance: defAppearance,
+          schemaVersion: 1,
+          settings: { sourceMode: 'latest_announcements', linkSlug: 'events', linkLabel: 'View Events', maxAnnouncements: 2 },
+        },
+        {
+          id: 'sec_stats_1',
+          type: 'stats_counters',
+          visible: true,
+          sortOrder: 3,
+          heading: 'SAMPRITI Milestones',
+          appearance: { ...defAppearance, tone: 'beige', alignment: 'center' },
+          schemaVersion: 1,
+          settings: {
+            counters: [
+              { id: 'c1', value: '4', label: 'Journal & Magazine Volumes' },
+              { id: 'c2', value: '120+', label: 'Student Authors & Fellows' },
+              { id: 'c3', value: '18', label: 'Symposia & Contests' },
+            ],
+          },
+        },
+        {
+          id: 'sec_pubs_home',
+          type: 'publications_showcase',
+          visible: true,
+          sortOrder: 4,
+          heading: 'Featured Society Publications',
+          appearance: defAppearance,
+          schemaVersion: 1,
+          settings: { categoryFilter: 'all', featuredOnly: false, maxItems: 3 },
+        },
+        {
+          id: 'sec_events_home',
+          type: 'upcoming_events',
+          visible: true,
+          sortOrder: 5,
+          heading: 'Upcoming Events & Contests',
+          appearance: { ...defAppearance, tone: 'beige' },
+          schemaVersion: 1,
+          settings: { maxItems: 4, showClosedEvents: false },
+        },
+        {
+          id: 'sec_ach_home',
+          type: 'achievements_showcase',
+          visible: true,
+          sortOrder: 6,
+          heading: 'Student Achievements',
+          appearance: defAppearance,
+          schemaVersion: 1,
+          settings: { featuredOnly: true, maxItems: 3 },
+        },
+      ],
+    },
+    {
+      id: 'page_about',
+      title: 'About',
+      slug: 'about',
+      templateId: 'about',
+      isHomepage: false,
+      navOrder: 2,
+      seo: { metaTitle: 'About SAMPRITI', metaDescription: 'Society mission, heritage, and editorial charter.', noIndex: false },
+      sections: [
+        {
+          id: 'sec_about_text',
+          type: 'rich_text',
+          visible: true,
+          sortOrder: 1,
+          heading: 'Charter & Medical Humanities Vision',
+          appearance: defAppearance,
+          schemaVersion: 1,
+          settings: {
+            paragraphs: ['SAMPRITI is the official student-and-faculty journal society of Sri Jagannath Medical College & Hospital, Puri.'],
+            quote: 'Clear observation in clinic and ward finds enduring voice through disciplined writing.',
+            bullets: ['Double-blind literary evaluation', 'Open student scholarship across MBBS batches'],
+          },
+        },
+        {
+          id: 'sec_about_tl',
+          type: 'timeline',
+          visible: true,
+          sortOrder: 2,
+          heading: 'Editorial Archive Timeline',
+          appearance: { ...defAppearance, tone: 'beige' },
+          schemaVersion: 1,
+          settings: {
+            milestones: [
+              { id: 'm1', dateLabel: '2025–2026', title: 'Volume 3 Printed Anthology', description: 'Published full annual magazine issue.' },
+              { id: 'm2', dateLabel: '2026–2027', title: 'Volume 4 Digital Portal & CMS', description: 'Expanded digital archives and blind competition workflows.' },
+            ],
+          },
+        },
+      ],
+    },
+    {
+      id: 'page_publications',
+      title: 'Publications',
+      slug: 'publications',
+      templateId: 'publications',
+      isHomepage: false,
+      navOrder: 3,
+      seo: { metaTitle: 'Publications Archive — SAMPRITI', metaDescription: 'Journal issues, magazines, and research abstracts.', noIndex: false },
+      sections: [
+        {
+          id: 'sec_pubs_all',
+          type: 'publications_showcase',
+          visible: true,
+          sortOrder: 1,
+          heading: 'Complete Publications Archive',
+          subheading: 'Annual college magazines, journal issues, and student scholarship',
+          appearance: defAppearance,
+          schemaVersion: 1,
+          settings: { categoryFilter: 'all', featuredOnly: false, maxItems: 12 },
+        },
+      ],
+    },
+    {
+      id: 'page_editorial_board',
+      title: 'Editorial Board',
+      slug: 'editorial-board',
+      templateId: 'editorial_board',
+      isHomepage: false,
+      navOrder: 4,
+      seo: { metaTitle: 'Editorial Board — SAMPRITI', metaDescription: 'Faculty advisors and student editorial committee.', noIndex: false },
+      sections: [
+        {
+          id: 'sec_fac_board',
+          type: 'faculty_advisors',
+          visible: true,
+          sortOrder: 1,
+          heading: 'Faculty Advisors & Patrons',
+          appearance: { ...defAppearance, tone: 'beige' },
+          schemaVersion: 1,
+          settings: { boardId: 'board_2026_2027', introNote: 'Faculty patrons guiding SAMPRITI editorial standards.' },
+        },
+        {
+          id: 'sec_ed_board',
+          type: 'editorial_board',
+          visible: true,
+          sortOrder: 2,
+          heading: 'Office Bearers & Editorial Committee (2026–2027)',
+          appearance: defAppearance,
+          schemaVersion: 1,
+          settings: { boardId: 'board_2026_2027', groupFilter: 'all', showBiographies: true },
+        },
+      ],
+    },
+    {
+      id: 'page_events',
+      title: 'Events',
+      slug: 'events',
+      templateId: 'events',
+      isHomepage: false,
+      navOrder: 5,
+      seo: { metaTitle: 'Events & Competitions — SAMPRITI', metaDescription: 'Open competitions, workshops, and official standings.', noIndex: false },
+      sections: [
+        {
+          id: 'sec_ev_list',
+          type: 'upcoming_events',
+          visible: true,
+          sortOrder: 1,
+          heading: 'Scheduled Society Events & Competitions',
+          appearance: defAppearance,
+          schemaVersion: 1,
+          settings: { maxItems: 8, showClosedEvents: false },
+        },
+        {
+          id: 'sec_res_list',
+          type: 'published_results',
+          visible: true,
+          sortOrder: 2,
+          heading: 'Officially Published Competition Results',
+          appearance: { ...defAppearance, tone: 'beige' },
+          schemaVersion: 1,
+          settings: { maxItems: 4 },
+        },
+      ],
+    },
+    {
+      id: 'page_gallery',
+      title: 'Gallery',
+      slug: 'gallery',
+      templateId: 'gallery',
+      isHomepage: false,
+      navOrder: 6,
+      seo: { metaTitle: 'Photo Gallery — SAMPRITI', metaDescription: 'Campus symposiums and journal launch photographs.', noIndex: false },
+      sections: [
+        {
+          id: 'sec_gal_1',
+          type: 'photo_gallery',
+          visible: true,
+          sortOrder: 1,
+          heading: 'SAMPRITI Campus & Symposium Moments',
+          appearance: defAppearance,
+          schemaVersion: 1,
+          settings: { folderFilter: 'all', maxItems: 9 },
+        },
+      ],
+    },
+    {
+      id: 'page_contact',
+      title: 'Contact',
+      slug: 'contact',
+      templateId: 'contact',
+      isHomepage: false,
+      navOrder: 7,
+      seo: { metaTitle: 'Contact Editorial Desk — SAMPRITI', metaDescription: 'Correspondence and student submission queries.', noIndex: false },
+      sections: [
+        {
+          id: 'sec_cnt_1',
+          type: 'contact_info',
+          visible: true,
+          sortOrder: 1,
+          heading: 'Editorial Office & Correspondence',
+          appearance: defAppearance,
+          schemaVersion: 1,
+          settings: {
+            useSiteDefaults: true,
+            note: 'Public registrations remain restricted to signed-in society members until Stage 3 sampriti.live integration.',
+          },
+        },
+        {
+          id: 'sec_faq_1',
+          type: 'faq',
+          visible: true,
+          sortOrder: 2,
+          heading: 'Contributor FAQs',
+          appearance: { ...defAppearance, tone: 'beige' },
+          schemaVersion: 1,
+          settings: {
+            items: [
+              { id: 'f1', question: 'How do students submit manuscripts?', answer: 'Active SJMCH members submit manuscripts through Tasks & Events inside the SAMPRITI Management Portal.' },
+            ],
+          },
+        },
+      ],
+    },
+  ];
+
+  const releasePages = [];
+  const sitemapEntries = [];
+
+  for (const p of seedPages) {
+    const verId = `${p.id}_v0001`;
+    await db.collection('website_page_versions').doc(verId).set({
+      id: verId,
+      pageId: p.id,
+      pageTitle: p.title,
+      slug: p.slug,
+      templateId: p.templateId,
+      isHomepage: p.isHomepage,
+      versionNumber: 1,
+      schemaVersion: 1,
+      sections: p.sections,
+      seo: p.seo,
+      changeSummary: 'Initial Stage 2.5 demo release',
+      publishedAt: now,
+      publishedByUid: superAdmin.uid,
+      publishedByName: superAdmin.displayName,
+    });
+    await db.collection('website_pages').doc(p.id).set({
+      id: p.id,
+      title: p.title,
+      slug: p.slug,
+      templateId: p.templateId,
+      isHomepage: p.isHomepage,
+      status: 'published',
+      showInNav: true,
+      navOrder: p.navOrder,
+      seo: p.seo,
+      draftSections: p.sections,
+      latestPublishedVersionId: verId,
+      latestPublishedVersionNumber: 1,
+      latestPublishedSections: p.sections,
+      latestPublishedSeo: p.seo,
+      draftRevision: 1,
+      lastEditedByUid: superAdmin.uid,
+      lastEditedByName: superAdmin.displayName,
+      lastEditedAt: now,
+      publishedAt: now,
+      publishedByUid: superAdmin.uid,
+      sessionId: '2026-2027',
+      sessionLabel: '2026–2027',
+      createdByUid: superAdmin.uid,
+      createdAt: now,
+      updatedAt: now,
+    });
+
+    releasePages.push({
+      pageId: p.id,
+      title: p.title,
+      slug: p.slug,
+      templateId: p.templateId,
+      isHomepage: p.isHomepage,
+      pageVersionId: verId,
+      pageVersionNumber: 1,
+      seo: p.seo,
+      sections: p.sections,
+    });
+    sitemapEntries.push({
+      pageId: p.id,
+      slug: p.slug,
+      title: p.title,
+      isHomepage: p.isHomepage,
+      noIndex: Boolean(p.seo.noIndex),
+      updatedAt: now,
+    });
+  }
+
+  await db.collection('website_drafts').doc('sampriti').set({
+    id: 'sampriti',
+    schemaVersion: 1,
+    homepagePageId: 'page_home',
+    appearance: siteAppearance,
+    navigation: siteNavigation,
+    seo: siteSeo,
+    publicFeeds: sitePublicFeeds,
+    baseReleaseNumber: 1,
+    draftRevision: 1,
+    dirtySections: [],
+    lastEditedByUid: superAdmin.uid,
+    lastEditedByName: superAdmin.displayName,
+    lastEditedAt: now,
+  });
+
+  await db.collection('website_releases').doc('sampriti_r0001').set({
+    id: 'sampriti_r0001',
+    siteId: 'sampriti',
+    schemaVersion: 1,
+    releaseNumber: 1,
+    homepagePageId: 'page_home',
+    homepageSlug: 'home',
+    appearance: siteAppearance,
+    navigation: siteNavigation,
+    seo: siteSeo,
+    publicFeeds: sitePublicFeeds,
+    pages: releasePages,
+    sitemapEntries,
+    referencedMediaAssetIds: ['med_symposium_banner', 'med_vol4_cover'],
+    changeSummary: 'Initial SAMPRITI Stage 2.5 Website Release',
+    publishedByUid: superAdmin.uid,
+    publishedByName: superAdmin.displayName,
+    publishedAt: now,
+  });
+
+  await db.collection('website_published').doc('sampriti').set({
+    id: 'sampriti',
+    schemaVersion: 1,
+    currentReleaseId: 'sampriti_r0001',
+    currentReleaseNumber: 1,
+    homepagePageId: 'page_home',
+    homepageSlug: 'home',
+    appearance: siteAppearance,
+    navigation: siteNavigation,
+    seo: siteSeo,
+    publicFeeds: sitePublicFeeds,
+    publishedPageSlugs: releasePages.map((p) => p.slug),
+    sitemapEntries,
+    referencedMediaAssetIds: ['med_symposium_banner', 'med_vol4_cover'],
+    publishedByUid: superAdmin.uid,
+    publishedByName: superAdmin.displayName,
+    publishedAt: now,
   });
 
   console.log('Synthetic emulator data seeded cleanly for demo-sampriti-local-test.');

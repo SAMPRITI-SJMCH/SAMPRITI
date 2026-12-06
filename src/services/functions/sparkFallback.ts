@@ -224,7 +224,12 @@ export async function writeAudit(params: {
   | 'role'
   | 'workflow'
   | 'form'
-  | 'competition';
+  | 'competition'
+  | 'website'
+  | 'page'
+  | 'publication'
+  | 'board'
+  | 'media';
   targetId: string;
   details: Record<string, unknown>;
 }) {
@@ -377,8 +382,8 @@ export const sparkBackendApi = {
 
     const [memberSnap, inviteSnap, bootstrapSnap, portalConfig] = await Promise.all([
       getDoc(memberRef),
-      inviteRef ? getDoc(inviteRef).catch(() => null) : Promise.resolve(null),
-      getDoc(bootstrapRef).catch(() => null),
+      inviteRef ? getDoc(inviteRef) : Promise.resolve(null),
+      getDoc(bootstrapRef),
       getPortalConfigSpark(),
     ]);
 

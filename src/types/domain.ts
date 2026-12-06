@@ -9,6 +9,12 @@ export type PermissionKey =
   | 'credits.award'
   | 'announcements.manage'
   | 'config.edit_draft'
+  | 'cms.content.edit'
+  | 'cms.pages.manage'
+  | 'cms.publications.manage'
+  | 'cms.board.manage'
+  | 'cms.media.manage'
+  | 'cms.publish'
   | 'website.manage_reserved';
 
 export type RoleDefinitionStatus = 'active' | 'archived';
@@ -523,7 +529,12 @@ export interface AuditLogEntry {
     | 'role'
     | 'workflow'
     | 'form'
-    | 'competition';
+    | 'competition'
+    | 'website'
+    | 'page'
+    | 'publication'
+    | 'board'
+    | 'media';
   targetId: string;
   details: Record<string, unknown>;
   createdAt: string;
@@ -1224,5 +1235,444 @@ export interface CompetitionResult {
   configVersionNumber?: number;
   createdByUid: string;
   createdAt: string;
+  updatedAt: string;
+}
+
+// =========================================================================
+// Stage 2.5 — Website CMS, Visual Page Builder, Publications, Board & Media
+// =========================================================================
+
+export type CmsBlockType =
+  | 'hero_banner'
+  | 'image_carousel'
+  | 'rich_text'
+  | 'image_text'
+  | 'info_cards'
+  | 'stats_counters'
+  | 'publications_showcase'
+  | 'editorial_board'
+  | 'faculty_advisors'
+  | 'upcoming_events'
+  | 'published_results'
+  | 'photo_gallery'
+  | 'achievements_showcase'
+  | 'timeline'
+  | 'faq'
+  | 'notice_banner'
+  | 'contact_info'
+  | 'cta_buttons'
+  | 'divider_spacer';
+
+export type WebsitePageTemplateId =
+  | 'homepage'
+  | 'about'
+  | 'publications'
+  | 'editorial_board'
+  | 'events'
+  | 'achievements'
+  | 'gallery'
+  | 'contact'
+  | 'custom';
+
+export type WebsiteThemePresetId =
+  | 'navy_cream_institutional'
+  | 'royal_ivory_journal'
+  | 'clinical_slate_modern'
+  | 'deep_burgundy_heritage';
+
+export type WebsiteTypographyId =
+  | 'serif_classic'
+  | 'editorial_georgia'
+  | 'modern_sans'
+  | 'academic_paired';
+
+export type CmsPublishStatus = 'draft' | 'published' | 'archived';
+
+export interface CmsSectionAppearance {
+  tone: 'default' | 'beige' | 'navy' | 'white' | 'highlight';
+  alignment: 'left' | 'center';
+  spacing: 'compact' | 'normal' | 'spacious';
+  maxWidth: 'narrow' | 'standard' | 'wide';
+}
+
+export interface CmsSectionBlock {
+  id: string;
+  type: CmsBlockType;
+  visible: boolean;
+  sortOrder: number;
+  heading?: string;
+  subheading?: string;
+  appearance: CmsSectionAppearance;
+  schemaVersion: number;
+  settings: Record<string, unknown>;
+}
+
+export interface WebsitePageSeo {
+  metaTitle?: string;
+  metaDescription?: string;
+  socialImageAssetId?: string;
+  socialImageUrl?: string;
+  canonicalPath?: string;
+  noIndex?: boolean;
+}
+
+export interface WebsitePage {
+  id: string;
+  title: string;
+  slug: string;
+  templateId: WebsitePageTemplateId;
+  isHomepage: boolean;
+  status: CmsPublishStatus;
+  showInNav: boolean;
+  navOrder: number;
+  seo: WebsitePageSeo;
+  draftSections: CmsSectionBlock[];
+  latestPublishedVersionId?: string;
+  latestPublishedVersionNumber: number;
+  latestPublishedSections?: CmsSectionBlock[];
+  latestPublishedSeo?: WebsitePageSeo;
+  draftRevision: number;
+  lastEditedByUid?: string;
+  lastEditedByName?: string;
+  lastEditedAt?: string;
+  publishedAt?: string;
+  publishedByUid?: string;
+  archivedAt?: string;
+  archivedByUid?: string;
+  sessionId?: string;
+  sessionLabel?: string;
+  createdByUid: string;
+  createdAt: string;
+  updatedAt: string;
+}
+
+export interface WebsitePageVersion {
+  id: string;
+  pageId: string;
+  pageTitle: string;
+  slug: string;
+  templateId: WebsitePageTemplateId;
+  isHomepage: boolean;
+  versionNumber: number;
+  schemaVersion: number;
+  sections: CmsSectionBlock[];
+  seo: WebsitePageSeo;
+  changeSummary: string;
+  publishedAt: string;
+  publishedByUid: string;
+  publishedByName: string;
+}
+
+export interface WebsiteNavChildItem {
+  id: string;
+  label: string;
+  linkType: 'internal_page' | 'external_url';
+  pageId?: string;
+  slug?: string;
+  url?: string;
+  visible: boolean;
+  openInNewTab?: boolean;
+}
+
+export interface WebsiteNavItem {
+  id: string;
+  label: string;
+  linkType: 'internal_page' | 'external_url';
+  pageId?: string;
+  slug?: string;
+  url?: string;
+  visible: boolean;
+  sortOrder: number;
+  openInNewTab?: boolean;
+  children?: WebsiteNavChildItem[];
+}
+
+export interface WebsiteAppearanceSettings {
+  siteTitle: string;
+  tagline: string;
+  institutionName: string;
+  logoAssetId?: string;
+  logoUrl?: string;
+  faviconAssetId?: string;
+  faviconUrl?: string;
+  themePreset: WebsiteThemePresetId;
+  primaryColor: string;
+  secondaryColor: string;
+  accentColor: string;
+  typography: WebsiteTypographyId;
+  headerStyle: 'institutional_bar' | 'centered_journal' | 'compact';
+  showDraftNoticeBanner?: boolean;
+  footerSummary: string;
+  copyrightText: string;
+  socialLinks: Array<{
+    id: string;
+    platform: 'website' | 'instagram' | 'linkedin' | 'youtube' | 'x' | 'email';
+    label: string;
+    url: string;
+  }>;
+  contactInfo: {
+    email: string;
+    address: string;
+    officeHours?: string;
+  };
+}
+
+export interface WebsiteSeoGlobalSettings {
+  titleTemplate: string;
+  defaultDescription: string;
+  canonicalBaseUrl: string;
+  defaultSocialImageAssetId?: string;
+  defaultSocialImageUrl?: string;
+  allowIndexing: boolean;
+  robotsPolicy: 'index,follow' | 'noindex,nofollow';
+}
+
+export interface WebsitePublicFeedSelections {
+  featuredEventIds: string[];
+  featuredAnnouncementIds: string[];
+  featuredPublicationIds: string[];
+  featuredBoardIds: string[];
+  featuredAchievementIds: string[];
+  featuredResultIds: string[];
+  publicRegistrationEnabled: false;
+}
+
+export interface WebsiteDraftConfig {
+  id: string;
+  schemaVersion: number;
+  homepagePageId: string;
+  appearance: WebsiteAppearanceSettings;
+  navigation: WebsiteNavItem[];
+  seo: WebsiteSeoGlobalSettings;
+  publicFeeds: WebsitePublicFeedSelections;
+  baseReleaseNumber: number;
+  draftRevision: number;
+  dirtySections: string[];
+  lastEditedByUid: string;
+  lastEditedByName?: string;
+  lastEditedAt: string;
+}
+
+export interface WebsiteReleasePageSnapshot {
+  pageId: string;
+  title: string;
+  slug: string;
+  templateId: WebsitePageTemplateId;
+  isHomepage: boolean;
+  pageVersionId: string;
+  pageVersionNumber: number;
+  seo: WebsitePageSeo;
+  sections: CmsSectionBlock[];
+}
+
+export interface WebsiteRelease {
+  id: string;
+  siteId: string;
+  schemaVersion: number;
+  releaseNumber: number;
+  homepagePageId: string;
+  homepageSlug: string;
+  appearance: WebsiteAppearanceSettings;
+  navigation: WebsiteNavItem[];
+  seo: WebsiteSeoGlobalSettings;
+  publicFeeds: WebsitePublicFeedSelections;
+  pages: WebsiteReleasePageSnapshot[];
+  sitemapEntries: Array<{
+    pageId: string;
+    slug: string;
+    title: string;
+    isHomepage: boolean;
+    noIndex: boolean;
+    updatedAt: string;
+  }>;
+  referencedMediaAssetIds: string[];
+  changeSummary: string;
+  rolledBackFromReleaseId?: string;
+  publishedByUid: string;
+  publishedByName: string;
+  publishedAt: string;
+}
+
+export interface WebsitePublishedManifest {
+  id: string;
+  schemaVersion: number;
+  currentReleaseId: string;
+  currentReleaseNumber: number;
+  homepagePageId: string;
+  homepageSlug: string;
+  appearance: WebsiteAppearanceSettings;
+  navigation: WebsiteNavItem[];
+  seo: WebsiteSeoGlobalSettings;
+  publicFeeds: WebsitePublicFeedSelections;
+  publishedPageSlugs: string[];
+  sitemapEntries: WebsiteRelease['sitemapEntries'];
+  referencedMediaAssetIds: string[];
+  publishedByUid: string;
+  publishedByName: string;
+  publishedAt: string;
+}
+
+export type PublicationCategoryId =
+  | 'annual_magazine'
+  | 'journal_issue'
+  | 'newsletter'
+  | 'article'
+  | 'research_publication'
+  | string;
+
+export interface SocietyPublication {
+  id: string;
+  title: string;
+  category: PublicationCategoryId;
+  categoryLabel: string;
+  volume?: string;
+  issueNumber?: string;
+  publicationDate: string;
+  description: string;
+  coverImageAssetId?: string;
+  coverImageUrl?: string;
+  pdfSourceType: 'media_asset' | 'external_url' | 'none';
+  pdfAssetId?: string;
+  pdfUrl?: string;
+  authors: string[];
+  tableOfContents: Array<{
+    id: string;
+    title: string;
+    authors: string;
+    pageRange?: string;
+  }>;
+  featured: boolean;
+  status: CmsPublishStatus;
+  sessionId?: string;
+  sessionLabel?: string;
+  createdByUid: string;
+  updatedByUid?: string;
+  publishedAt?: string;
+  createdAt: string;
+  updatedAt: string;
+}
+
+export type EditorialBoardGroupType =
+  | 'office_bearers'
+  | 'faculty_advisors'
+  | 'editorial_committee'
+  | 'student_editors'
+  | 'custom';
+
+export interface PublicBoardMemberEntry {
+  id: string;
+  importedFromUid?: string;
+  displayName: string;
+  publicDesignation: string;
+  departmentOrBatch?: string;
+  groupType: EditorialBoardGroupType;
+  groupLabel: string;
+  bio: string;
+  photoAssetId?: string;
+  photoUrl?: string;
+  publicEmail?: string;
+  sortOrder: number;
+  approvedForPublicDisplay: boolean;
+}
+
+export interface EditorialBoard {
+  id: string;
+  title: string;
+  description?: string;
+  sessionId: string;
+  sessionLabel: string;
+  isCurrentBoard: boolean;
+  status: CmsPublishStatus;
+  members: PublicBoardMemberEntry[];
+  createdByUid: string;
+  updatedByUid?: string;
+  publishedAt?: string;
+  createdAt: string;
+  updatedAt: string;
+}
+
+export type MediaAssetType =
+  | 'image'
+  | 'logo'
+  | 'banner'
+  | 'event_photo'
+  | 'publication_pdf'
+  | 'document';
+
+export interface MediaAsset {
+  id: string;
+  title: string;
+  assetType: MediaAssetType;
+  folder: string;
+  caption?: string;
+  altText: string;
+  attribution?: string;
+  status: CmsPublishStatus;
+  sourceType: 'storage' | 'external_url';
+  storagePath?: string;
+  url: string;
+  contentType: string;
+  sizeBytes: number;
+  width?: number;
+  height?: number;
+  compressedClientSide?: boolean;
+  usedByPages: string[];
+  usedByPublications: string[];
+  usedByBoards: string[];
+  activePublishedReleaseRefs: number;
+  createdByUid: string;
+  createdAt: string;
+  updatedAt: string;
+  publishedAt?: string;
+}
+
+export interface PublicAnnouncementProjection {
+  id: string;
+  sourceAnnouncementId?: string;
+  title: string;
+  summary: string;
+  category: string;
+  pinned: boolean;
+  publishedAt: string;
+  sessionId?: string;
+  sessionLabel?: string;
+  approvedByUid: string;
+  updatedAt: string;
+}
+
+export interface PublicAchievementProjection {
+  id: string;
+  title: string;
+  recipientLabel: string;
+  category: string;
+  description: string;
+  awardedDate: string;
+  imageAssetId?: string;
+  imageUrl?: string;
+  featured: boolean;
+  sessionId?: string;
+  sessionLabel?: string;
+  approvedByUid: string;
+  createdAt: string;
+  updatedAt: string;
+}
+
+export interface PublicCompetitionResultProjection {
+  id: string;
+  sourceResultId: string;
+  eventId: string;
+  eventTitle: string;
+  roundName?: string;
+  scope: 'round' | 'overall';
+  publishedAt: string;
+  sessionId?: string;
+  sessionLabel?: string;
+  winners: Array<{
+    rank: number;
+    displayName: string;
+    placement?: string;
+    teamName?: string;
+  }>;
+  approvedByUid: string;
   updatedAt: string;
 }

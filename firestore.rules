@@ -73,13 +73,41 @@ service cloud.firestore {
     function memberHasPerm(mData, perm) {
       return mData.status == 'active'
         && (
-          mData.role in ['super_admin', 'secretary']
+          mData.role == 'super_admin'
+          || (mData.role == 'secretary' && perm != 'cms.publish')
           || (
-            mData.role == 'member'
-            && ('customRoleId' in mData)
+            ('customRoleId' in mData)
             && mData.customRoleId is string
             && customRoleExists(mData.customRoleId)
             && roleHasPerm(customRoleData(mData.customRoleId), perm)
+          )
+        );
+    }
+
+    function roleHasAnyCmsPerm(rData) {
+      return rData.status == 'active'
+        && ('permissions' in rData)
+        && (
+          (('cms.content.edit' in rData.permissions) && rData.permissions['cms.content.edit'] == true)
+          || (('cms.pages.manage' in rData.permissions) && rData.permissions['cms.pages.manage'] == true)
+          || (('cms.publications.manage' in rData.permissions) && rData.permissions['cms.publications.manage'] == true)
+          || (('cms.board.manage' in rData.permissions) && rData.permissions['cms.board.manage'] == true)
+          || (('cms.media.manage' in rData.permissions) && rData.permissions['cms.media.manage'] == true)
+          || (('cms.publish' in rData.permissions) && rData.permissions['cms.publish'] == true)
+        );
+    }
+
+    function hasAnyCmsPerm() {
+      return isSignedIn()
+        && memberDocExists(request.auth.uid)
+        && memberDocData(request.auth.uid).status == 'active'
+        && (
+          memberDocData(request.auth.uid).role in ['super_admin', 'secretary']
+          || (
+            ('customRoleId' in memberDocData(request.auth.uid))
+            && memberDocData(request.auth.uid).customRoleId is string
+            && customRoleExists(memberDocData(request.auth.uid).customRoleId)
+            && roleHasAnyCmsPerm(customRoleData(memberDocData(request.auth.uid).customRoleId))
           )
         );
     }
@@ -102,10 +130,10 @@ service cloud.firestore {
     function memberHasAnyPerm2(mData, p1, p2) {
       return mData.status == 'active'
         && (
-          mData.role in ['super_admin', 'secretary']
+          mData.role == 'super_admin'
+          || (mData.role == 'secretary' && (p1 != 'cms.publish' || p2 != 'cms.publish'))
           || (
-            mData.role == 'member'
-            && ('customRoleId' in mData)
+            ('customRoleId' in mData)
             && mData.customRoleId is string
             && customRoleExists(mData.customRoleId)
             && roleHasPerm2(customRoleData(mData.customRoleId), p1, p2)
@@ -128,6 +156,7 @@ service cloud.firestore {
           || (('events.manage' in rData.permissions) && rData.permissions['events.manage'] == true)
           || (('announcements.manage' in rData.permissions) && rData.permissions['announcements.manage'] == true)
           || (('credits.award' in rData.permissions) && rData.permissions['credits.award'] == true)
+          || roleHasAnyCmsPerm(rData)
         );
     }
 
@@ -164,6 +193,12 @@ service cloud.firestore {
           || (action in ['member.invite_created', 'member.invite_deleted'] && ('member_directory.manage' in rData.permissions) && rData.permissions['member_directory.manage'] == true)
           || (action in ['enrollment.approved', 'enrollment.rejected'] && ('membership.approve' in rData.permissions) && rData.permissions['membership.approve'] == true)
           || (action in ['config.draft_saved', 'workflow.draft_saved'] && ('config.edit_draft' in rData.permissions) && rData.permissions['config.edit_draft'] == true)
+          || (action in ['cms.draft_saved', 'cms.public_content_updated'] && ('cms.content.edit' in rData.permissions) && rData.permissions['cms.content.edit'] == true)
+          || (action in ['cms.page_saved', 'cms.page_published', 'cms.page_archived'] && ('cms.pages.manage' in rData.permissions) && rData.permissions['cms.pages.manage'] == true)
+          || (action in ['cms.publication_saved', 'cms.publication_published', 'cms.publication_archived'] && ('cms.publications.manage' in rData.permissions) && rData.permissions['cms.publications.manage'] == true)
+          || (action in ['cms.board_saved', 'cms.board_published', 'cms.board_archived'] && ('cms.board.manage' in rData.permissions) && rData.permissions['cms.board.manage'] == true)
+          || (action in ['cms.media_uploaded', 'cms.media_published', 'cms.media_deleted'] && ('cms.media.manage' in rData.permissions) && rData.permissions['cms.media.manage'] == true)
+          || (action in ['cms.release_published', 'cms.release_rolled_back'] && ('cms.publish' in rData.permissions) && rData.permissions['cms.publish'] == true)
         );
     }
 
@@ -1609,6 +1644,208 @@ service cloud.firestore {
       );
 
       allow delete: if false;
+    }
+
+    // =========================================================================
+    // Stage 2.5 — Website CMS, Visual Page Builder, Publications, Board & Media
+    // =========================================================================
+
+    function isSafeCmsUrl(val) {
+      return val is string
+        && (
+          val == ''
+          || val.lower().matches('^(https://|http://127\\.0\\.0\\.1:|/).*')
+        )
+        && !val.lower().matches('.*(javascript:|vbscript:|data:text/html|<script|onerror=|onload=).*');
+    }
+
+    function hasNoUnsafeMarkup(val) {
+      return !(val is string)
+        || !val.lower().matches('.*(<script|javascript:|vbscript:|data:text/html|<iframe|onerror=|onload=).*');
+    }
+
+    function validCmsAppearance(app) {
+      return app is map
+        && ('siteTitle' in app) && app.siteTitle is string && app.siteTitle.size() >= 2 && hasNoUnsafeMarkup(app.siteTitle)
+        && ('primaryColor' in app) && app.primaryColor is string && app.primaryColor.matches('^#[0-9a-fA-F]{6}$')
+        && ('secondaryColor' in app) && app.secondaryColor is string && app.secondaryColor.matches('^#[0-9a-fA-F]{6}$')
+        && (!('logoUrl' in app) || app.logoUrl == null || isSafeCmsUrl(app.logoUrl))
+        && (!('faviconUrl' in app) || app.faviconUrl == null || isSafeCmsUrl(app.faviconUrl));
+    }
+
+    // Draft website config: strictly isolated to authorized CMS editors/publishers — NEVER public
+    match /website_drafts/{siteId} {
+      allow read: if hasAnyCmsPerm();
+      allow create, update: if (hasPermission('cms.content.edit') || hasPermission('cms.publish'))
+        && request.resource.data.id == siteId
+        && request.resource.data.schemaVersion == 1
+        && (!('appearance' in request.resource.data) || validCmsAppearance(request.resource.data.appearance))
+        && (!('navigation' in request.resource.data) || (request.resource.data.navigation is list && request.resource.data.navigation.size() <= 10))
+        && (!('publicFeeds' in request.resource.data) || request.resource.data.publicFeeds.publicRegistrationEnabled == false);
+      allow delete: if false;
+    }
+
+    // Atomic Published Website Manifest & Releases (sampriti.live + local preview contract)
+    match /website_published/{siteId} {
+      allow read: if resource != null;
+      allow create, update: if hasPermission('cms.publish')
+        && request.resource.data.id == siteId
+        && request.resource.data.schemaVersion == 1
+        && request.resource.data.currentReleaseId is string
+        && request.resource.data.currentReleaseNumber is int
+        && request.resource.data.currentReleaseNumber >= 1
+        && request.resource.data.publishedByUid == request.auth.uid
+        && (!('appearance' in request.resource.data) || validCmsAppearance(request.resource.data.appearance))
+        && (!('publicFeeds' in request.resource.data) || request.resource.data.publicFeeds.publicRegistrationEnabled == false)
+        && existsAfter(/databases/$(database)/documents/website_releases/$(request.resource.data.currentReleaseId))
+        && getAfter(/databases/$(database)/documents/website_releases/$(request.resource.data.currentReleaseId)).data.releaseNumber == request.resource.data.currentReleaseNumber;
+      allow delete: if false;
+    }
+
+    match /website_releases/{releaseId} {
+      allow read: if resource != null;
+      allow create: if hasPermission('cms.publish')
+        && request.resource.data.id == releaseId
+        && request.resource.data.siteId is string
+        && request.resource.data.schemaVersion == 1
+        && request.resource.data.releaseNumber is int
+        && request.resource.data.releaseNumber >= 1
+        && request.resource.data.publishedByUid == request.auth.uid
+        && hasNoUnsafeMarkup(request.resource.data.changeSummary)
+        && getAfter(/databases/$(database)/documents/website_published/$(request.resource.data.siteId)).data.currentReleaseId == releaseId
+        && (
+          (
+            !exists(/databases/$(database)/documents/website_published/$(request.resource.data.siteId))
+            && request.resource.data.releaseNumber == 1
+          ) || (
+            exists(/databases/$(database)/documents/website_published/$(request.resource.data.siteId))
+            && request.resource.data.releaseNumber == get(/databases/$(database)/documents/website_published/$(request.resource.data.siteId)).data.currentReleaseNumber + 1
+          )
+        );
+      allow update, delete: if false;
+    }
+
+    // Working pages collection contains draftSections: strictly private to CMS staff (never readable publicly)
+    match /website_pages/{pageId} {
+      allow read: if hasAnyCmsPerm();
+      allow create, update: if (hasPermission('cms.pages.manage') || hasPermission('cms.publish'))
+        && request.resource.data.id == pageId
+        && request.resource.data.title is string && request.resource.data.title.size() >= 1 && hasNoUnsafeMarkup(request.resource.data.title)
+        && request.resource.data.slug is string && request.resource.data.slug.matches('^[a-z0-9]+(-[a-z0-9]+)*$')
+        && request.resource.data.status in ['draft', 'published', 'archived']
+        && request.resource.data.draftSections is list && request.resource.data.draftSections.size() <= 30
+        && (!('sessionId' in request.resource.data) || sessionNotArchived(request.resource.data.sessionId))
+        && (
+          resource == null
+          || request.resource.data.status != 'published'
+          || resource.data.status == 'published'
+          || hasPermission('cms.publish')
+        );
+      allow delete: if false;
+    }
+
+    // Append-only immutable published page versions
+    match /website_page_versions/{versionId} {
+      allow read: if resource != null;
+      allow create: if (hasPermission('cms.pages.manage') || hasPermission('cms.publish'))
+        && request.resource.data.id == versionId
+        && request.resource.data.pageId is string
+        && request.resource.data.slug is string
+        && request.resource.data.versionNumber is int && request.resource.data.versionNumber >= 1
+        && request.resource.data.publishedByUid == request.auth.uid
+        && hasNoUnsafeMarkup(request.resource.data.pageTitle);
+      allow update, delete: if false;
+    }
+
+    // Publications Manager: public read ONLY when status == 'published'
+    match /publications/{pubId} {
+      allow read: if (resource != null && resource.data.status == 'published')
+        || hasAnyCmsPerm();
+      allow create, update: if (hasPermission('cms.publications.manage') || hasPermission('cms.publish'))
+        && request.resource.data.id == pubId
+        && request.resource.data.title is string && request.resource.data.title.size() >= 2 && hasNoUnsafeMarkup(request.resource.data.title)
+        && hasNoUnsafeMarkup(request.resource.data.description)
+        && request.resource.data.status in ['draft', 'published', 'archived']
+        && (!('coverImageUrl' in request.resource.data) || request.resource.data.coverImageUrl == null || isSafeCmsUrl(request.resource.data.coverImageUrl))
+        && (!('pdfUrl' in request.resource.data) || request.resource.data.pdfUrl == null || isSafeCmsUrl(request.resource.data.pdfUrl))
+        && (!('sessionId' in request.resource.data) || sessionNotArchived(request.resource.data.sessionId));
+      allow delete: if isSuperAdmin() && resource.data.status != 'published';
+    }
+
+    // Editorial Boards: session-pinned immutable historical boards; public read ONLY when status == 'published'
+    match /editorial_boards/{boardId} {
+      allow read: if (resource != null && resource.data.status == 'published')
+        || hasAnyCmsPerm();
+      allow create, update: if (hasPermission('cms.board.manage') || hasPermission('cms.publish'))
+        && request.resource.data.id == boardId
+        && request.resource.data.title is string && request.resource.data.title.size() >= 2 && hasNoUnsafeMarkup(request.resource.data.title)
+        && request.resource.data.status in ['draft', 'published', 'archived']
+        && request.resource.data.sessionId is string
+        && request.resource.data.members is list && request.resource.data.members.size() <= 80
+        && sessionNotArchived(request.resource.data.sessionId);
+      allow delete: if isSuperAdmin() && resource.data.status != 'published';
+    }
+
+    // Central Media Library: drafts isolated from public; referenced/published assets cannot be deleted
+    match /media_assets/{assetId} {
+      allow read: if (resource != null && resource.data.status == 'published')
+        || hasAnyCmsPerm();
+      allow create: if (hasPermission('cms.media.manage') || hasPermission('cms.publications.manage') || hasPermission('cms.board.manage') || hasPermission('cms.publish'))
+        && request.resource.data.id == assetId
+        && request.resource.data.title is string && request.resource.data.title.size() >= 1 && hasNoUnsafeMarkup(request.resource.data.title)
+        && hasNoUnsafeMarkup(request.resource.data.altText)
+        && request.resource.data.status in ['draft', 'published', 'archived']
+        && isSafeCmsUrl(request.resource.data.url);
+      allow update: if (hasPermission('cms.media.manage') || hasPermission('cms.publish'))
+        && request.resource.data.id == assetId
+        && isSafeCmsUrl(request.resource.data.url)
+        && hasNoUnsafeMarkup(request.resource.data.title)
+        && hasNoUnsafeMarkup(request.resource.data.altText)
+        && (
+          request.resource.data.status != 'archived'
+          || (
+            (!('activePublishedReleaseRefs' in resource.data) || resource.data.activePublishedReleaseRefs == 0)
+            && (!('usedByPages' in resource.data) || resource.data.usedByPages.size() == 0)
+            && (!('usedByPublications' in resource.data) || resource.data.usedByPublications.size() == 0)
+            && (!('usedByBoards' in resource.data) || resource.data.usedByBoards.size() == 0)
+          )
+        );
+      allow delete: if (hasPermission('cms.media.manage') || isSuperAdmin())
+        && resource.data.status != 'published'
+        && (!('activePublishedReleaseRefs' in resource.data) || resource.data.activePublishedReleaseRefs == 0)
+        && (!('usedByPages' in resource.data) || resource.data.usedByPages.size() == 0)
+        && (!('usedByPublications' in resource.data) || resource.data.usedByPublications.size() == 0)
+        && (!('usedByBoards' in resource.data) || resource.data.usedByBoards.size() == 0);
+    }
+
+    // Explicit curated public projections (announcements, achievements, officially published results)
+    match /public_announcements/{annId} {
+      allow read: if resource != null;
+      allow create, update: if (hasPermission('cms.content.edit') || hasPermission('cms.publish'))
+        && request.resource.data.id == annId
+        && hasNoUnsafeMarkup(request.resource.data.title)
+        && hasNoUnsafeMarkup(request.resource.data.summary);
+      allow delete: if hasPermission('cms.content.edit') || hasPermission('cms.publish');
+    }
+
+    match /public_achievements/{achId} {
+      allow read: if resource != null;
+      allow create, update: if (hasPermission('cms.content.edit') || hasPermission('cms.publish'))
+        && request.resource.data.id == achId
+        && hasNoUnsafeMarkup(request.resource.data.title)
+        && (!('imageUrl' in request.resource.data) || request.resource.data.imageUrl == null || isSafeCmsUrl(request.resource.data.imageUrl));
+      allow delete: if hasPermission('cms.content.edit') || hasPermission('cms.publish');
+    }
+
+    // Enforces that unofficial or draft competition rankings CANNOT be exposed on public website
+    match /public_results/{resId} {
+      allow read: if resource != null;
+      allow create, update: if (hasPermission('cms.content.edit') || hasPermission('cms.publish'))
+        && request.resource.data.id == resId
+        && request.resource.data.sourceResultId is string
+        && exists(/databases/$(database)/documents/competition_results/$(request.resource.data.sourceResultId))
+        && get(/databases/$(database)/documents/competition_results/$(request.resource.data.sourceResultId)).data.status == 'published';
+      allow delete: if hasPermission('cms.content.edit') || hasPermission('cms.publish');
     }
   }
 }

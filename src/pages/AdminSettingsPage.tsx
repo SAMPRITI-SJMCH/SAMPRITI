@@ -3,7 +3,6 @@ import { Link, useLocation, useNavigate } from 'react-router-dom';
 import {
   ArrowLeft,
   CalendarClock,
-  CheckCircle2,
   ChevronDown,
   ChevronRight,
   Eye,
@@ -41,7 +40,9 @@ import { WorkflowDesignerTab } from '@/components/admin/WorkflowDesignerTab';
 import { EventCompetitionStudioTab } from '@/components/admin/EventCompetitionStudioTab';
 import { FormBuilderTab } from '@/components/admin/FormBuilderTab';
 import { JudgingResultsStudioTab } from '@/components/admin/JudgingResultsStudioTab';
+import { WebsiteStudioWorkspace } from '@/components/admin/website/WebsiteStudioWorkspace';
 import { ConfirmActionModal } from '@/components/admin/ConfirmActionModal';
+import { hasAnyCmsPermission } from '@/config/permissionCatalog';
 import type { ConfigurationVersion, DraftPortalConfiguration } from '@/types/domain';
 
 type StudioSection =
@@ -109,7 +110,7 @@ const STUDIO_NAV_ITEMS: Array<{
     label: 'Website Manager',
     route: '/admin/website',
     icon: <Globe className="h-4 w-4" />,
-    subtitle: 'Public domain integration',
+    subtitle: 'Pages, journal, board & media',
   },
   {
     id: 'system',
@@ -135,6 +136,7 @@ export const AdminSettingsPage: React.FC = () => {
     members,
     roleDefinitions,
     hasPermission,
+    myPermissions,
     workflowTemplates,
     workflowVersions,
     events,
@@ -160,8 +162,9 @@ export const AdminSettingsPage: React.FC = () => {
 
   const isSuperAdmin = effectiveRole === 'super_admin';
   const canManageEvents = hasPermission('events.manage');
+  const canAccessCms = hasAnyCmsPermission(myPermissions);
   const canEditDraft = isSuperAdmin || effectiveRole === 'secretary' || hasPermission('config.edit_draft');
-  const isStaff = isSuperAdmin || effectiveRole === 'secretary' || canEditDraft;
+  const isStaff = isSuperAdmin || effectiveRole === 'secretary' || canEditDraft || canManageEvents || canAccessCms;
 
   const [membersSubTab, setMembersSubTab] = useState<'roles_matrix' | 'custody'>('roles_matrix');
   const [workflowSubTab, setWorkflowSubTab] = useState<'designer' | 'policy'>('designer');
@@ -884,61 +887,19 @@ export const AdminSettingsPage: React.FC = () => {
             </div>
           )}
 
-          {/* WEBSITE MANAGER (Readiness & Scope Transparency — No Fake Placeholders) */}
+          {/* WEBSITE MANAGER (Stage 2.5 WordPress-Style Visual Studio) */}
           {currentSection === 'website' && (
-            <div className="portal-card p-6 space-y-5">
-              <div className="flex flex-wrap items-center justify-between gap-3">
-                <div className="flex items-center gap-2">
-                  <Globe className="h-5 w-5 text-navy-800" />
-                  <h2 className="font-serif text-xl font-bold text-navy-900">
-                    Public Website Integration Readiness
-                  </h2>
-                </div>
-                <span className="rounded-full border border-navy-200 bg-navy-50 px-3 py-1 text-[11px] font-semibold text-navy-800">
-                  Scheduled in Stage 2.4
-                </span>
-              </div>
-
-              <p className="text-xs text-slate-600 leading-relaxed">
-                This workspace will connect the portal&apos;s branding, society announcements, and
-                public editorial releases to your external public website once the CMS integration
-                layer is enabled.
-              </p>
-
-              <div className="grid grid-cols-1 md:grid-cols-2 gap-4 text-xs">
-                <div className="rounded-xl border border-beige-200 bg-beige-50 p-4 space-y-2">
-                  <p className="font-semibold text-navy-900">Configured Society Website Target</p>
-                  <p className="font-mono text-navy-800 break-all">
-                    {publishedConfig.branding.websiteUrl || 'Not configured yet'}
-                  </p>
-                  <button
-                    type="button"
-                    onClick={() => guardedNavigate('/admin/branding')}
-                    className="btn-secondary py-1.5 px-3 text-xs"
-                  >
-                    Edit Website URL in Branding
-                  </button>
-                </div>
-
-                <div className="rounded-xl border border-beige-200 bg-beige-50 p-4 space-y-1.5">
-                  <p className="font-semibold text-navy-900">Currently Ready Foundations</p>
-                  <ul className="space-y-1 text-slate-700">
-                    <li className="flex items-center gap-1.5">
-                      <CheckCircle2 className="h-3.5 w-3.5 text-emerald-600 shrink-0" />
-                      Versioned society branding &amp; theme colors
-                    </li>
-                    <li className="flex items-center gap-1.5">
-                      <CheckCircle2 className="h-3.5 w-3.5 text-emerald-600 shrink-0" />
-                      Structured academic session archives
-                    </li>
-                    <li className="flex items-center gap-1.5">
-                      <CheckCircle2 className="h-3.5 w-3.5 text-emerald-600 shrink-0" />
-                      Direct society logo asset hosting
-                    </li>
-                  </ul>
-                </div>
-              </div>
-            </div>
+            <WebsiteStudioWorkspace
+              busy={busy}
+              onActionStart={() => {
+                setBusy(true);
+                setMsg(null);
+                setErr(null);
+              }}
+              onSuccess={(m) => setMsg(m)}
+              onError={(m) => setErr(m)}
+              onActionEnd={() => setBusy(false)}
+            />
           )}
 
           {/* SYSTEM & RECOVERY */}

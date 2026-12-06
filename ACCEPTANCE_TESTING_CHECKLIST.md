@@ -8,17 +8,20 @@
 
 - **Portal URL:** http://127.0.0.1:5173/
 - **Central Administration Studio URL:** http://127.0.0.1:5173/admin
+- **Website Manager URL:** http://127.0.0.1:5173/admin/website
+- **Isolated Website Preview Renderer URL:** http://127.0.0.1:5173/website-preview
 - **Firebase Emulator UI URL:** http://127.0.0.1:4000/
 
 ### Emulator-Only Test Accounts
 | Role | Email | Password | Seeded Session Ledger Credits |
 | :--- | :--- | :--- | :--- |
-| **Super Admin (Primary Owner)** | `superadmin.demo@sampriti.local` | `DemoPassword#2026` | `85` (2025–2026) + `35` (2026–2027) = `120` lifetime |
+| **Super Admin (Primary Demo)** | `superadmin.demo@sampriti.local` | `DemoPassword#2026` | `85` (2025–2026) + `35` (2026–2027) = `120` lifetime |
+| **Designated Google Super Admin (Optional Emulator-Only)** | Configured via `--use-functions-bootstrap` / `EMULATOR_DESIGNATED_SUPER_ADMIN_EMAIL` | Simulated Google Sign-In (`demo_google_super_admin_1`) | `0` (verified `google.com` provider + synced `bootstrap.claimedByUid`) |
 | **Secretary (Nominee #2)** | `secretary.demo@sampriti.local` | `DemoPassword#2026` | `50` (2025–2026) + `35` (2026–2027) = `85` lifetime |
 | **Editorial Member** | `member.demo@sampriti.local` | `DemoPassword#2026` | `40` (2026–2027) = `40` lifetime |
 | **Pending Applicant** | `applicant.demo@sampriti.local` | `DemoPassword#2026` | `0` (pending access request in `/members`) |
 
-*(To reset demo data at any time: run `node scripts/seed-emulator-demo.mjs` against running local emulators.)*
+*(To reset demo data at any time: run `node scripts/seed-emulator-demo.mjs` against running local emulators, or `node scripts/seed-emulator-demo.mjs --use-functions-bootstrap` / `--designated-email=<email>` to also link the optional simulated Google Super Admin account strictly in the emulator.)*
 
 ---
 
@@ -119,5 +122,45 @@
 
 ### Public Event Contract (`public_events` — Safe Stage 2.5 Prerequisite)
 - Verify unauthenticated access to `events/*` is denied (`PERMISSION_DENIED`), while sanitized `public_events/*` projections contain zero `meetingLink`, `organizerUids`, or `roundRules` and enforce `publicRegistrationEnabled: false` by default prior to Stage 2.5 CMS + App Check integration.
+
+---
+
+## Stage 2.5 Verification — Website CMS, Visual Page Builder, Publications, Editorial Board & Media Library
+
+### 1. Permissions Separation (`Admin Studio -> Members & Governance -> Custom Roles`)
+- Confirm default Secretary privileges include editing `cms.content.edit`, `cms.pages.manage`, `cms.publications.manage`, `cms.board.manage`, and `cms.media.manage`, while `cms.publish` remains disabled unless caller is Super Admin or holds an explicitly active `cms.publish` custom role grant.
+- Confirm deprecated wildcard flag `website.manage_reserved` cannot be enabled anywhere and is rejected in `firestore.rules`.
+
+### 2. Website Manager 9 Subsections (`Admin Studio -> Website Manager`)
+- Sign in as `superadmin.demo@sampriti.local` (`DemoPassword#2026`) and navigate to `/admin/website`.
+- Verify all 9 subsections render cleanly with zero raw JSON or technical path leaks: **1. Website Overview**, **2. Pages & Layouts**, **3. Publications**, **4. Editorial Board**, **5. Media Library**, **6. Events & Public Content**, **7. Appearance & Navigation**, **8. SEO & Website Settings**, **9. Preview & Publishing History**.
+
+### 3. Visual Page Builder & Inline Preview (`2. Pages & Layouts`)
+- Load starter pages (`Home`, `About`, `Publications`, `Editorial Board`, `Events`, `Gallery`, `Contact`), create a page from one of the **9 starter templates**, insert blocks from the **19-component library**, reorder using drag-and-drop AND accessible move-up/move-down buttons, toggle visibility without deleting content, toggle Desktop/Tablet/Mobile preview modes, and save page draft.
+- Verify restoring an older snapshot from **Immutable Published Page History** loads cleanly into draft without overwriting live published release.
+
+### 4. Publications, Editorial Board & Safe Member Import
+- Under **3. Publications**, filter by category, edit a Volume/Issue publication with Table of Contents rows, cover image & verified link/Media Library PDF, and publish.
+- Under **4. Editorial Board**, inspect `SAMPRITI Editorial Board 2026–2027` and archived `Historical Editorial Board 2025–2026 (Volume 3)` (read-only lock banner shown on archived session).
+- Test **Import Profile (Private Fields Excluded)** to import non-private fields only (must manually opt into **Approved for Public Website Display**).
+
+### 5. Central Media Library & Deletion Protection
+- Under **5. Media Library**, upload an image (verify optional client-side resize/compression), test uploading/registering draft vs published media, and verify `Protected` badge prevents deleting/archiving published assets referenced by active pages, publications, boards, or releases (`deleteMediaAsset` only allowed for unused drafts).
+
+### 6. Events & Public Content Integration (`6. Events & Public Content`)
+- Inspect `public_events` (`Public Registration Enabled: false`), approve an announcement into `public_announcements`, add an entry under `public_achievements`, and verify draft/unofficial competition results cannot be exposed (only `status == 'published'` results can be promoted to `public_results`).
+
+### 7. Appearance, Bounded Navigation, SEO, Atomic Release & Isolated Preview
+- Under **7. Appearance & Navigation**, switch theme presets/hex swatches/font pairs, add bounded dropdown links, and confirm archived pages never appear as valid targets.
+- Under **8. SEO & Website Settings**, inspect `titleTemplate`, canonical base URL, `index,follow` vs `noindex` controls, and the live **Sitemap Data Contract** list.
+- Under **9. Preview & Publishing History**, verify pre-publish checks (broken links, missing media, unsafe URLs), type a release summary, confirm, and publish Release `v2`; then click **1-Click Rollback** to verify Release `v3` restores `v1` without mutating immutable history.
+- Click **Open Full Website Preview** (`/website-preview`) — verify responsive Desktop/Tablet/Mobile rendering across **Draft vs Published** modes and confirm opening `/website-preview` signed-out shows ONLY published content with zero draft leakage.
+
+---
+
+### Automated vs. Manual Browser Acceptance Status (Track 2 Verification)
+- **Automated Verification Executed:** All `31` unit tests (`authSync.test.ts` + `businessLogic.test.ts`), all `31` emulator Firestore/Storage security rules tests (`firestore.rules.test.ts` + `storage.rules.test.ts`), `tsc --noEmit`, `vite build`, `functions` build, Vite route HTTP `200` checks, and live Emulator Auth + Google credential sign-in verification passed cleanly.
+- **Manual Browser UI Checks Remaining (`DevToolsActivePort` Unavailable):** Automated Chrome DevTools UI clicks could not execute because Chrome remote debugging was not enabled; manually inspect the checklist boxes above in your browser at `http://127.0.0.1:5173/admin/website` and `http://127.0.0.1:5173/website-preview` before approving Track 1 production deployment.
+
 
 

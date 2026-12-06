@@ -1,5 +1,6 @@
 import React, { useEffect, useState } from 'react';
 import { AlertTriangle, Clock, KeyRound, LogOut, Send, ShieldOff } from 'lucide-react';
+import { USE_FIREBASE_EMULATORS } from '@/config/firebase.config';
 import { useAuth } from '@/contexts/AuthContext';
 import { subscribeOwnEnrollmentRequest } from '@/services/db/members.repo';
 import { backendApi } from '@/services/functions/backendApi';
@@ -175,7 +176,7 @@ export const ProfileSetupErrorScreen: React.FC<{ errorMessage: string | null }> 
 };
 
 export const PendingApprovalScreen: React.FC = () => {
-  const { identity, refreshSession, signOut } = useAuth();
+  const { identity, pendingVerifiedRole, sendVerificationEmail, refreshSession, signOut } = useAuth();
   const [requestDoc, setRequestDoc] = useState<EnrollmentRequest | null>(null);
   const [name, setName] = useState(identity?.displayName || '');
   const [designation, setDesignation] = useState('Editorial Member');
@@ -239,6 +240,48 @@ export const PendingApprovalScreen: React.FC = () => {
         <p className="text-sm text-slate-600">
           Signed in as <span className="font-semibold text-navy-900">{identity?.email}</span>. New member enrollment is restricted to pre-approved invites or staff approval.
         </p>
+
+        {USE_FIREBASE_EMULATORS && (
+          <div className="rounded-xl border border-amber-300 bg-amber-50 p-3.5 text-xs text-amber-950 space-y-1">
+            <p className="font-bold">Local Emulator Environment Active (`demo-sampriti-local-test`)</p>
+            <p>
+              Signing in with Google in the local emulator creates a separate synthetic emulator account rather than matching your production Super Admin record. Sign out and use the seeded emulator Super Admin credentials (<code className="font-mono">superadmin.demo@sampriti.local</code>) for local acceptance testing.
+            </p>
+          </div>
+        )}
+
+        {pendingVerifiedRole && (
+          <div className="rounded-xl border border-navy-200 bg-navy-50 p-3.5 text-xs text-navy-900 space-y-2">
+            <p className="font-bold">
+              Email Verification Required for Reserved Role ({pendingVerifiedRole.replace('_', ' ').toUpperCase()})
+            </p>
+            <p>
+              Your email matches an authorized governance record, but Firestore Security Rules require a verified email token (<code className="font-mono">email_verified == true</code>) before activating this role.
+            </p>
+            <div className="flex flex-wrap gap-2">
+              <button
+                type="button"
+                disabled={busy}
+                onClick={() =>
+                  void sendVerificationEmail()
+                    .then(() => setFeedback('Verification email sent. Verify your inbox, then click Refresh Status.'))
+                    .catch((e) => setError(e instanceof Error ? e.message : 'Unable to send verification email.'))
+                }
+                className="btn-secondary py-1.5 px-3 text-xs"
+              >
+                Resend Verification Email
+              </button>
+              <button
+                type="button"
+                disabled={busy}
+                onClick={() => void refreshSession()}
+                className="btn-primary py-1.5 px-3 text-xs"
+              >
+                Check Verification &amp; Retry
+              </button>
+            </div>
+          </div>
+        )}
 
         {error && (
           <div className="rounded-xl border border-rose-200 bg-rose-50 p-3 text-xs text-rose-800">

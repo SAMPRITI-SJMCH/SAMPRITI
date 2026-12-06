@@ -56,13 +56,41 @@ service firebase.storage {
     function memberHasPermission(mData, perm) {
       return mData.status == 'active'
         && (
-          mData.role in ['super_admin', 'secretary']
+          mData.role == 'super_admin'
+          || (mData.role == 'secretary' && perm != 'cms.publish')
           || (
-            mData.role == 'member'
-            && ('customRoleId' in mData)
+            ('customRoleId' in mData)
             && mData.customRoleId is string
             && customRoleExists(mData.customRoleId)
             && roleHasPermission(customRoleData(mData.customRoleId), perm)
+          )
+        );
+    }
+
+    function roleHasAnyCmsPerm(roleData) {
+      return roleData.status == 'active'
+        && ('permissions' in roleData)
+        && (
+          (('cms.content.edit' in roleData.permissions) && roleData.permissions['cms.content.edit'] == true)
+          || (('cms.pages.manage' in roleData.permissions) && roleData.permissions['cms.pages.manage'] == true)
+          || (('cms.publications.manage' in roleData.permissions) && roleData.permissions['cms.publications.manage'] == true)
+          || (('cms.board.manage' in roleData.permissions) && roleData.permissions['cms.board.manage'] == true)
+          || (('cms.media.manage' in roleData.permissions) && roleData.permissions['cms.media.manage'] == true)
+          || (('cms.publish' in roleData.permissions) && roleData.permissions['cms.publish'] == true)
+        );
+    }
+
+    function hasAnyCmsPermission() {
+      return isSignedIn()
+        && memberExists(request.auth.uid)
+        && memberData(request.auth.uid).status == 'active'
+        && (
+          memberData(request.auth.uid).role in ['super_admin', 'secretary']
+          || (
+            ('customRoleId' in memberData(request.auth.uid))
+            && memberData(request.auth.uid).customRoleId is string
+            && customRoleExists(memberData(request.auth.uid).customRoleId)
+            && roleHasAnyCmsPerm(customRoleData(memberData(request.auth.uid).customRoleId))
           )
         );
     }
@@ -215,6 +243,34 @@ service firebase.storage {
         && ('uploadKey' in regDataForCaller(eventId))
         && regDataForCaller(eventId).uploadKey == uploadKey;
       allow delete: if isSuperAdmin();
+    }
+
+    function mediaAssetDeletable(assetId) {
+      return !firestore.exists(/databases/(default)/documents/media_assets/$(assetId))
+        || (
+          firestore.get(/databases/(default)/documents/media_assets/$(assetId)).data.status != 'published'
+          && (!('activePublishedReleaseRefs' in firestore.get(/databases/(default)/documents/media_assets/$(assetId)).data)
+              || firestore.get(/databases/(default)/documents/media_assets/$(assetId)).data.activePublishedReleaseRefs == 0)
+        );
+    }
+
+    // Stage 2.5 Central Media Library — Draft assets isolated to CMS staff; Published assets readable publicly only when published
+    match /cms_media/draft/{assetId}/{fileName} {
+      allow read: if hasAnyCmsPermission();
+      allow write: if (hasPermission('cms.media.manage') || hasPermission('cms.publications.manage') || hasPermission('cms.board.manage'))
+        && isValidDocumentOrImage();
+      allow delete: if hasPermission('cms.media.manage') && mediaAssetDeletable(assetId);
+    }
+
+    match /cms_media/public/{assetId}/{fileName} {
+      allow read: if (
+        firestore.exists(/databases/(default)/documents/media_assets/$(assetId))
+        && firestore.get(/databases/(default)/documents/media_assets/$(assetId)).data.status == 'published'
+      ) || hasAnyCmsPermission();
+      allow write: if (hasPermission('cms.media.manage') || hasPermission('cms.publish'))
+        && isValidDocumentOrImage();
+      allow delete: if (hasPermission('cms.media.manage') || hasPermission('cms.publish'))
+        && mediaAssetDeletable(assetId);
     }
 
     match /{allPaths=**} {

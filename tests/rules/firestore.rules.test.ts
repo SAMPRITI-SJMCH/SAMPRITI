@@ -49,7 +49,7 @@ beforeAll(async () => {
       port: 8080,
     },
   });
-});
+}, 30_000);
 
 afterAll(async () => {
   await testEnv?.cleanup();
@@ -2072,5 +2072,346 @@ describe('10. Stage 2.4 Events, Dynamic Forms, Participant PII, Anonymous Judgin
       'stats.lastCreditTxId': 'comp_cap_comp_post_archive_mem2',
     });
     await assertFails(postArchiveAwardBatch.commit());
+  });
+});
+
+describe('11. Stage 2.5 Website CMS Security, Granular Permissions, Draft Isolation, Atomic Releases & Media Lock', () => {
+  it('enforces CMS draft isolation, separate edit vs cms.publish authority, unsafe markup rejection, atomic releases, rollback & referenced media lock', async () => {
+    const admin1Db = testEnv.authenticatedContext('admin1', { email: 'admin1@example.org', email_verified: true }).firestore();
+    const secDb = testEnv.authenticatedContext('sec1', { email: 'sec1@example.org', email_verified: true }).firestore();
+    const mem1Db = testEnv.authenticatedContext('mem1', { email: 'mem1@example.org', email_verified: true }).firestore();
+    const unauthDb = testEnv.unauthenticatedContext().firestore();
+
+    // Seed archived session for historical editorial board immutability test
+    await testEnv.withSecurityRulesDisabled(async (ctx) => {
+      await setDoc(doc(ctx.firestore(), 'academic_sessions', '2025-2026'), {
+        id: '2025-2026',
+        label: '2025-2026',
+        status: 'archived',
+      });
+      await setDoc(doc(ctx.firestore(), 'editorial_boards', 'board_2025'), {
+        id: 'board_2025',
+        title: 'Vol 3 Archived Board',
+        sessionId: '2025-2026',
+        status: 'published',
+        members: [],
+      });
+    });
+
+    // 1. Editing permissions (Secretary) CAN save website_drafts & website_pages draft, while unauth/member CANNOT
+    await assertFails(
+      setDoc(doc(mem1Db, 'website_drafts', 'sampriti'), {
+        id: 'sampriti',
+        schemaVersion: 1,
+        appearance: { siteTitle: 'Unauthorized', primaryColor: '#102a43', secondaryColor: '#f5efe6' },
+      }),
+    );
+    await assertSucceeds(
+      setDoc(doc(secDb, 'website_drafts', 'sampriti'), {
+        id: 'sampriti',
+        schemaVersion: 1,
+        appearance: { siteTitle: 'SAMPRITI Official', primaryColor: '#102a43', secondaryColor: '#f5efe6' },
+        navigation: [],
+        publicFeeds: { publicRegistrationEnabled: false },
+      }),
+    );
+    await assertFails(getDoc(doc(unauthDb, 'website_drafts', 'sampriti')));
+    await assertFails(getDoc(doc(mem1Db, 'website_drafts', 'sampriti')));
+
+    // 2. Reject unsafe HTML / script / javascript: URLs / bad slug / publicRegistrationEnabled: true in rules
+    await assertFails(
+      setDoc(doc(secDb, 'website_drafts', 'sampriti'), {
+        id: 'sampriti',
+        schemaVersion: 1,
+        appearance: {
+          siteTitle: '<script>alert(1)</script>',
+          primaryColor: '#102a43',
+          secondaryColor: '#f5efe6',
+        },
+      }),
+    );
+    await assertFails(
+      setDoc(doc(secDb, 'publications', 'pub_xss'), {
+        id: 'pub_xss',
+        title: 'Issue 1',
+        description: 'Normal',
+        status: 'draft',
+        pdfUrl: 'javascript:alert(document.cookie)',
+      }),
+    );
+    await assertFails(
+      setDoc(doc(secDb, 'website_pages', 'bad_slug'), {
+        id: 'bad_slug',
+        title: 'Bad Slug',
+        slug: 'INVALID SLUG!',
+        status: 'draft',
+        draftSections: [],
+      }),
+    );
+
+    // Working page containing draftSections is NEVER readable publicly or by plain members
+    await assertSucceeds(
+      setDoc(doc(secDb, 'website_pages', 'page_home'), {
+        id: 'page_home',
+        title: 'Home',
+        slug: 'home',
+        status: 'draft',
+        draftSections: [{ id: 's1', type: 'hero_banner' }],
+      }),
+    );
+    await assertFails(getDoc(doc(unauthDb, 'website_pages', 'page_home')));
+    await assertFails(getDoc(doc(mem1Db, 'website_pages', 'page_home')));
+
+    // 3. Separate Editing vs Publishing Authority: Secretary WITHOUT cms.publish CANNOT publish release!
+    const secPublishAttempt = writeBatch(secDb);
+    secPublishAttempt.set(doc(secDb, 'website_releases', 'sampriti_r0001'), {
+      id: 'sampriti_r0001',
+      siteId: 'sampriti',
+      schemaVersion: 1,
+      releaseNumber: 1,
+      changeSummary: 'Unauthorized secretary publish',
+      publishedByUid: 'sec1',
+    });
+    secPublishAttempt.set(doc(secDb, 'website_published', 'sampriti'), {
+      id: 'sampriti',
+      schemaVersion: 1,
+      currentReleaseId: 'sampriti_r0001',
+      currentReleaseNumber: 1,
+      publicFeeds: { publicRegistrationEnabled: false },
+      publishedByUid: 'sec1',
+    });
+    await assertFails(secPublishAttempt.commit());
+
+    // Super Admin CAN publish atomically, while direct non-atomic or update/delete attempts on website_releases FAIL!
+    await assertFails(
+      setDoc(doc(admin1Db, 'website_published', 'sampriti'), {
+        id: 'sampriti',
+        schemaVersion: 1,
+        currentReleaseId: 'nonexistent_rel',
+        currentReleaseNumber: 1,
+        publishedByUid: 'admin1',
+      }),
+    );
+    const adminRelease1 = writeBatch(admin1Db);
+    adminRelease1.set(doc(admin1Db, 'website_releases', 'sampriti_r0001'), {
+      id: 'sampriti_r0001',
+      siteId: 'sampriti',
+      schemaVersion: 1,
+      releaseNumber: 1,
+      changeSummary: 'Release 1 verified publish',
+      publishedByUid: 'admin1',
+    });
+    adminRelease1.set(doc(admin1Db, 'website_published', 'sampriti'), {
+      id: 'sampriti',
+      schemaVersion: 1,
+      currentReleaseId: 'sampriti_r0001',
+      currentReleaseNumber: 1,
+      publicFeeds: { publicRegistrationEnabled: false },
+      publishedByUid: 'admin1',
+    });
+    await assertSucceeds(adminRelease1.commit());
+
+    // Public visitor CAN read published manifest & release, NEVER modify or delete immutable releases
+    await assertSucceeds(getDoc(doc(unauthDb, 'website_published', 'sampriti')));
+    await assertSucceeds(getDoc(doc(unauthDb, 'website_releases', 'sampriti_r0001')));
+    await assertFails(updateDoc(doc(admin1Db, 'website_releases', 'sampriti_r0001'), { changeSummary: 'Tamper' }));
+    await assertFails(deleteDoc(doc(admin1Db, 'website_releases', 'sampriti_r0001')));
+
+    // Stale/conflicting releaseNumber (e.g. overwriting releaseNumber: 1 when 1 is active) FAILS
+    const staleConflict = writeBatch(admin1Db);
+    staleConflict.set(doc(admin1Db, 'website_releases', 'sampriti_conflict'), {
+      id: 'sampriti_conflict',
+      siteId: 'sampriti',
+      schemaVersion: 1,
+      releaseNumber: 1,
+      changeSummary: 'Stale conflict',
+      publishedByUid: 'admin1',
+    });
+    staleConflict.set(doc(admin1Db, 'website_published', 'sampriti'), {
+      id: 'sampriti',
+      schemaVersion: 1,
+      currentReleaseId: 'sampriti_conflict',
+      currentReleaseNumber: 1,
+      publishedByUid: 'admin1',
+    });
+    await assertFails(staleConflict.commit());
+
+    // 4. Custom role explicit cms.publish grant works cleanly and archival immediately revokes it
+    await assertSucceeds(
+      setDoc(doc(admin1Db, 'role_definitions', 'lead_publisher'), {
+        id: 'lead_publisher',
+        name: 'Website Lead Publisher',
+        status: 'active',
+        permissions: { 'cms.content.edit': true, 'cms.publish': true },
+      }),
+    );
+    await testEnv.withSecurityRulesDisabled(async (ctx) => {
+      await updateDoc(doc(ctx.firestore(), 'members', 'mem1'), { customRoleId: 'lead_publisher' });
+    });
+    const memPublisherRollback = writeBatch(mem1Db);
+    memPublisherRollback.set(doc(mem1Db, 'website_releases', 'sampriti_r0002'), {
+      id: 'sampriti_r0002',
+      siteId: 'sampriti',
+      schemaVersion: 1,
+      releaseNumber: 2,
+      rolledBackFromReleaseId: 'sampriti_r0001',
+      changeSummary: 'Rollback release v2',
+      publishedByUid: 'mem1',
+    });
+    memPublisherRollback.set(doc(mem1Db, 'website_published', 'sampriti'), {
+      id: 'sampriti',
+      schemaVersion: 1,
+      currentReleaseId: 'sampriti_r0002',
+      currentReleaseNumber: 2,
+      publicFeeds: { publicRegistrationEnabled: false },
+      publishedByUid: 'mem1',
+    });
+    await assertSucceeds(memPublisherRollback.commit());
+
+    // Archive custom role -> immediate revocation blocks Release #3
+    await assertSucceeds(updateDoc(doc(admin1Db, 'role_definitions', 'lead_publisher'), { status: 'archived' }));
+    const revokedPublishAttempt = writeBatch(mem1Db);
+    revokedPublishAttempt.set(doc(mem1Db, 'website_releases', 'sampriti_r0003'), {
+      id: 'sampriti_r0003',
+      siteId: 'sampriti',
+      schemaVersion: 1,
+      releaseNumber: 3,
+      changeSummary: 'After archival revocation',
+      publishedByUid: 'mem1',
+    });
+    revokedPublishAttempt.set(doc(mem1Db, 'website_published', 'sampriti'), {
+      id: 'sampriti',
+      schemaVersion: 1,
+      currentReleaseId: 'sampriti_r0003',
+      currentReleaseNumber: 3,
+      publishedByUid: 'mem1',
+    });
+    await assertFails(revokedPublishAttempt.commit());
+
+    // 5. Media draft isolation & referenced/published media deletion lock + archived board lock + official-only public_results
+    await assertSucceeds(
+      setDoc(doc(secDb, 'media_assets', 'med_ref'), {
+        id: 'med_ref',
+        title: 'Published Hero Banner',
+        altText: 'Hero',
+        status: 'published',
+        url: 'https://sampriti.live/hero.jpg',
+        usedByPages: ['page_home'],
+        usedByPublications: [],
+        usedByBoards: [],
+        activePublishedReleaseRefs: 1,
+      }),
+    );
+    await assertSucceeds(
+      setDoc(doc(secDb, 'media_assets', 'med_draft'), {
+        id: 'med_draft',
+        title: 'Unused Draft Graphic',
+        altText: 'Draft',
+        status: 'draft',
+        url: 'https://sampriti.live/draft.jpg',
+        usedByPages: [],
+        usedByPublications: [],
+        usedByBoards: [],
+        activePublishedReleaseRefs: 0,
+      }),
+    );
+    await assertSucceeds(getDoc(doc(unauthDb, 'media_assets', 'med_ref')));
+    await assertFails(getDoc(doc(unauthDb, 'media_assets', 'med_draft')));
+    await assertFails(deleteDoc(doc(admin1Db, 'media_assets', 'med_ref'))); // Blocked because referenced/published
+    await assertSucceeds(deleteDoc(doc(secDb, 'media_assets', 'med_draft'))); // Unused draft CAN be deleted
+
+    // Historical archived-session board cannot be tampered with
+    await assertFails(updateDoc(doc(admin1Db, 'editorial_boards', 'board_2025'), { title: 'Rewritten History' }));
+
+    // Public competition results projection blocks draft results and allows only officially published results
+    await testEnv.withSecurityRulesDisabled(async (ctx) => {
+      await setDoc(doc(ctx.firestore(), 'competition_results', 'res_draft'), { id: 'res_draft', status: 'draft' });
+      await setDoc(doc(ctx.firestore(), 'competition_results', 'res_pub'), { id: 'res_pub', status: 'published' });
+    });
+    await assertFails(
+      setDoc(doc(secDb, 'public_results', 'res_draft'), { id: 'res_draft', sourceResultId: 'res_draft', eventTitle: 'Unofficial' }),
+    );
+    await assertSucceeds(
+      setDoc(doc(secDb, 'public_results', 'res_pub'), { id: 'res_pub', sourceResultId: 'res_pub', eventTitle: 'Official Quiz' }),
+    );
+  });
+});
+
+describe('10. Designated Super Admin Google Sign-In Bootstrap & Invite-Only Separation', () => {
+  it('allows verified designated Super Admin to claim unlocked bootstrap directly in invite_only mode while blocking uninvited/hijack UIDs', async () => {
+    await testEnv.withSecurityRulesDisabled(async (ctx) => {
+      const db = ctx.firestore();
+      await setDoc(doc(db, 'system_settings', 'bootstrap'), {
+        superAdminEmail: 'custodian@example.org',
+      });
+    });
+
+    const googleSuperDb = testEnv
+      .authenticatedContext('google_custodian_uid', {
+        email: 'custodian@example.org',
+        email_verified: true,
+        firebase: { sign_in_provider: 'google.com' },
+      })
+      .firestore();
+
+    // Designated verified Super Admin bypasses invite-only check via unlocked bootstrap doc
+    await assertSucceeds(getDoc(doc(googleSuperDb, 'system_settings', 'bootstrap')));
+    await assertSucceeds(
+      setDoc(doc(googleSuperDb, 'members', 'google_custodian_uid'), {
+        uid: 'google_custodian_uid',
+        name: 'Custodian',
+        email: 'custodian@example.org',
+        role: 'super_admin',
+        designation: 'Super Admin / Chief Editor',
+        status: 'active',
+        stats: {
+          totalCredits: 0,
+          completedTasks: 0,
+          pendingTasks: 0,
+          overdueTasks: 0,
+          completionRate: 0,
+          eventsParticipated: 0,
+        },
+        achievements: [],
+        joinedAt: '2026-12-06T00:00:00.000Z',
+        updatedAt: '2026-12-06T00:00:00.000Z',
+      }),
+    );
+    await assertSucceeds(
+      updateDoc(doc(googleSuperDb, 'system_settings', 'bootstrap'), {
+        claimedByUid: 'google_custodian_uid',
+        bootstrapLocked: true,
+        claimedAt: '2026-12-06T00:00:00.000Z',
+        updatedAt: '2026-12-06T00:00:00.000Z',
+      }),
+    );
+
+    // Once locked, a second UID (even with same email) cannot hijack super_admin or reset bootstrap
+    const splitUidDb = testEnv
+      .authenticatedContext('split_second_uid', {
+        email: 'custodian@example.org',
+        email_verified: true,
+      })
+      .firestore();
+    await assertFails(
+      setDoc(doc(splitUidDb, 'members', 'split_second_uid'), makeMember('split_second_uid', 'super_admin', 'custodian@example.org')),
+    );
+    await assertFails(
+      updateDoc(doc(splitUidDb, 'system_settings', 'bootstrap'), {
+        claimedByUid: 'split_second_uid',
+        bootstrapLocked: true,
+      }),
+    );
+
+    // Uninvited member cannot self-create in invite_only mode
+    const outsiderDb = testEnv
+      .authenticatedContext('outsider_uid', {
+        email: 'outsider@example.org',
+        email_verified: true,
+      })
+      .firestore();
+    await assertFails(
+      setDoc(doc(outsiderDb, 'members', 'outsider_uid'), makeMember('outsider_uid', 'member', 'outsider@example.org')),
+    );
   });
 });

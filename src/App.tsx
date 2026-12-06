@@ -24,20 +24,23 @@ import { LeaderboardPage } from '@/pages/LeaderboardPage';
 import { AnnouncementsPage } from '@/pages/AnnouncementsPage';
 import { NotificationsPage } from '@/pages/NotificationsPage';
 import { AdminSettingsPage } from '@/pages/AdminSettingsPage';
+import { WebsitePreviewPage } from '@/pages/WebsitePreviewPage';
+import { hasAnyCmsPermission } from '@/config/permissionCatalog';
 
 const AdminStudioRouteGuard: React.FC = () => {
   const { effectiveRole } = useAuth();
-  const { hasPermission } = usePortalData();
+  const { hasPermission, myPermissions } = usePortalData();
   const canAccessStudio =
     effectiveRole === 'super_admin' ||
     effectiveRole === 'secretary' ||
     hasPermission('config.edit_draft') ||
-    hasPermission('events.manage');
+    hasPermission('events.manage') ||
+    hasAnyCmsPermission(myPermissions);
   if (!canAccessStudio) {
     return (
       <AccessDeniedScreen
         title="Restricted Section"
-        message="Administration Studio access requires Super Admin, Secretary, event manager, or draft editor permissions."
+        message="Administration Studio access requires Super Admin, Secretary, event manager, CMS editor, or draft editor permissions."
         showSignOut={false}
       />
     );
@@ -119,7 +122,11 @@ export const App: React.FC = () => (
   <BrowserRouter basename={APP_CONFIG.basePath}>
     <AuthProvider>
       <ConfigurationProvider>
-        <ProtectedPortalRoutes />
+        <Routes>
+          <Route path="/website-preview" element={<WebsitePreviewPage />} />
+          <Route path="/website-preview/:slug" element={<WebsitePreviewPage />} />
+          <Route path="*" element={<ProtectedPortalRoutes />} />
+        </Routes>
       </ConfigurationProvider>
     </AuthProvider>
   </BrowserRouter>

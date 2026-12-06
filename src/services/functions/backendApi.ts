@@ -3,6 +3,7 @@ import { USE_CLOUD_FUNCTIONS } from '@/config/firebase.config';
 import { getFirebaseClient } from '@/services/firebase/client';
 import { sparkBackendApi } from '@/services/functions/sparkFallback';
 import { stage24Api } from '@/services/functions/stage24Api';
+import { stage25Api } from '@/services/functions/stage25Api';
 import type {
   AttachmentRef,
   CreditPolicySettings,
@@ -312,11 +313,13 @@ const cloudFunctionsApi = {
     sparkBackendApi.archiveWorkflowTemplate(payload),
 
   ...stage24Api,
+  ...stage25Api,
 };
 
 const combinedSparkApi = {
   ...sparkBackendApi,
   ...stage24Api,
+  ...stage25Api,
 };
 
 export const backendApi = USE_CLOUD_FUNCTIONS ? cloudFunctionsApi : combinedSparkApi;

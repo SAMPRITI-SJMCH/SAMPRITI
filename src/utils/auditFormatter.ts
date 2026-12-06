@@ -372,6 +372,69 @@ export function formatAuditLogEntry(log: AuditLogEntry): FormattedAuditEntry {
         description: `${actor} released verified achievement/participation credits for ${String(details.awardedCount ?? 0)} participants.`,
         tone: 'emerald',
       };
+    case 'cms.draft_saved':
+      return {
+        headline: 'Saved website configuration draft',
+        description: `${actor} updated website draft (${str(details.dirtySection, 'site settings')}).`,
+        tone: 'navy',
+      };
+    case 'cms.page_saved':
+      return {
+        headline: 'Saved website page layout draft',
+        description: `${actor} updated page "${str(details.title, log.targetId)}" (/${str(details.slug, '')}).`,
+        tone: 'navy',
+      };
+    case 'cms.page_archived':
+      return {
+        headline: 'Archived website page',
+        description: `${actor} archived website page ${log.targetId} and removed it from navigation.`,
+        tone: 'amber',
+      };
+    case 'cms.release_published':
+      return {
+        headline: `Published website release v${String(details.releaseNumber ?? '')}`.trim(),
+        description: `${actor} published atomic website release (${String(details.pageCount ?? 0)} pages): "${str(details.changeSummary, 'Website release')}".`,
+        tone: 'emerald',
+      };
+    case 'cms.release_rolled_back':
+      return {
+        headline: `Rolled back public website to release #${String(details.releaseNumber ?? '')}`.trim(),
+        description: `${actor} restored historical release ${str(details.rolledBackFromReleaseId, log.targetId)}: "${str(details.reason, 'Rollback')}".`,
+        tone: 'amber',
+      };
+    case 'cms.publication_published':
+    case 'cms.publication_saved':
+      return {
+        headline: log.action === 'cms.publication_published' ? 'Published society publication' : 'Saved publication draft',
+        description: `${actor} saved "${str(details.title, log.targetId)}" (${str(details.status, 'draft')}).`,
+        tone: log.action === 'cms.publication_published' ? 'emerald' : 'navy',
+      };
+    case 'cms.board_published':
+    case 'cms.board_saved':
+      return {
+        headline: log.action === 'cms.board_published' ? 'Published editorial board snapshot' : 'Saved editorial board draft',
+        description: `${actor} updated board "${str(details.title, log.targetId)}" (${String(details.memberCount ?? 0)} public profiles).`,
+        tone: log.action === 'cms.board_published' ? 'emerald' : 'navy',
+      };
+    case 'cms.media_uploaded':
+    case 'cms.media_published':
+    case 'cms.media_deleted':
+      return {
+        headline:
+          log.action === 'cms.media_published'
+            ? 'Published media asset'
+            : log.action === 'cms.media_deleted'
+              ? 'Removed unused media asset'
+              : 'Uploaded CMS media asset',
+        description: `${actor} updated media asset ${log.targetId}.`,
+        tone: log.action === 'cms.media_deleted' ? 'rose' : 'navy',
+      };
+    case 'cms.public_content_updated':
+      return {
+        headline: 'Updated curated public website feed',
+        description: `${actor} updated public ${str(details.projectionType, 'content')} showcase (${log.targetId}).`,
+        tone: 'navy',
+      };
     default:
       return {
         headline: log.action.replace(/[._]/g, ' '),

@@ -9,15 +9,15 @@ export interface PermissionCatalogEntry {
   key: PermissionKey;
   label: string;
   description: string;
-  category: 'Members & Governance' | 'Events, Tasks & Credits' | 'Notices & Studio';
+  category: 'Members & Governance' | 'Events, Tasks & Credits' | 'Notices & Studio' | 'Website & Publishing (CMS)';
   implemented: boolean;
   rulesEnforced: string;
 }
 
 /**
  * Implemented permissions exposed in the Role & Permission Designer.
- * Future Stage 2.4 publication permissions remain reserved in type definitions
- * and are NOT shown as functional controls until Stage 2.4 is implemented.
+ * Granular Stage 2.5 Website CMS permissions keep draft editing separated
+ * from explicit release publishing (`cms.publish`).
  */
 export const PERMISSION_CATALOG: PermissionCatalogEntry[] = [
   {
@@ -84,19 +84,61 @@ export const PERMISSION_CATALOG: PermissionCatalogEntry[] = [
     implemented: true,
     rulesEnforced: 'firestore.rules (config_drafts, workflow_templates & storage.rules /branding/*)',
   },
+  {
+    key: 'cms.content.edit',
+    label: 'Edit Website Content, Appearance & SEO Drafts',
+    description: 'Edit website theme settings, navigation menus, SEO metadata, and curate safe public showcase projections.',
+    category: 'Website & Publishing (CMS)',
+    implemented: true,
+    rulesEnforced: 'firestore.rules (website_drafts, public_announcements, public_achievements, public_results)',
+  },
+  {
+    key: 'cms.pages.manage',
+    label: 'Manage Website Pages & Layouts',
+    description: 'Create, duplicate, reorder, and design schema-validated Website Page Builder sections.',
+    category: 'Website & Publishing (CMS)',
+    implemented: true,
+    rulesEnforced: 'firestore.rules (website_pages, website_page_versions)',
+  },
+  {
+    key: 'cms.publications.manage',
+    label: 'Manage Publications & Journal Issues',
+    description: 'Create, edit, publish, and archive society magazines, newsletters, journal issues, and articles.',
+    category: 'Website & Publishing (CMS)',
+    implemented: true,
+    rulesEnforced: 'firestore.rules (publications)',
+  },
+  {
+    key: 'cms.board.manage',
+    label: 'Manage Editorial Board Profiles',
+    description: 'Curate session-specific editorial boards, faculty advisors, and explicitly approved public member profiles.',
+    category: 'Website & Publishing (CMS)',
+    implemented: true,
+    rulesEnforced: 'firestore.rules (editorial_boards)',
+  },
+  {
+    key: 'cms.media.manage',
+    label: 'Manage Central Media Library',
+    description: 'Upload, organize, tag, approve public release status, and clean up unused media assets.',
+    category: 'Website & Publishing (CMS)',
+    implemented: true,
+    rulesEnforced: 'firestore.rules (media_assets) & storage.rules (/cms_media/*)',
+  },
+  {
+    key: 'cms.publish',
+    label: 'Publish Website Releases & Execute Rollbacks',
+    description: 'Publish atomic website releases and perform 1-click rollbacks to historical releases. Editing authority never grants this automatically.',
+    category: 'Website & Publishing (CMS)',
+    implemented: true,
+    rulesEnforced: 'firestore.rules (website_published, website_releases)',
+  },
 ];
 
 export const RESERVED_FUTURE_PERMISSIONS: ReadonlyArray<{
   key: PermissionKey;
   label: string;
   targetStage: string;
-}> = [
-    {
-      key: 'website.manage_reserved',
-      label: 'Public Website & Journal Publication Manager (sampriti.live)',
-      targetStage: 'Stage 2.4',
-    },
-  ];
+}> = [];
 
 export type EffectivePermissionMap = Record<PermissionKey, boolean>;
 
@@ -110,12 +152,18 @@ export function emptyPermissionMap(): EffectivePermissionMap {
     'credits.award': false,
     'announcements.manage': false,
     'config.edit_draft': false,
+    'cms.content.edit': false,
+    'cms.pages.manage': false,
+    'cms.publications.manage': false,
+    'cms.board.manage': false,
+    'cms.media.manage': false,
+    'cms.publish': false,
     'website.manage_reserved': false,
   };
 }
 
 export function getBuiltinTierPermissions(role: UserRole): EffectivePermissionMap {
-  if (role === 'super_admin' || role === 'secretary') {
+  if (role === 'super_admin') {
     return {
       'member_directory.manage': true,
       'membership.approve': true,
@@ -125,6 +173,33 @@ export function getBuiltinTierPermissions(role: UserRole): EffectivePermissionMa
       'credits.award': true,
       'announcements.manage': true,
       'config.edit_draft': true,
+      'cms.content.edit': true,
+      'cms.pages.manage': true,
+      'cms.publications.manage': true,
+      'cms.board.manage': true,
+      'cms.media.manage': true,
+      'cms.publish': true,
+      'website.manage_reserved': false,
+    };
+  }
+  if (role === 'secretary') {
+    // Routine editors can curate website drafts, pages, publications, board & media,
+    // while explicit website release publishing requires Super Admin or cms.publish grant.
+    return {
+      'member_directory.manage': true,
+      'membership.approve': true,
+      'events.manage': true,
+      'tasks.manage': true,
+      'submissions.review': true,
+      'credits.award': true,
+      'announcements.manage': true,
+      'config.edit_draft': true,
+      'cms.content.edit': true,
+      'cms.pages.manage': true,
+      'cms.publications.manage': true,
+      'cms.board.manage': true,
+      'cms.media.manage': true,
+      'cms.publish': false,
       'website.manage_reserved': false,
     };
   }
@@ -171,6 +246,17 @@ export function resolveEffectivePermissions(
     }
   }
   return map;
+}
+
+export function hasAnyCmsPermission(map: EffectivePermissionMap): boolean {
+  return (
+    map['cms.content.edit'] ||
+    map['cms.pages.manage'] ||
+    map['cms.publications.manage'] ||
+    map['cms.board.manage'] ||
+    map['cms.media.manage'] ||
+    map['cms.publish']
+  );
 }
 
 export function hasAnyStaffPermission(map: EffectivePermissionMap): boolean {

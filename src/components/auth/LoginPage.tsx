@@ -9,7 +9,15 @@ import {
   User,
 } from 'lucide-react';
 import { APP_CONFIG } from '@/config/app.config';
+import { USE_FIREBASE_EMULATORS } from '@/config/firebase.config';
 import { useAuth } from '@/contexts/AuthContext';
+
+const EMULATOR_QUICK_ACCOUNTS = [
+  { label: 'Super Admin', email: 'superadmin.demo@sampriti.local' },
+  { label: 'Secretary', email: 'secretary.demo@sampriti.local' },
+  { label: 'Blind Judge', email: 'reviewer.demo@sampriti.local' },
+  { label: 'Member', email: 'member.demo@sampriti.local' },
+];
 
 export const LoginPage: React.FC = () => {
   const { signInWithEmail, signUpWithEmail, signInWithGoogle, sendPasswordReset, authError } =
@@ -197,6 +205,31 @@ export const LoginPage: React.FC = () => {
           {infoMessage && (
             <div className="mt-5 rounded-xl border border-emerald-200 bg-emerald-50 p-3.5 text-xs text-emerald-800">
               {infoMessage}
+            </div>
+          )}
+
+          {USE_FIREBASE_EMULATORS && mode === 'signin' && (
+            <div className="mt-5 rounded-xl border border-amber-300 bg-amber-50/80 p-3.5 text-xs text-amber-950 space-y-2">
+              <p className="font-bold">Isolated Emulator Demo Mode (`demo-sampriti-local-test`)</p>
+              <p className="text-[11px] leading-relaxed">
+                Google Sign-In inside the local emulator creates a new unseeded synthetic account rather than connecting to production Google accounts. Quick-fill a seeded demo account below:
+              </p>
+              <div className="flex flex-wrap gap-1.5">
+                {EMULATOR_QUICK_ACCOUNTS.map((acc) => (
+                  <button
+                    key={acc.email}
+                    type="button"
+                    onClick={() => {
+                      setEmail(acc.email);
+                      setPassword('DemoPassword#2026');
+                      setLocalError(null);
+                    }}
+                    className="rounded-lg border border-amber-300 bg-white px-2.5 py-1 text-[11px] font-semibold text-navy-900 hover:bg-amber-100 transition"
+                  >
+                    {acc.label}
+                  </button>
+                ))}
+              </div>
             </div>
           )}
 
