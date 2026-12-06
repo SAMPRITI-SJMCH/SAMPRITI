@@ -435,6 +435,44 @@ export function formatAuditLogEntry(log: AuditLogEntry): FormattedAuditEntry {
         description: `${actor} updated public ${str(details.projectionType, 'content')} showcase (${log.targetId}).`,
         tone: 'navy',
       };
+    case 'continuity.backup_exported':
+      return {
+        headline: 'Exported institutional backup bundle',
+        description: `${actor} exported ${String(details.totalRecords ?? 0)} records (${str(details.format, 'json').toUpperCase()}) with integrity checksum verification.`,
+        tone: 'emerald',
+      };
+    case 'continuity.recovery_executed':
+      return {
+        headline: 'Restored configuration drafts from backup',
+        description: `${actor} restored ${String(details.restoredCount ?? 0)} non-destructive draft targets from backup ${str(details.backupId, log.targetId)}.`,
+        tone: 'amber',
+      };
+    case 'continuity.recovery_aborted':
+      return {
+        headline: 'Recovery interrupted or aborted safely',
+        description: `${actor} recorded an interrupted/aborted recovery (${str(details.backupId, log.targetId)}) without altering custody, ledger, or archives.`,
+        tone: 'rose',
+      };
+    case 'continuity.handover_saved':
+    case 'continuity.handover_completed':
+      return {
+        headline:
+          log.action === 'continuity.handover_completed'
+            ? 'Completed annual institutional handover record'
+            : 'Updated annual handover checklist progress',
+        description: `${actor} recorded handover state for session ${str(details.sessionId, log.targetId)}.`,
+        tone: log.action === 'continuity.handover_completed' ? 'emerald' : 'navy',
+      };
+    case 'continuity.asset_updated':
+    case 'continuity.asset_deleted':
+      return {
+        headline:
+          log.action === 'continuity.asset_deleted'
+            ? 'Removed institutional asset record'
+            : 'Updated Institutional Asset Register entry',
+        description: `${actor} updated institutional register entry "${str(details.name, log.targetId)}".`,
+        tone: log.action === 'continuity.asset_deleted' ? 'rose' : 'navy',
+      };
     default:
       return {
         headline: log.action.replace(/[._]/g, ' '),

@@ -2,21 +2,18 @@ import React, { useEffect, useMemo, useState } from 'react';
 import { Link, useLocation, useNavigate } from 'react-router-dom';
 import {
   ArrowLeft,
+  BookOpen,
   CalendarClock,
-  ChevronDown,
   ChevronRight,
   Eye,
   EyeOff,
-  FileClock,
   Globe,
-  History,
   Info,
   LayoutDashboard,
   Palette,
   RefreshCw,
   Rocket,
   Save,
-  Shield,
   ShieldCheck,
   Sliders,
   Tags,
@@ -27,13 +24,10 @@ import { useConfiguration } from '@/contexts/ConfigurationContext';
 import { usePortalData } from '@/contexts/PortalDataContext';
 import { createInitialDraftFromPublished } from '@/config/defaultPortalConfig';
 import { backendApi } from '@/services/functions/backendApi';
-import { formatAuditLogEntry } from '@/utils/auditFormatter';
-import { RoleBadge } from '@/components/ui/Badges';
 import { RolesGovernanceTab } from '@/components/admin/RolesGovernanceTab';
 import { BrandingNavigationTab } from '@/components/admin/BrandingNavigationTab';
 import { TaxonomyConfigTab } from '@/components/admin/TaxonomyConfigTab';
 import { PolicyLeaderboardTab } from '@/components/admin/PolicyLeaderboardTab';
-import { VersionHistoryTab } from '@/components/admin/VersionHistoryTab';
 import { AcademicSessionsTab } from '@/components/admin/AcademicSessionsTab';
 import { RolePermissionDesigner } from '@/components/admin/RolePermissionDesigner';
 import { WorkflowDesignerTab } from '@/components/admin/WorkflowDesignerTab';
@@ -41,6 +35,7 @@ import { EventCompetitionStudioTab } from '@/components/admin/EventCompetitionSt
 import { FormBuilderTab } from '@/components/admin/FormBuilderTab';
 import { JudgingResultsStudioTab } from '@/components/admin/JudgingResultsStudioTab';
 import { WebsiteStudioWorkspace } from '@/components/admin/website/WebsiteStudioWorkspace';
+import { SystemContinuityWorkspace } from '@/components/admin/continuity/SystemContinuityWorkspace';
 import { ConfirmActionModal } from '@/components/admin/ConfirmActionModal';
 import { hasAnyCmsPermission } from '@/config/permissionCatalog';
 import type { ConfigurationVersion, DraftPortalConfiguration } from '@/types/domain';
@@ -150,12 +145,10 @@ export const AdminSettingsPage: React.FC = () => {
     judgeScores,
     competitionResults,
     enrollmentRequests,
-    auditLogs,
     bootstrapInfo,
     successionRecord,
     activeSession,
     sessions,
-    activeSessionPointer,
   } = usePortalData();
   const navigate = useNavigate();
   const location = useLocation();
@@ -163,12 +156,19 @@ export const AdminSettingsPage: React.FC = () => {
   const isSuperAdmin = effectiveRole === 'super_admin';
   const canManageEvents = hasPermission('events.manage');
   const canAccessCms = hasAnyCmsPermission(myPermissions);
+  const canContinuity =
+    hasPermission('continuity.backup') ||
+    hasPermission('continuity.recovery') ||
+    hasPermission('continuity.assets');
   const canEditDraft = isSuperAdmin || effectiveRole === 'secretary' || hasPermission('config.edit_draft');
-  const isStaff = isSuperAdmin || effectiveRole === 'secretary' || canEditDraft || canManageEvents || canAccessCms;
+  const isStaff =
+    isSuperAdmin || effectiveRole === 'secretary' || canEditDraft || canManageEvents || canAccessCms || canContinuity;
 
   const [membersSubTab, setMembersSubTab] = useState<'roles_matrix' | 'custody'>('roles_matrix');
   const [workflowSubTab, setWorkflowSubTab] = useState<'designer' | 'policy'>('designer');
   const [eventsSubTab, setEventsSubTab] = useState<'builder' | 'forms' | 'judging' | 'taxonomy'>('builder');
+  const [systemSubTab, setSystemSubTab] = useState<'health' | 'backup' | 'recovery' | 'handover' | 'assets' | 'handbook' | 'audit'>('health');
+  const [handbookTopic, setHandbookTopic] = useState<string | undefined>(undefined);
 
   const currentSection: StudioSection = useMemo(() => {
     const seg = location.pathname.replace(/^\/admin\/?/, '').split('/')[0];
@@ -197,7 +197,27 @@ export const AdminSettingsPage: React.FC = () => {
   const [confirmResetOpen, setConfirmResetOpen] = useState(false);
   const [rollbackTarget, setRollbackTarget] = useState<ConfigurationVersion | null>(null);
   const [pendingNavRoute, setPendingNavRoute] = useState<string | null>(null);
-  const [expandedAuditIds, setExpandedAuditIds] = useState<Record<string, boolean>>({});
+
+  const SECTION_HELP_TOPIC: Record<StudioSection, string> = {
+    overview: 'getting-started',
+    branding: 'getting-started',
+    members: 'roles-permissions',
+    sessions: 'academic-sessions',
+    events: 'events-competitions',
+    workflows: 'tasks-workflows',
+    website: 'website-pages',
+    system: 'backup-recovery',
+  };
+
+  const openContextualHandbook = (topicId: string) => {
+    setHandbookTopic(topicId);
+    setSystemSubTab('handbook');
+    if (localDirty && location.pathname !== '/admin/system') {
+      setPendingNavRoute('/admin/system');
+      return;
+    }
+    navigate('/admin/system');
+  };
 
   useEffect(() => {
     if (!localDirty) {
@@ -377,8 +397,17 @@ export const AdminSettingsPage: React.FC = () => {
           </p>
         </div>
 
-        {/* Distinct Configuration Lifecycle Badges */}
+        {/* Distinct Configuration Lifecycle Badges & Contextual Handbook Link */}
         <div className="flex flex-wrap items-center gap-2 text-xs">
+          <button
+            type="button"
+            onClick={() => openContextualHandbook(SECTION_HELP_TOPIC[currentSection])}
+            className="inline-flex items-center gap-1.5 rounded-full border border-navy-300 bg-white px-3 py-1 font-semibold text-navy-900 hover:bg-beige-100 transition"
+            title="Open built-in Administrator Handbook guide for this Studio section"
+          >
+            <BookOpen className="h-3.5 w-3.5 text-navy-700" />
+            Handbook Guide
+          </button>
           <span className="rounded-full border border-emerald-200 bg-emerald-50 px-3 py-1 font-semibold text-emerald-900">
             Live Settings:{' '}
             {hasPublishedDoc ? `v${publishedConfig.publishedVersionNumber}` : 'Default Baseline'}
@@ -902,150 +931,31 @@ export const AdminSettingsPage: React.FC = () => {
             />
           )}
 
-          {/* SYSTEM & RECOVERY */}
+          {/* SYSTEM & RECOVERY (Stage 2.6 Health, Backup, Recovery, Handover, Assets, Handbook & Audit) */}
           {currentSection === 'system' && (
-            <div className="space-y-6">
-              {/* Institutional Recovery & Invariants Diagnostics */}
-              <div className="portal-card p-6 space-y-4">
-                <div className="flex items-center gap-2">
-                  <Shield className="h-5 w-5 text-navy-800" />
-                  <h2 className="font-serif text-xl font-bold text-navy-900">
-                    System Integrity &amp; Institutional Recovery
-                  </h2>
-                </div>
-                <div className="grid grid-cols-1 md:grid-cols-3 gap-3 text-xs">
-                  <div className="rounded-xl border border-beige-200 bg-beige-50 p-4 space-y-1">
-                    <p className="font-semibold uppercase text-slate-500 text-[10px]">
-                      Bootstrap Custodian Lock
-                    </p>
-                    <p className="font-semibold text-navy-900">
-                      {bootstrapInfo?.bootstrapLocked ? 'Locked Permanently' : 'Pending Claim'}
-                    </p>
-                    <p className="text-slate-600 truncate">
-                      Custodian UID: {bootstrapInfo?.claimedByUid || 'Unclaimed'}
-                    </p>
-                  </div>
-                  <div className="rounded-xl border border-beige-200 bg-beige-50 p-4 space-y-1">
-                    <p className="font-semibold uppercase text-slate-500 text-[10px]">
-                      Active Session Pointer
-                    </p>
-                    <p className="font-semibold text-navy-900">
-                      {activeSessionPointer?.sessionId || activeSession?.id || 'Not Initialized'}
-                    </p>
-                    <p className="text-slate-600">
-                      Rollover Version: #{activeSessionPointer?.rolloverVersion ?? 0}
-                    </p>
-                  </div>
-                  <div className="rounded-xl border border-beige-200 bg-beige-50 p-4 space-y-1">
-                    <p className="font-semibold uppercase text-slate-500 text-[10px]">
-                      Essential Recovery Modules
-                    </p>
-                    <p className="font-semibold text-emerald-800">Always Accessible</p>
-                    <p className="text-slate-600">
-                      Dashboard, Member Directory, and Admin Studio cannot be hidden.
-                    </p>
-                  </div>
-                </div>
-              </div>
-
-              <VersionHistoryTab
-                versions={versions}
-                activeVersionNumber={publishedConfig.publishedVersionNumber}
-                isSuperAdmin={isSuperAdmin}
-                busy={busy}
-                onRollback={async (ver) => {
-                  setRollbackTarget(ver);
-                }}
-              />
-
-              {isSuperAdmin && (
-                <div className="portal-card p-6 space-y-4">
-                  <div className="flex items-center justify-between gap-2">
-                    <div className="flex items-center gap-2">
-                      <FileClock className="h-5 w-5 text-navy-800" />
-                      <h2 className="font-serif text-xl font-bold text-navy-900">
-                        Security &amp; Administrative Activity Log ({auditLogs.length})
-                      </h2>
-                    </div>
-                  </div>
-                  <p className="text-xs text-slate-600">
-                    Immutable chronological record of governance, session archival, credit, and
-                    configuration actions. Expand any entry to inspect raw technical metadata.
-                  </p>
-
-                  <div className="divide-y divide-beige-100">
-                    {auditLogs.map((log) => {
-                      const formatted = formatAuditLogEntry(log);
-                      const isExpanded = Boolean(expandedAuditIds[log.id]);
-                      const toneBadge =
-                        formatted.tone === 'emerald'
-                          ? 'bg-emerald-50 text-emerald-800 border-emerald-200'
-                          : formatted.tone === 'amber'
-                            ? 'bg-amber-50 text-amber-800 border-amber-200'
-                            : formatted.tone === 'rose'
-                              ? 'bg-rose-50 text-rose-800 border-rose-200'
-                              : 'bg-navy-50 text-navy-800 border-navy-200';
-                      return (
-                        <div key={log.id} className="py-3.5 space-y-2 text-xs">
-                          <div className="flex flex-col sm:flex-row sm:items-center justify-between gap-2">
-                            <div className="space-y-1">
-                              <div className="flex flex-wrap items-center gap-2">
-                                <span
-                                  className={`rounded-full border px-2.5 py-0.5 text-[11px] font-semibold ${toneBadge}`}
-                                >
-                                  {formatted.headline}
-                                </span>
-                                <RoleBadge role={log.actorRole} />
-                                <span className="font-mono text-[11px] text-slate-500">
-                                  {new Date(log.createdAt).toLocaleString('en-IN')}
-                                </span>
-                              </div>
-                              <p className="text-slate-700">{formatted.description}</p>
-                            </div>
-
-                            <button
-                              type="button"
-                              onClick={() =>
-                                setExpandedAuditIds((prev) => ({
-                                  ...prev,
-                                  [log.id]: !isExpanded,
-                                }))
-                              }
-                              className="inline-flex items-center gap-1 self-start sm:self-center rounded-lg border border-beige-200 bg-white px-2.5 py-1 text-[11px] font-medium text-navy-800 hover:bg-beige-100 shrink-0"
-                            >
-                              {isExpanded ? (
-                                <ChevronDown className="h-3.5 w-3.5" />
-                              ) : (
-                                <History className="h-3.5 w-3.5" />
-                              )}
-                              {isExpanded ? 'Hide Technical Details' : 'Technical Details'}
-                            </button>
-                          </div>
-
-                          {isExpanded && (
-                            <div className="rounded-xl border border-beige-200 bg-beige-50 p-3 font-mono text-[11px] text-slate-700 overflow-x-auto space-y-1">
-                              <p>
-                                <strong>Event Code:</strong> {log.action} • <strong>Target:</strong>{' '}
-                                {log.targetType}:{log.targetId} • <strong>Actor UID:</strong>{' '}
-                                {log.actorUid}
-                              </p>
-                              <pre className="whitespace-pre-wrap break-all">
-                                {JSON.stringify(log.details, null, 2)}
-                              </pre>
-                            </div>
-                          )}
-                        </div>
-                      );
-                    })}
-                    {auditLogs.length === 0 && (
-                      <p className="py-6 text-center text-xs text-slate-500">
-                        No audit events recorded yet.
-                      </p>
-                    )}
-                  </div>
-                </div>
-              )}
-            </div>
+            <SystemContinuityWorkspace
+              isSuperAdmin={isSuperAdmin}
+              busy={busy}
+              initialSubTab={
+                location.pathname.includes('/audit') || location.pathname.includes('/versions')
+                  ? 'audit'
+                  : systemSubTab
+              }
+              initialHandbookTopic={handbookTopic}
+              onActionStart={() => {
+                setBusy(true);
+                setErr(null);
+                setMsg(null);
+              }}
+              onSuccess={(m) => setMsg(m)}
+              onError={(m) => setErr(m)}
+              onActionEnd={() => setBusy(false)}
+              onNavigateSection={(sec) => {
+                const match = STUDIO_NAV_ITEMS.find((i) => i.id === sec);
+                if (match) guardedNavigate(match.route);
+              }}
+              onRollbackConfigVersion={(ver) => setRollbackTarget(ver)}
+            />
           )}
         </div>
       </div>

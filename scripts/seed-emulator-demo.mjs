@@ -1969,6 +1969,121 @@ async function run() {
     publishedAt: now,
   });
 
+  // =========================================================================
+  // Stage 2.6 — Institutional Continuity Demo Backup, Handover & Asset Register
+  // =========================================================================
+  await db.collection('backup_records').doc('bkp_demo_baseline').set({
+    id: 'bkp_demo_baseline',
+    schemaVersion: 1,
+    format: 'json',
+    categories: [
+      'config_branding',
+      'members_roles',
+      'academic_sessions',
+      'events_competitions',
+      'tasks_workflows',
+      'website_content',
+      'publications_boards',
+      'media_metadata',
+    ],
+    includePrivateContacts: false,
+    includedCollections: ['config_published', 'members', 'academic_sessions', 'website_pages', 'publications'],
+    excludedData: [
+      'Firebase Auth passwords & tokens',
+      'Binary Firebase Storage files (media metadata only)',
+    ],
+    recordCounts: { config_published: 1, members: 4, academic_sessions: 3, website_pages: 7, publications: 2 },
+    totalRecords: 17,
+    checksumSha256: 'e3b0c44298fc1c149afbf4c8996fb92427ae41e4649b934ca495991b7852b855',
+    createdByUid: superAdmin.uid,
+    createdByEmail: superAdmin.email,
+    createdAt: now,
+    notes: 'Synthetic Stage 2.6 baseline backup manifest (demo emulator)',
+  });
+
+  await db.collection('institutional_assets').doc('asset_domain_demo').set({
+    id: 'asset_domain_demo',
+    category: 'domain',
+    name: 'SAMPRITI Primary Institutional Domain (Demo)',
+    identifier: 'sampriti.live',
+    provider: 'Institutional Domain Registrar (Demo)',
+    authorityScope: 'domain_registrar_owner',
+    ownerOrCustodian: 'Office of the Faculty Advisor, SJMCH Puri',
+    contactEmail: 'demo-editorial@sampriti.local',
+    renewalCycle: 'Annual',
+    nextRenewalDate: '2027-06-30',
+    maintenanceUrl: 'https://sampriti.live',
+    maintenanceNotes: 'External domain registrar custody is separate from portal Super Admin access.',
+    createdByUid: superAdmin.uid,
+    updatedByUid: superAdmin.uid,
+    createdAt: now,
+    updatedAt: now,
+  });
+
+  await db.collection('institutional_assets').doc('asset_firebase_demo').set({
+    id: 'asset_firebase_demo',
+    category: 'firebase_project',
+    name: 'SAMPRITI Firebase Project (Demo Reference)',
+    identifier: 'demo-sampriti-local-test',
+    provider: 'Google Firebase (Spark / Emulator)',
+    authorityScope: 'firebase_iam_owner',
+    ownerOrCustodian: 'Institutional Google Cloud Owner',
+    contactEmail: 'demo-editorial@sampriti.local',
+    renewalCycle: 'Spark Free Tier (No Blaze Billing)',
+    maintenanceNotes: 'IAM ownership must be transferred via Google Cloud / Firebase Console separately from app succession.',
+    createdByUid: superAdmin.uid,
+    updatedByUid: superAdmin.uid,
+    createdAt: now,
+    updatedAt: now,
+  });
+
+  await db.collection('handover_records').doc('handover_2026-2027').set({
+    id: 'handover_2026-2027',
+    sessionId: '2026-2027',
+    sessionLabel: 'Academic Session 2026–2027 (Volume 4)',
+    outgoingUid: superAdmin.uid,
+    outgoingEmail: superAdmin.email,
+    incomingUid: secretary.uid,
+    incomingEmail: secretary.email,
+    status: 'in_progress',
+    checklist: [
+      {
+        id: 'backup_verified',
+        category: 'outgoing',
+        label: 'Export & verify latest JSON Society Backup',
+        description: 'Verify JSON backup manifest and SHA-256 checksum prior to term close.',
+        completed: true,
+        completedAt: now,
+        linkedSection: 'system',
+      },
+      {
+        id: 'session_rollover_done',
+        category: 'governance',
+        label: 'Execute Academic Session Rollover (independent of succession)',
+        description: 'Archive closing session and snapshot office bearers.',
+        completed: false,
+        linkedSection: 'sessions',
+      },
+      {
+        id: 'asset_register_reviewed',
+        category: 'technical',
+        label: 'Review Institutional Asset Register & external ownership',
+        description: 'Verify registrar, hosting, Firebase IAM, and Git custody contacts.',
+        completed: true,
+        completedAt: now,
+        linkedSection: 'system',
+      },
+    ],
+    verifiedBackupId: 'bkp_demo_baseline',
+    verifiedBackupAt: now,
+    assetRegisterReviewedAt: now,
+    rolloverCompleted: false,
+    successionCompleted: false,
+    notes: 'Prepared mid-session handover checklist for Volume 4 acceptance demo.',
+    createdAt: now,
+    updatedAt: now,
+  });
+
   console.log('Synthetic emulator data seeded cleanly for demo-sampriti-local-test.');
 }
 

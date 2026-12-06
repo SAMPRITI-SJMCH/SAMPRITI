@@ -1,0 +1,31 @@
+# SAMPRITI Portal Administrator Handbook
+
+> This handbook is also built directly into **Administration Studio → System & Recovery → Admin Handbook** (with contextual **Handbook Guide** links across all Admin Studio tabs).
+
+## Topics Covered (17 Plain-Language Guides)
+1. **Getting Started with Administration Studio:** Navigating left-rail sections; Draft → Preview → Publish workflow for Branding/Taxonomy/Credits vs direct governance sections.
+2. **Member Management & Invite-Only Access:** Issuing lowercase email invitations, approving enrollment requests, Super Admin direct sign-in, and private phone isolation (`members/{uid}/private/*`).
+3. **Dynamic Roles & Granular Permissions:** Designing custom roles with effective access preview; instant privilege revocation upon role archival; keeping `cms.publish` and `continuity.*` restricted unless explicitly delegated.
+4. **Task & Workflow Management:** Creating custom multi-stage workflows; immutable `workflowSnapshot` pinning per task; peer-review rules and self-approval ban.
+5. **Events & Competitions Studio:** Using Quick Setup or 7 starter blueprints; atomic seat capacities, waitlists, schedules, and archive locking.
+6. **Dynamic Registration & Feedback Forms:** Building 12-field no-code forms, immutable `form_versions`, and formula-safe CSV exports.
+7. **Anonymous Judging, Scoring & Official Results:** Blind `Anonymous Entry #...` evaluation, opaque `uploadKey` files, coordinator approval/publication, and post-publish corrections.
+8. **Credit Policies & Leaderboards:** Adjusting task priority credits, Secretary award caps, podium size, and milestone badges while preserving historical ledger transactions.
+9. **Academic Sessions & Historical Archives:** Activating a new academic term cleanly with single-active-session enforcement and read-only archived Volume views.
+10. **Website Visual Page Builder:** 9 reusable page templates, 19 safe structured content blocks, drag/reorder controls, and Desktop/Tablet/Mobile previews.
+11. **Publications & Session Editorial Boards:** Publishing magazines/journal issues with tables of contents; pinning historical editorial boards safely per academic session.
+12. **Central Media Library & Draft Isolation:** Separating `/cms_media/draft/*` from `/cms_media/public/*`, alt text & attribution, optional image compression, and referenced media deletion protection.
+13. **Website Publishing, Preview & 1-Click Rollback:** Reviewing `/website-preview` (Draft vs Published) and executing atomic releases or sequential rollbacks.
+14. **Backup & Non-Destructive Recovery:** Exporting SHA-256 verified JSON/CSV backups, validating backups against manipulation/unsupported schemas, and restoring drafts safely.
+15. **Annual Secretary Succession & Handover:** Coordinating checklists across Backup, Rollover, Two-Step Custody Succession, Website review, and Asset Register sign-off.
+16. **Troubleshooting Common Issues:** Checking Institutional Health Overview, verifying email verification tokens, deployed `firestore.rules`, and emulator-vs-production mode flags.
+17. **Institutional Maintenance & Asset Register:** Documenting domains, hosting, Firebase IDs, Git repo ownership, and renewals strictly without passwords or secrets.
+
+---
+
+## Current Operational Limitations (Honest Scope Summary)
+- **Public Registration Disabled (`publicRegistrationEnabled: false`):** Unauthenticated visitor registration intake from `sampriti.live` stays locked off until Stage 3 + App Check / Blaze Cloud Functions are enabled.
+- **Competition Scoring Finality (Spark Mode):** Coordinator ranking previews run in the browser on Spark; moving weighted tie-breaker computation to Cloud Functions requires Blaze billing later.
+- **Firebase Storage Bucket Dependency:** Live media file uploads depend on Storage bucket provisioning/billing in production; verified `https://` URLs remain available as fallback.
+- **Pending Live Website Integration (`sampriti.live`):** Stage 2.5/2.6 include the isolated `/website-preview` renderer and versioned release contracts; live frontend wiring happens in Stage 3 once `sampriti.live` source code is inspected.
+- **Browser Backup Scope:** Browser JSON exports cover application metadata/documents (not binary Storage objects) and never replace managed server disaster recovery.

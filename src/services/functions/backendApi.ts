@@ -4,6 +4,7 @@ import { getFirebaseClient } from '@/services/firebase/client';
 import { sparkBackendApi } from '@/services/functions/sparkFallback';
 import { stage24Api } from '@/services/functions/stage24Api';
 import { stage25Api } from '@/services/functions/stage25Api';
+import { stage26Api } from '@/services/functions/stage26Api';
 import type {
   AttachmentRef,
   CreditPolicySettings,
@@ -314,12 +315,14 @@ const cloudFunctionsApi = {
 
   ...stage24Api,
   ...stage25Api,
+  ...stage26Api,
 };
 
 const combinedSparkApi = {
   ...sparkBackendApi,
   ...stage24Api,
   ...stage25Api,
+  ...stage26Api,
 };
 
 export const backendApi = USE_CLOUD_FUNCTIONS ? cloudFunctionsApi : combinedSparkApi;

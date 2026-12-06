@@ -159,8 +159,33 @@
 ---
 
 ### Automated vs. Manual Browser Acceptance Status (Track 2 Verification)
-- **Automated Verification Executed:** All `31` unit tests (`authSync.test.ts` + `businessLogic.test.ts`), all `31` emulator Firestore/Storage security rules tests (`firestore.rules.test.ts` + `storage.rules.test.ts`), `tsc --noEmit`, `vite build`, `functions` build, Vite route HTTP `200` checks, and live Emulator Auth + Google credential sign-in verification passed cleanly.
-- **Manual Browser UI Checks Remaining (`DevToolsActivePort` Unavailable):** Automated Chrome DevTools UI clicks could not execute because Chrome remote debugging was not enabled; manually inspect the checklist boxes above in your browser at `http://127.0.0.1:5173/admin/website` and `http://127.0.0.1:5173/website-preview` before approving Track 1 production deployment.
+- **Automated Verification Executed:** All `36` unit tests (`authSync.test.ts` + `businessLogic.test.ts` + `stage26Continuity.test.ts`), all `32` emulator Firestore/Storage security rules tests (`firestore.rules.test.ts` + `storage.rules.test.ts`), `tsc --noEmit`, `vite build`, `functions` build, Vite route HTTP `200` checks, and live Emulator Auth + Google credential sign-in verification passed cleanly.
+- **Manual Browser UI Checks Remaining (`DevToolsActivePort` Unavailable):** Automated Chrome DevTools UI clicks could not execute because Chrome remote debugging was not enabled; manually inspect Stages 2.5 and 2.6 in your browser at `http://127.0.0.1:5173/admin/website`, `http://127.0.0.1:5173/website-preview`, and `http://127.0.0.1:5173/admin/system` before approving any production deployment.
+
+---
+
+## Stage 2.6 Verification — Institutional Continuity, Backup, Recovery, Handover, Assets & Handbook (`Admin Studio -> System & Recovery`)
+
+### 1. Permissions & Continuity Restrictions
+- Confirm `secretary.demo@sampriti.local` does **not** automatically receive `continuity.backup`, `continuity.recovery`, or `continuity.assets`, and unauthorized writes to `backup_records`, `recovery_logs`, `handover_records`, and `institutional_assets` fail at database level.
+
+### 2. Institutional Health Overview (`Health Overview`)
+- Sign in as `superadmin.demo@sampriti.local` (`DemoPassword#2026`) and navigate to `/admin/system`.
+- Verify all 10 verifiable health cards render with distinct **Verified**, **Warning**, and **Deferred** badges (zero fabricated billing/quota telemetry).
+
+### 3. Backup Centre (`Backup Centre`)
+- Select categories and run **Export Verified JSON Backup** and **Export Formula-Safe CSV Tables**.
+- Verify the manifest lists included/excluded data, SHA-256 checksum, metadata-only caveat for `media_assets`, and private contacts exclusion unless explicitly opted in.
+
+### 4. Recovery & Rollback (`Recovery & Rollback`)
+- Upload the exported JSON backup and verify **Checksum: PASS**, schema `v1`, restorable draft targets (`config_drafts`, `website_drafts`, `website_pages`, `workflow_templates`), and protected skipped collections (`system_settings/bootstrap`, `members`, `credit_transactions`, archived sessions/boards).
+- Modify 1 character in a test JSON copy and confirm validation fails with checksum integrity rejection.
+- Click quick-jump buttons to Config Version Rollback, Workflow Rollback, and Website Release Rollback.
+
+### 5. Annual Handover, Asset Register & Built-In Handbook
+- Under **Annual Handover**, review the unified outgoing/incoming/technical/governance checklist linked to independent **Academic Session Rollover** and **Two-Step Custody Succession**.
+- Under **Asset Register**, verify seeded assets (`sampriti.live`, `demo-sampriti-local-test`) distinguish Portal Super Admin from Firebase IAM / Git / Registrar ownership, and confirm entering an API key pattern (`AIza...`) or secret is rejected cleanly.
+- Click **Handbook Guide** in the top Studio header from any section and confirm the 17-topic searchable **Admin Handbook** opens to the relevant topic with accurate system limitation callouts.
 
 
 

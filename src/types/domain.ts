@@ -15,6 +15,9 @@ export type PermissionKey =
   | 'cms.board.manage'
   | 'cms.media.manage'
   | 'cms.publish'
+  | 'continuity.backup'
+  | 'continuity.recovery'
+  | 'continuity.assets'
   | 'website.manage_reserved';
 
 export type RoleDefinitionStatus = 'active' | 'archived';
@@ -1674,5 +1677,199 @@ export interface PublicCompetitionResultProjection {
     teamName?: string;
   }>;
   approvedByUid: string;
+  updatedAt: string;
+}
+
+// ============================================================================
+// STAGE 2.6 — INSTITUTIONAL CONTINUITY, BACKUP, RECOVERY & HANDOVER TYPES
+// ============================================================================
+
+export type BackupCategoryId =
+  | 'config_branding'
+  | 'members_roles'
+  | 'academic_sessions'
+  | 'events_competitions'
+  | 'tasks_workflows'
+  | 'forms_registrations'
+  | 'credits_achievements'
+  | 'website_content'
+  | 'publications_boards'
+  | 'media_metadata';
+
+export type BackupFormat = 'json' | 'csv';
+
+export interface BackupManifest {
+  backupId: string;
+  backupSchemaVersion: number;
+  projectId: string;
+  societyId: string;
+  exportedAt: string;
+  exportedByUid: string;
+  exportedByEmail: string;
+  format: BackupFormat;
+  categories: BackupCategoryId[];
+  includePrivateContacts: boolean;
+  includedCollections: string[];
+  excludedData: string[];
+  recordCounts: Record<string, number>;
+  totalRecords: number;
+  checksumSha256: string;
+  scopeDisclaimer: string;
+}
+
+export interface BackupBundle {
+  manifest: BackupManifest;
+  data: Record<string, Array<Record<string, unknown>>>;
+}
+
+export interface BackupRecord {
+  id: string;
+  schemaVersion: number;
+  format: BackupFormat;
+  categories: BackupCategoryId[];
+  includePrivateContacts: boolean;
+  includedCollections: string[];
+  excludedData: string[];
+  recordCounts: Record<string, number>;
+  totalRecords: number;
+  checksumSha256: string;
+  createdByUid: string;
+  createdByEmail: string;
+  createdAt: string;
+  notes?: string;
+}
+
+export type RecoveryStatus = 'in_progress' | 'completed' | 'failed' | 'aborted';
+
+export interface RecoveryConflict {
+  collection: string;
+  docId: string;
+  reason: string;
+  liveRevision?: string;
+  backupRevision?: string;
+}
+
+export interface RecoveryPreview {
+  valid: boolean;
+  errors: string[];
+  warnings: string[];
+  compatibilityIssues: string[];
+  checksumVerified: boolean;
+  schemaVersion: number;
+  restorableItems: Array<{
+    collection: string;
+    docId: string;
+    label: string;
+    targetMode: 'draft' | 'merge_non_destructive';
+    action: 'create_draft' | 'update_draft';
+  }>;
+  protectedSkippedItems: Array<{
+    collection: string;
+    count: number;
+    reason: string;
+  }>;
+  conflicts: RecoveryConflict[];
+}
+
+export interface RecoveryLogEntry {
+  id: string;
+  backupId: string;
+  backupSchemaVersion: number;
+  backupChecksumSha256: string;
+  status: RecoveryStatus;
+  restoredTargets: string[];
+  skippedTargets: string[];
+  conflictsCount: number;
+  actorUid: string;
+  actorEmail: string;
+  startedAt: string;
+  completedAt?: string;
+  errorMessage?: string;
+}
+
+export type InstitutionalHealthSeverity = 'verified' | 'warning' | 'deferred';
+
+export interface InstitutionalHealthCheck {
+  id: string;
+  label: string;
+  severity: InstitutionalHealthSeverity;
+  summary: string;
+  detail: string;
+  actionSection?: string;
+}
+
+export interface InstitutionalHealthReport {
+  generatedAt: string;
+  runtimeModeLabel: string;
+  checks: InstitutionalHealthCheck[];
+  deferredCapabilities: string[];
+}
+
+export interface HandoverChecklistItem {
+  id: string;
+  category: 'outgoing' | 'incoming' | 'technical' | 'governance';
+  label: string;
+  description: string;
+  completed: boolean;
+  completedAt?: string;
+  completedByUid?: string;
+  linkedSection?: string;
+}
+
+export interface HandoverRecord {
+  id: string;
+  sessionId: string;
+  sessionLabel: string;
+  outgoingUid: string;
+  outgoingEmail: string;
+  incomingUid?: string;
+  incomingEmail?: string;
+  status: 'in_progress' | 'completed';
+  checklist: HandoverChecklistItem[];
+  verifiedBackupId?: string;
+  verifiedBackupAt?: string;
+  assetRegisterReviewedAt?: string;
+  websiteReviewedAt?: string;
+  rolloverCompleted?: boolean;
+  successionCompleted?: boolean;
+  notes?: string;
+  createdAt: string;
+  updatedAt: string;
+  completedAt?: string;
+  completedByUid?: string;
+}
+
+export type InstitutionalAssetCategory =
+  | 'official_email'
+  | 'domain'
+  | 'registrar'
+  | 'hosting'
+  | 'firebase_project'
+  | 'git_repository'
+  | 'media_storage'
+  | 'subscription_renewal'
+  | 'institutional_contact';
+
+export interface InstitutionalAssetRecord {
+  id: string;
+  category: InstitutionalAssetCategory;
+  name: string;
+  identifier: string;
+  provider: string;
+  authorityScope:
+    | 'app_super_admin'
+    | 'firebase_iam_owner'
+    | 'domain_registrar_owner'
+    | 'git_repo_owner'
+    | 'institutional_official';
+  ownerOrCustodian: string;
+  contactEmail?: string;
+  renewalCycle?: string;
+  nextRenewalDate?: string;
+  maintenanceUrl?: string;
+  maintenanceNotes: string;
+  createdByUid: string;
+  updatedByUid: string;
+  createdAt: string;
   updatedAt: string;
 }

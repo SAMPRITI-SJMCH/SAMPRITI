@@ -229,7 +229,12 @@ export async function writeAudit(params: {
   | 'page'
   | 'publication'
   | 'board'
-  | 'media';
+  | 'media'
+  | 'continuity'
+  | 'backup'
+  | 'recovery'
+  | 'handover'
+  | 'asset';
   targetId: string;
   details: Record<string, unknown>;
 }) {

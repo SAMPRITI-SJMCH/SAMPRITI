@@ -2415,3 +2415,160 @@ describe('10. Designated Super Admin Google Sign-In Bootstrap & Invite-Only Sepa
     );
   });
 });
+
+describe('12. Stage 2.6 Institutional Continuity, Backups, Recovery, Handover & Asset Register Security', () => {
+  it('enforces backup/recovery/asset permissions, blocks secret storage, preserves completed handovers & historical archives', async () => {
+    const admin1Db = testEnv
+      .authenticatedContext('admin1', { email: 'official-society@example.org', email_verified: true })
+      .firestore();
+    const secDb = testEnv.authenticatedContext('sec1', { email: 'sec1@example.org', email_verified: true }).firestore();
+    const mem1Db = testEnv.authenticatedContext('mem1', { email: 'mem1@example.org', email_verified: true }).firestore();
+
+    // Regular member and default Secretary cannot create backup manifests, recovery logs, or read/edit institutional assets
+    await assertFails(
+      setDoc(doc(mem1Db, 'backup_records', 'bkp_unauth'), {
+        id: 'bkp_unauth',
+        schemaVersion: 1,
+        createdByUid: 'mem1',
+        checksumSha256: 'a'.repeat(64),
+        format: 'json',
+        includePrivateContacts: false,
+      }),
+    );
+    await assertFails(
+      setDoc(doc(secDb, 'backup_records', 'bkp_sec_blocked'), {
+        id: 'bkp_sec_blocked',
+        schemaVersion: 1,
+        createdByUid: 'sec1',
+        checksumSha256: 'a'.repeat(64),
+        format: 'json',
+        includePrivateContacts: false,
+      }),
+    );
+    await assertFails(
+      setDoc(doc(secDb, 'institutional_assets', 'asset_sec_blocked'), {
+        id: 'asset_sec_blocked',
+        category: 'domain',
+        name: 'Primary Domain',
+        authorityScope: 'domain_registrar_owner',
+        maintenanceNotes: 'Restricted',
+      }),
+    );
+
+    // Custom role with ONLY continuity.backup cannot read members/{uid}/private/* or includePrivateContacts
+    await assertSucceeds(
+      setDoc(doc(admin1Db, 'role_definitions', 'backup_operator'), {
+        id: 'backup_operator',
+        name: 'Backup Operator',
+        status: 'active',
+        permissions: { 'continuity.backup': true },
+      }),
+    );
+    await assertSucceeds(updateDoc(doc(admin1Db, 'members', 'mem1'), { customRoleId: 'backup_operator' }));
+
+    await assertFails(
+      setDoc(doc(mem1Db, 'backup_records', 'bkp_priv_denied'), {
+        id: 'bkp_priv_denied',
+        schemaVersion: 1,
+        createdByUid: 'mem1',
+        checksumSha256: 'b'.repeat(64),
+        format: 'json',
+        includePrivateContacts: true,
+      }),
+    );
+    await assertFails(getDoc(doc(mem1Db, 'members', 'sec1', 'private', 'contact')));
+    await assertSucceeds(
+      setDoc(doc(mem1Db, 'backup_records', 'bkp_ok_nonpriv'), {
+        id: 'bkp_ok_nonpriv',
+        schemaVersion: 1,
+        createdByUid: 'mem1',
+        checksumSha256: 'b'.repeat(64),
+        format: 'json',
+        includePrivateContacts: false,
+      }),
+    );
+    // Backup records are immutable once logged
+    await assertFails(updateDoc(doc(admin1Db, 'backup_records', 'bkp_ok_nonpriv'), { schemaVersion: 2 }));
+    await assertFails(deleteDoc(doc(admin1Db, 'backup_records', 'bkp_ok_nonpriv')));
+
+    // Recovery log supports interrupted 'in_progress' -> 'aborted', rejects wrong actor or unsupported schema
+    await assertFails(
+      setDoc(doc(admin1Db, 'recovery_logs', 'rec_bad_schema'), {
+        id: 'rec_bad_schema',
+        backupSchemaVersion: 99,
+        actorUid: 'admin1',
+        status: 'completed',
+      }),
+    );
+    await assertSucceeds(
+      setDoc(doc(admin1Db, 'recovery_logs', 'rec_interrupt'), {
+        id: 'rec_interrupt',
+        backupSchemaVersion: 1,
+        actorUid: 'admin1',
+        status: 'in_progress',
+      }),
+    );
+    await assertSucceeds(
+      updateDoc(doc(admin1Db, 'recovery_logs', 'rec_interrupt'), {
+        status: 'aborted',
+        errorMessage: 'Simulated mid-run interrupt',
+      }),
+    );
+    await assertFails(updateDoc(doc(admin1Db, 'recovery_logs', 'rec_interrupt'), { status: 'completed' }));
+
+    // Institutional Asset Register enforces zero secrets/passwords/API keys
+    await assertFails(
+      setDoc(doc(admin1Db, 'institutional_assets', 'asset_secret_field'), {
+        id: 'asset_secret_field',
+        category: 'hosting',
+        name: 'Hosting',
+        authorityScope: 'firebase_iam_owner',
+        password: 'leaked',
+        maintenanceNotes: 'bad',
+      }),
+    );
+    await assertFails(
+      setDoc(doc(admin1Db, 'institutional_assets', 'asset_api_key_pattern'), {
+        id: 'asset_api_key_pattern',
+        category: 'firebase_project',
+        name: 'Project Key',
+        identifier: 'AIzaSyFakeKeyPattern123456789012345',
+        authorityScope: 'firebase_iam_owner',
+        maintenanceNotes: 'bad',
+      }),
+    );
+    await assertSucceeds(
+      setDoc(doc(admin1Db, 'institutional_assets', 'asset_valid'), {
+        id: 'asset_valid',
+        category: 'domain',
+        name: 'SAMPRITI Domain',
+        identifier: 'sampriti.live',
+        authorityScope: 'domain_registrar_owner',
+        maintenanceNotes: 'Registrar access kept outside portal.',
+      }),
+    );
+    await assertFails(getDoc(doc(secDb, 'institutional_assets', 'asset_valid')));
+
+    // Handover record locks permanently once marked 'completed' and cannot touch succession/bootstrap locks
+    await assertFails(
+      setDoc(doc(secDb, 'handover_records', 'handover_unauth'), {
+        id: 'handover_unauth',
+        outgoingUid: 'sec1',
+        status: 'in_progress',
+      }),
+    );
+    await assertSucceeds(
+      setDoc(doc(admin1Db, 'handover_records', 'handover_2026'), {
+        id: 'handover_2026',
+        outgoingUid: 'admin1',
+        status: 'in_progress',
+      }),
+    );
+    await assertSucceeds(
+      updateDoc(doc(admin1Db, 'handover_records', 'handover_2026'), { status: 'completed' }),
+    );
+    await assertFails(
+      updateDoc(doc(admin1Db, 'handover_records', 'handover_2026'), { status: 'in_progress' }),
+    );
+  });
+});

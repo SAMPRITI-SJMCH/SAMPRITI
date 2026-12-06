@@ -70,11 +70,15 @@ service cloud.firestore {
         && rData.permissions[perm] == true;
     }
 
+    function isRestrictedBuiltInPerm(perm) {
+      return perm in ['cms.publish', 'continuity.backup', 'continuity.recovery', 'continuity.assets'];
+    }
+
     function memberHasPerm(mData, perm) {
       return mData.status == 'active'
         && (
           mData.role == 'super_admin'
-          || (mData.role == 'secretary' && perm != 'cms.publish')
+          || (mData.role == 'secretary' && !isRestrictedBuiltInPerm(perm))
           || (
             ('customRoleId' in mData)
             && mData.customRoleId is string
@@ -131,7 +135,7 @@ service cloud.firestore {
       return mData.status == 'active'
         && (
           mData.role == 'super_admin'
-          || (mData.role == 'secretary' && (p1 != 'cms.publish' || p2 != 'cms.publish'))
+          || (mData.role == 'secretary' && (!isRestrictedBuiltInPerm(p1) || !isRestrictedBuiltInPerm(p2)))
           || (
             ('customRoleId' in mData)
             && mData.customRoleId is string
@@ -199,6 +203,9 @@ service cloud.firestore {
           || (action in ['cms.board_saved', 'cms.board_published', 'cms.board_archived'] && ('cms.board.manage' in rData.permissions) && rData.permissions['cms.board.manage'] == true)
           || (action in ['cms.media_uploaded', 'cms.media_published', 'cms.media_deleted'] && ('cms.media.manage' in rData.permissions) && rData.permissions['cms.media.manage'] == true)
           || (action in ['cms.release_published', 'cms.release_rolled_back'] && ('cms.publish' in rData.permissions) && rData.permissions['cms.publish'] == true)
+          || (action == 'continuity.backup_exported' && ('continuity.backup' in rData.permissions) && rData.permissions['continuity.backup'] == true)
+          || (action in ['continuity.recovery_executed', 'continuity.recovery_aborted'] && ('continuity.recovery' in rData.permissions) && rData.permissions['continuity.recovery'] == true)
+          || (action in ['continuity.asset_updated', 'continuity.asset_deleted'] && ('continuity.assets' in rData.permissions) && rData.permissions['continuity.assets'] == true)
         );
     }
 
@@ -1846,6 +1853,113 @@ service cloud.firestore {
         && exists(/databases/$(database)/documents/competition_results/$(request.resource.data.sourceResultId))
         && get(/databases/$(database)/documents/competition_results/$(request.resource.data.sourceResultId)).data.status == 'published';
       allow delete: if hasPermission('cms.content.edit') || hasPermission('cms.publish');
+    }
+
+    // =========================================================================
+    // Stage 2.6 — Institutional Continuity, Backups, Recovery, Handover & Assets
+    // =========================================================================
+
+    function hasNoSecretFields(data) {
+      return !data.keys().hasAny([
+        'password',
+        'passwords',
+        'secret',
+        'secrets',
+        'apiKey',
+        'apiSecret',
+        'privateKey',
+        'recoveryCode',
+        'recoveryCodes',
+        'accessToken',
+        'refreshToken',
+        'serviceAccountKey'
+      ]);
+    }
+
+    function textHasNoSecretPattern(val) {
+      return !(val is string)
+        || !val.lower().matches('.*(-----begin .*private key-----|aiza[0-9a-z_\\-]{20,}|password\\s*[:=]|recovery\\s*code\\s*[:=]|secret\\s*key\\s*[:=]).*');
+    }
+
+    // Immutable backup execution manifests (metadata & integrity checksums only)
+    match /backup_records/{backupId} {
+      allow read: if hasAnyPerm2('continuity.backup', 'continuity.recovery');
+      allow create: if hasPermission('continuity.backup')
+        && request.resource.data.id == backupId
+        && request.resource.data.schemaVersion == 1
+        && request.resource.data.createdByUid == request.auth.uid
+        && request.resource.data.checksumSha256 is string
+        && request.resource.data.checksumSha256.size() >= 32
+        && request.resource.data.format in ['json', 'csv']
+        && request.resource.data.includePrivateContacts is bool
+        && (!request.resource.data.includePrivateContacts || isSuperAdmin() || hasPermission('member_directory.manage'))
+        && hasNoSecretFields(request.resource.data);
+      allow update, delete: if false;
+    }
+
+    // Non-destructive recovery logs (supports checkpointing interrupted recovery safely)
+    match /recovery_logs/{logId} {
+      allow read: if hasPermission('continuity.recovery');
+      allow create: if hasPermission('continuity.recovery')
+        && request.resource.data.id == logId
+        && request.resource.data.actorUid == request.auth.uid
+        && request.resource.data.backupSchemaVersion == 1
+        && request.resource.data.status in ['in_progress', 'completed', 'failed', 'aborted'];
+      allow update: if hasPermission('continuity.recovery')
+        && resource.data.status == 'in_progress'
+        && (resource.data.actorUid == request.auth.uid || isSuperAdmin())
+        && request.resource.data.id == logId
+        && request.resource.data.actorUid == resource.data.actorUid
+        && request.resource.data.status in ['completed', 'failed', 'aborted'];
+      allow delete: if false;
+    }
+
+    // Annual Handover Records uniting session rollover, backup verification & succession review
+    match /handover_records/{handoverId} {
+      allow read: if isSuperAdmin() || hasAnyPerm2('continuity.backup', 'continuity.recovery');
+      allow create: if isSuperAdmin()
+        && request.resource.data.id == handoverId
+        && request.resource.data.outgoingUid == request.auth.uid
+        && request.resource.data.status in ['in_progress', 'completed']
+        && hasNoSecretFields(request.resource.data);
+      allow update: if isSuperAdmin()
+        && resource.data.status != 'completed'
+        && request.resource.data.id == handoverId
+        && request.resource.data.status in ['in_progress', 'completed']
+        && hasNoSecretFields(request.resource.data);
+      allow delete: if false;
+    }
+
+    // Restricted non-secret Institutional Asset Register (domains, hosting, Firebase IDs, Git, renewals)
+    match /institutional_assets/{assetId} {
+      allow read: if hasPermission('continuity.assets');
+      allow create, update: if hasPermission('continuity.assets')
+        && request.resource.data.id == assetId
+        && request.resource.data.name is string && request.resource.data.name.size() >= 2
+        && request.resource.data.category in [
+          'official_email',
+          'domain',
+          'registrar',
+          'hosting',
+          'firebase_project',
+          'git_repository',
+          'media_storage',
+          'subscription_renewal',
+          'institutional_contact'
+        ]
+        && request.resource.data.authorityScope in [
+          'app_super_admin',
+          'firebase_iam_owner',
+          'domain_registrar_owner',
+          'git_repo_owner',
+          'institutional_official'
+        ]
+        && hasNoSecretFields(request.resource.data)
+        && hasNoUnsafeMarkup(request.resource.data.name)
+        && hasNoUnsafeMarkup(request.resource.data.maintenanceNotes)
+        && textHasNoSecretPattern(request.resource.data.identifier)
+        && textHasNoSecretPattern(request.resource.data.maintenanceNotes);
+      allow delete: if isSuperAdmin();
     }
   }
 }

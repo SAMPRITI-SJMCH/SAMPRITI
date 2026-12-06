@@ -35,7 +35,10 @@ const AdminStudioRouteGuard: React.FC = () => {
     effectiveRole === 'secretary' ||
     hasPermission('config.edit_draft') ||
     hasPermission('events.manage') ||
-    hasAnyCmsPermission(myPermissions);
+    hasAnyCmsPermission(myPermissions) ||
+    hasPermission('continuity.backup') ||
+    hasPermission('continuity.recovery') ||
+    hasPermission('continuity.assets');
   if (!canAccessStudio) {
     return (
       <AccessDeniedScreen

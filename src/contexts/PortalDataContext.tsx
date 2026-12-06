@@ -58,10 +58,17 @@ import {
   subscribeBootstrapInfo,
   subscribeSuccessionRecord,
 } from '@/services/db/admin.repo';
+import {
+  subscribeBackupRecords,
+  subscribeHandoverRecords,
+  subscribeInstitutionalAssets,
+  subscribeRecoveryLogs,
+} from '@/services/db/continuity.repo';
 import type {
   AcademicSession,
   ActiveSessionPointer,
   AuditLogEntry,
+  BackupRecord,
   BootstrapConfigInfo,
   CompetitionEntry,
   CompetitionResult,
@@ -75,6 +82,8 @@ import type {
   FormDefinition,
   FormResponse,
   FormVersion,
+  HandoverRecord,
+  InstitutionalAssetRecord,
   JudgeScore,
   JudgingRubric,
   MemberInvite,
@@ -82,6 +91,7 @@ import type {
   PermissionKey,
   PortalConfigSettings,
   PortalNotification,
+  RecoveryLogEntry,
   RubricVersion,
   SocietyAnnouncement,
   SocietyEvent,
@@ -150,6 +160,10 @@ interface PortalDataContextValue {
   creditPolicy: CreditPolicySettings;
   portalConfig: PortalConfigSettings;
   unreadNotificationsCount: number;
+  backupRecords: BackupRecord[];
+  recoveryLogs: RecoveryLogEntry[];
+  handoverRecords: HandoverRecord[];
+  institutionalAssets: InstitutionalAssetRecord[];
   dataErrors: string[];
 }
 
@@ -201,6 +215,10 @@ export const PortalDataProvider: React.FC<{ children: React.ReactNode }> = ({ ch
   const [announcements, setAnnouncements] = useState<SocietyAnnouncement[]>([]);
   const [notifications, setNotifications] = useState<PortalNotification[]>([]);
   const [auditLogs, setAuditLogs] = useState<AuditLogEntry[]>([]);
+  const [backupRecords, setBackupRecords] = useState<BackupRecord[]>([]);
+  const [recoveryLogs, setRecoveryLogs] = useState<RecoveryLogEntry[]>([]);
+  const [handoverRecords, setHandoverRecords] = useState<HandoverRecord[]>([]);
+  const [institutionalAssets, setInstitutionalAssets] = useState<InstitutionalAssetRecord[]>([]);
   const [dataErrors, setDataErrors] = useState<string[]>([]);
 
   useEffect(() => {
@@ -300,6 +318,9 @@ export const PortalDataProvider: React.FC<{ children: React.ReactNode }> = ({ ch
   );
   const canManageEvents = Boolean(myPermissions['events.manage']);
   const canAccessCms = useMemo(() => hasAnyCmsPermission(myPermissions), [myPermissions]);
+  const canReadBackups = Boolean(myPermissions['continuity.backup'] || myPermissions['continuity.recovery']);
+  const canReadRecovery = Boolean(myPermissions['continuity.recovery']);
+  const canReadAssets = Boolean(myPermissions['continuity.assets']);
 
   useEffect(() => {
     if (gateState !== 'authenticated' || !identity) {
@@ -326,6 +347,10 @@ export const PortalDataProvider: React.FC<{ children: React.ReactNode }> = ({ ch
       setPublicAnnouncements([]);
       setPublicAchievements([]);
       setPublicResults([]);
+      setBackupRecords([]);
+      setRecoveryLogs([]);
+      setHandoverRecords([]);
+      setInstitutionalAssets([]);
       return;
     }
 
@@ -410,6 +435,26 @@ export const PortalDataProvider: React.FC<{ children: React.ReactNode }> = ({ ch
       unsubs.push(subscribePublishedMediaAssetsOnly(setMediaAssets, () => setMediaAssets([])));
     }
 
+    if (canReadBackups) {
+      unsubs.push(subscribeBackupRecords(setBackupRecords, () => setBackupRecords([])));
+      unsubs.push(subscribeHandoverRecords(setHandoverRecords, () => setHandoverRecords([])));
+    } else {
+      setBackupRecords([]);
+      setHandoverRecords([]);
+    }
+
+    if (canReadRecovery) {
+      unsubs.push(subscribeRecoveryLogs(setRecoveryLogs, () => setRecoveryLogs([])));
+    } else {
+      setRecoveryLogs([]);
+    }
+
+    if (canReadAssets) {
+      unsubs.push(subscribeInstitutionalAssets(setInstitutionalAssets, () => setInstitutionalAssets([])));
+    } else {
+      setInstitutionalAssets([]);
+    }
+
     return () => {
       unsubs.forEach((u) => u());
     };
@@ -422,6 +467,9 @@ export const PortalDataProvider: React.FC<{ children: React.ReactNode }> = ({ ch
     canReadDirectoryAdmin,
     canManageEvents,
     canAccessCms,
+    canReadBackups,
+    canReadRecovery,
+    canReadAssets,
   ]);
 
   const activeSession = useMemo(
@@ -545,6 +593,10 @@ export const PortalDataProvider: React.FC<{ children: React.ReactNode }> = ({ ch
         creditPolicy,
         portalConfig,
         unreadNotificationsCount,
+        backupRecords,
+        recoveryLogs,
+        handoverRecords,
+        institutionalAssets,
         dataErrors,
       }}
     >

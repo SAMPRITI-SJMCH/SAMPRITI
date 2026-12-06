@@ -9,7 +9,12 @@ export interface PermissionCatalogEntry {
   key: PermissionKey;
   label: string;
   description: string;
-  category: 'Members & Governance' | 'Events, Tasks & Credits' | 'Notices & Studio' | 'Website & Publishing (CMS)';
+  category:
+    | 'Members & Governance'
+    | 'Events, Tasks & Credits'
+    | 'Notices & Studio'
+    | 'Website & Publishing (CMS)'
+    | 'Continuity, Backup & Assets';
   implemented: boolean;
   rulesEnforced: string;
 }
@@ -132,6 +137,30 @@ export const PERMISSION_CATALOG: PermissionCatalogEntry[] = [
     implemented: true,
     rulesEnforced: 'firestore.rules (website_published, website_releases)',
   },
+  {
+    key: 'continuity.backup',
+    label: 'Export Institutional Backups',
+    description: 'Export structured JSON and CSV backups of authorized society collections and record backup manifests. Private contacts additionally require member_directory.manage.',
+    category: 'Continuity, Backup & Assets',
+    implemented: true,
+    rulesEnforced: 'firestore.rules (backup_records, private contact scope)',
+  },
+  {
+    key: 'continuity.recovery',
+    label: 'Validate & Restore Draft Configurations',
+    description: 'Validate backup checksums, preview recovery diffs, execute non-destructive draft configuration restores, and view recovery logs.',
+    category: 'Continuity, Backup & Assets',
+    implemented: true,
+    rulesEnforced: 'firestore.rules (recovery_logs, config_drafts, website_drafts)',
+  },
+  {
+    key: 'continuity.assets',
+    label: 'Manage Institutional Asset Register',
+    description: 'View and update non-secret ownership documentation for society emails, domains, hosting, Git repositories, and renewals.',
+    category: 'Continuity, Backup & Assets',
+    implemented: true,
+    rulesEnforced: 'firestore.rules (institutional_assets)',
+  },
 ];
 
 export const RESERVED_FUTURE_PERMISSIONS: ReadonlyArray<{
@@ -158,6 +187,9 @@ export function emptyPermissionMap(): EffectivePermissionMap {
     'cms.board.manage': false,
     'cms.media.manage': false,
     'cms.publish': false,
+    'continuity.backup': false,
+    'continuity.recovery': false,
+    'continuity.assets': false,
     'website.manage_reserved': false,
   };
 }
@@ -179,12 +211,15 @@ export function getBuiltinTierPermissions(role: UserRole): EffectivePermissionMa
       'cms.board.manage': true,
       'cms.media.manage': true,
       'cms.publish': true,
+      'continuity.backup': true,
+      'continuity.recovery': true,
+      'continuity.assets': true,
       'website.manage_reserved': false,
     };
   }
   if (role === 'secretary') {
     // Routine editors can curate website drafts, pages, publications, board & media,
-    // while explicit website release publishing requires Super Admin or cms.publish grant.
+    // while publishing, backups, recovery & institutional asset register require Super Admin or explicit role grants.
     return {
       'member_directory.manage': true,
       'membership.approve': true,
@@ -200,6 +235,9 @@ export function getBuiltinTierPermissions(role: UserRole): EffectivePermissionMa
       'cms.board.manage': true,
       'cms.media.manage': true,
       'cms.publish': false,
+      'continuity.backup': false,
+      'continuity.recovery': false,
+      'continuity.assets': false,
       'website.manage_reserved': false,
     };
   }
