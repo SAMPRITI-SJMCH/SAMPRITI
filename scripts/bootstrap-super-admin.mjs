@@ -20,12 +20,17 @@
  *
  * Security: Never commit service account JSON keys into the repository.
  */
+import { existsSync, readFileSync } from 'node:fs';
 import { createRequire } from 'node:module';
+import os from 'node:os';
+import path from 'node:path';
 
 const require = createRequire(new URL('../functions/package.json', import.meta.url));
 const { initializeApp, applicationDefault, getApps } = require('firebase-admin/app');
 const { getAuth } = require('firebase-admin/auth');
-const { getFirestore } = require('firebase-admin/firestore');
+const { getFirestore: getAdminFirestore } = require('firebase-admin/firestore');
+const { Firestore } = require('@google-cloud/firestore');
+const { GoogleAuth } = require('google-auth-library');
 
 function parseArgs() {
   const args = {};
@@ -180,11 +185,84 @@ if (!args.email && !args.uid) {
 const isEmulator = Boolean(
   process.env.FIRESTORE_EMULATOR_HOST && process.env.FIREBASE_AUTH_EMULATOR_HOST,
 );
-if (getApps().length === 0) {
-  initializeApp(isEmulator ? { projectId } : { credential: applicationDefault(), projectId });
+
+function resolveKeylessCliAccessToken() {
+  if (process.env.FIREBASE_CLI_ACCESS_TOKEN) {
+    return process.env.FIREBASE_CLI_ACCESS_TOKEN.trim();
+  }
+  const cfgPath = path.join(os.homedir(), '.config', 'configstore', 'firebase-tools.json');
+  if (!existsSync(cfgPath)) return '';
+  try {
+    const cfg = JSON.parse(readFileSync(cfgPath, 'utf8'));
+    const expiresAt = Number(cfg?.tokens?.expires_at || 0);
+    if (expiresAt && Date.now() > expiresAt - 60_000) {
+      return '';
+    }
+    return String(cfg?.tokens?.access_token || '').trim();
+  } catch {
+    return '';
+  }
 }
-const auth = getAuth();
-const db = getFirestore();
+
+const hasExplicitJsonKeyOrGcloudAdc = Boolean(
+  process.env.GOOGLE_APPLICATION_CREDENTIALS ||
+    existsSync(path.join(process.env.APPDATA || '', 'gcloud', 'application_default_credentials.json')) ||
+    existsSync(path.join(os.homedir(), '.config', 'gcloud', 'application_default_credentials.json')),
+);
+
+const useCliOauth =
+  !isEmulator &&
+  (args.auth === 'cli-oauth' || (!hasExplicitJsonKeyOrGcloudAdc && Boolean(resolveKeylessCliAccessToken())));
+
+let authModeLabel = 'Application Default Credentials (ADC)';
+let auth;
+let db;
+
+if (isEmulator) {
+  authModeLabel = 'Local Firebase Emulator Suite';
+  if (getApps().length === 0) {
+    initializeApp({ projectId });
+  }
+  auth = getAuth();
+  db = getAdminFirestore();
+} else if (useCliOauth) {
+  const accessToken = resolveKeylessCliAccessToken();
+  if (!accessToken) {
+    console.error(
+      'No valid Firebase CLI OAuth access token found (token missing or near expiry). Run `npx firebase login --reauth` first.',
+    );
+    process.exit(1);
+  }
+  authModeLabel = 'Keyless Firebase CLI OAuth (no service account JSON key)';
+  if (getApps().length === 0) {
+    initializeApp({
+      credential: {
+        getAccessToken: async () => ({ access_token: accessToken, expires_in: 3000 }),
+      },
+      projectId,
+    });
+  }
+  auth = getAuth();
+  const staticClient = {
+    getRequestHeaders: async () => ({ Authorization: `Bearer ${accessToken}` }),
+    getAccessToken: async () => ({ token: accessToken }),
+    authorizeRequest: async (opts) => ({
+      ...opts,
+      headers: { ...(opts?.headers || {}), Authorization: `Bearer ${accessToken}` },
+    }),
+  };
+  db = new Firestore({
+    projectId,
+    auth: new GoogleAuth({ authClient: staticClient }),
+    preferRest: true,
+  });
+} else {
+  if (getApps().length === 0) {
+    initializeApp({ credential: applicationDefault(), projectId });
+  }
+  auth = getAuth();
+  db = getAdminFirestore();
+}
 
 async function run() {
   let user;
@@ -226,17 +304,34 @@ async function run() {
 
   const bootSnapPreview = await bootstrapRef.get();
   if (bootSnapPreview.exists && bootSnapPreview.data()?.bootstrapLocked === true) {
-    if (isRepairClaims && bootSnapPreview.data()?.claimedByUid === user.uid) {
+    if (isRepairClaims) {
+      const bootData = bootSnapPreview.data() || {};
+      const memberSnap = await memberRef.get();
+      const memberData = memberSnap.exists ? memberSnap.data() || {} : {};
+      const isAuthorizedCustodian =
+        bootData.claimedByUid === user.uid &&
+        bootData.superAdminEmail === user.email.trim().toLowerCase() &&
+        memberSnap.exists &&
+        memberData.role === 'super_admin' &&
+        memberData.status === 'active' &&
+        user.emailVerified === true;
+
+      if (!isAuthorizedCustodian) {
+        console.error(
+          `Refusing --repair-claims: UID ${user.uid} is not the active verified bootstrap custodian (claimedByUid=${bootData.claimedByUid || 'unknown'}, memberRole=${memberData.role || 'missing'}, memberStatus=${memberData.status || 'missing'}).`,
+        );
+        process.exit(1);
+      }
       if ((user.customClaims || {}).role === 'super_admin') {
         console.log(`Claims already synced for locked custodian ${user.uid}. Nothing to repair.`);
         return;
       }
       if (isDryRun) {
-        console.log(`DRY RUN: Would repair missing custom claim role='super_admin' for locked custodian ${user.uid}.`);
+        console.log(`DRY RUN: Would repair missing custom claim role='super_admin' for active verified custodian ${user.uid}.`);
         return;
       }
       await auth.setCustomUserClaims(user.uid, { ...(user.customClaims || {}), role: 'super_admin' });
-      console.log(`Repaired custom claim role='super_admin' for locked custodian ${user.uid}.`);
+      console.log(`Repaired custom claim role='super_admin' for active verified custodian ${user.uid}.`);
       return;
     }
     console.error(
@@ -258,6 +353,7 @@ async function run() {
   const publishedConfig = buildBaselinePublishedConfig({ uid: user.uid, displayName, now });
 
   console.log('--- Atomic Bootstrap Preflight Verified ---');
+  console.log(`Auth Mode     : ${authModeLabel}`);
   console.log(`Project ID    : ${projectId}`);
   console.log(`Auth UID      : ${user.uid}`);
   console.log(`Verified Email: ${user.email}`);
