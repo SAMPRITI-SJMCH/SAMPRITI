@@ -454,7 +454,7 @@ export const sparkBackendApi = {
       const designation = String(
         (matchedInvite?.designation && String(matchedInvite.designation)) ||
         (initialRole === 'super_admin'
-          ? 'Super Admin / Chief Editor'
+          ? 'Secretary / Super Admin'
           : initialRole === 'secretary'
             ? 'Society Secretary'
             : 'Editorial Member'),

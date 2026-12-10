@@ -212,13 +212,18 @@ export const MemberProfilePage: React.FC = () => {
                 />
               </div>
               <div>
-                <label className="text-xs font-semibold uppercase text-navy-800">Designation</label>
+                <label className="text-xs font-semibold uppercase text-navy-800">
+                  Institutional Designation (Display Only)
+                </label>
                 <input
                   required
                   value={designation}
                   onChange={(e) => setDesignation(e.target.value)}
                   className="input-field mt-1"
                 />
+                <p className="mt-1 text-[10px] text-slate-500">
+                  Display title only — separate from database security authority ({member.role.replace('_', ' ')}).
+                </p>
               </div>
               <div>
                 <label className="text-xs font-semibold uppercase text-navy-800">

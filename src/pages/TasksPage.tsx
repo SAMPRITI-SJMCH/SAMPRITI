@@ -1265,7 +1265,7 @@ export const TasksPage: React.FC = () => {
         <div className="fixed inset-0 z-50 flex items-center justify-center bg-navy-950/60 p-4">
           <form
             onSubmit={handleSubmitWork}
-            className="portal-card max-w-lg w-full p-6 sm:p-8 shadow-2xl space-y-4"
+            className="portal-card max-w-lg w-full max-h-[90vh] overflow-y-auto p-6 sm:p-8 shadow-2xl space-y-4"
           >
             <div className="flex items-center justify-between">
               <h2 className="font-serif text-2xl font-bold text-navy-900">Submit Completed Work</h2>

@@ -1,4 +1,4 @@
-import React, { useMemo, useState } from 'react';
+import React, { useEffect, useMemo, useRef, useState } from 'react';
 import {
   AlertTriangle,
   Archive,
@@ -90,8 +90,18 @@ export const WorkflowDesignerTab: React.FC<WorkflowDesignerTabProps> = ({
   const [draftDef, setDraftDef] = useState<WorkflowTemplateDefinition>(() =>
     structuredClone(workflowTemplates[0]?.draft || initialPreset.definition),
   );
+  const [baselineSnapshot, setBaselineSnapshot] = useState<string>(() =>
+    JSON.stringify({
+      id: workflowTemplates[0]?.id || 'custom_workflow',
+      draft: workflowTemplates[0]?.draft || initialPreset.definition,
+    }),
+  );
   const [changeSummary, setChangeSummary] = useState('');
   const [previewOpen, setPreviewOpen] = useState(false);
+
+  const builderCardRef = useRef<HTMLDivElement>(null);
+  const builderHeadingRef = useRef<HTMLHeadingElement>(null);
+  const previewCardRef = useRef<HTMLDivElement>(null);
 
   const [newStageLabel, setNewStageLabel] = useState('');
   const [newStageKind, setNewStageKind] = useState<WorkflowStageKind>('review');
@@ -103,6 +113,43 @@ export const WorkflowDesignerTab: React.FC<WorkflowDesignerTabProps> = ({
   const [confirmPublishOpen, setConfirmPublishOpen] = useState(false);
   const [archiveTarget, setArchiveTarget] = useState<WorkflowTemplate | null>(null);
   const [rollbackTarget, setRollbackTarget] = useState<WorkflowVersion | null>(null);
+  const [pendingSwitchAction, setPendingSwitchAction] = useState<{ label: string; run: () => void } | null>(null);
+
+  const isDirty = useMemo(
+    () => JSON.stringify({ id: selectedId, draft: draftDef }) !== baselineSnapshot,
+    [selectedId, draftDef, baselineSnapshot],
+  );
+
+  const focusBuilder = () => {
+    requestAnimationFrame(() => {
+      builderCardRef.current?.scrollIntoView({ behavior: 'smooth', block: 'start' });
+      builderHeadingRef.current?.focus({ preventScroll: true });
+    });
+  };
+
+  // Sync initial selection automatically once Firestore templates hydrate cleanly
+  useEffect(() => {
+    if (workflowTemplates.length === 0 || isDirty) return;
+    const existsInDb = workflowTemplates.some((t) => t.id === selectedId);
+    if (!existsInDb && selectedId === 'custom_workflow') {
+      const first = workflowTemplates[0];
+      const nextDraft = structuredClone(first.draft);
+      setSelectedId(first.id);
+      setDraftDef(nextDraft);
+      setBaselineSnapshot(JSON.stringify({ id: first.id, draft: nextDraft }));
+    }
+  }, [workflowTemplates, selectedId, isDirty]);
+
+  // Warn before closing tab/reloading browser with unsaved workflow edits
+  useEffect(() => {
+    if (!isDirty) return;
+    const handler = (e: BeforeUnloadEvent) => {
+      e.preventDefault();
+      e.returnValue = '';
+    };
+    window.addEventListener('beforeunload', handler);
+    return () => window.removeEventListener('beforeunload', handler);
+  }, [isDirty]);
 
   const validation = useMemo(() => validateWorkflowDefinition(draftDef), [draftDef]);
 
@@ -116,30 +163,56 @@ export const WorkflowDesignerTab: React.FC<WorkflowDesignerTabProps> = ({
     [workflowVersions, selectedId],
   );
 
-  const loadTemplate = (tpl: WorkflowTemplate, duplicate = false) => {
-    if (duplicate) {
-      const dupId = `${tpl.id}_copy`;
-      setSelectedId(dupId);
-      setDraftDef({
-        ...structuredClone(tpl.draft),
-        name: `${tpl.draft.name} (Copy)`,
-      });
-    } else {
-      setSelectedId(tpl.id);
-      setDraftDef(structuredClone(tpl.draft));
-    }
+  const applyTemplateSelection = (nextId: string, nextDef: WorkflowTemplateDefinition, dirtyOnLoad = false) => {
+    const cloned = structuredClone(nextDef);
+    setSelectedId(nextId);
+    setDraftDef(cloned);
+    setBaselineSnapshot(
+      dirtyOnLoad ? '__unsaved_new_template__' : JSON.stringify({ id: nextId, draft: cloned }),
+    );
     setPreviewOpen(false);
+    setNewTrFrom('');
+    setNewTrTo('');
+    setNewTrLabel('');
+    focusBuilder();
+  };
+
+  const runProtectedSwitch = (label: string, action: () => void) => {
+    if (isDirty) {
+      setPendingSwitchAction({ label, run: action });
+      return;
+    }
+    action();
+  };
+
+  const loadTemplate = (tpl: WorkflowTemplate, duplicate = false) => {
+    const nextId = duplicate ? `${tpl.id}_copy` : tpl.id;
+    const nextDef = duplicate
+      ? { ...structuredClone(tpl.draft), name: `${tpl.draft.name} (Copy)` }
+      : structuredClone(tpl.draft);
+    runProtectedSwitch(
+      duplicate ? `duplicate "${tpl.name}"` : `open "${tpl.name}"`,
+      () => applyTemplateSelection(nextId, nextDef, duplicate),
+    );
   };
 
   const handleLoadBuiltins = async () => {
     onActionStart();
     try {
       const res = await backendApi.initializeDefaultWorkflowTemplates();
+      const preset = BUILTIN_WORKFLOW_TEMPLATES[0];
+      if (!isDirty && preset) {
+        const cloned = structuredClone(preset.definition);
+        setSelectedId(preset.id);
+        setDraftDef(cloned);
+        setBaselineSnapshot(JSON.stringify({ id: preset.id, draft: cloned }));
+      }
       onSuccess(
         res.seededCount > 0
           ? `Loaded ${res.seededCount} standard society workflow templates ready for task assignment and customization.`
           : 'All built-in workflow templates are already initialized.',
       );
+      focusBuilder();
     } catch (err) {
       onError(err instanceof Error ? err.message : 'Unable to initialize default templates.');
     } finally {
@@ -218,6 +291,7 @@ export const WorkflowDesignerTab: React.FC<WorkflowDesignerTabProps> = ({
         definition: draftDef,
       });
       setSelectedId(res.templateId);
+      setBaselineSnapshot(JSON.stringify({ id: res.templateId, draft: draftDef }));
       onSuccess(`Saved workflow draft for "${draftDef.name}". Preview visually or Publish when ready.`);
     } catch (err) {
       onError(err instanceof Error ? err.message : 'Unable to save workflow draft.');
@@ -236,6 +310,7 @@ export const WorkflowDesignerTab: React.FC<WorkflowDesignerTabProps> = ({
       });
       setConfirmPublishOpen(false);
       setChangeSummary('');
+      setBaselineSnapshot(JSON.stringify({ id: selectedId, draft: draftDef }));
       onSuccess(
         `Published immutable workflow v${res.versionNumber} (${res.versionId}). Previously assigned tasks remain pinned to their original snapshots.`,
       );
@@ -287,13 +362,18 @@ export const WorkflowDesignerTab: React.FC<WorkflowDesignerTabProps> = ({
               type="button"
               onClick={() => {
                 const newSlug = `workflow_${Date.now().toString().slice(-4)}`;
-                setSelectedId(newSlug);
-                setDraftDef({
-                  ...structuredClone(BUILTIN_WORKFLOW_TEMPLATES[0].definition),
-                  name: 'New Society Workflow',
-                  description: 'Custom multi-stage editorial or operational workflow.',
-                  category: 'Operations',
-                });
+                runProtectedSwitch('create a new workflow template', () =>
+                  applyTemplateSelection(
+                    newSlug,
+                    {
+                      ...structuredClone(BUILTIN_WORKFLOW_TEMPLATES[0].definition),
+                      name: 'New Society Workflow',
+                      description: 'Custom multi-stage editorial or operational workflow.',
+                      category: 'Operations',
+                    },
+                    true,
+                  ),
+                );
               }}
               className="btn-secondary py-1.5 px-3 text-xs"
             >
@@ -309,21 +389,34 @@ export const WorkflowDesignerTab: React.FC<WorkflowDesignerTabProps> = ({
             return (
               <div
                 key={tpl.id}
+                aria-current={active ? 'true' : undefined}
                 className={`rounded-xl border p-3.5 space-y-2 transition ${active
-                  ? 'border-navy-800 bg-navy-50/60 shadow-sm'
+                  ? 'border-navy-900 bg-navy-50/90 ring-2 ring-navy-900 shadow-md'
                   : 'border-beige-200 bg-beige-50/60 hover:bg-beige-100/70'
                   }`}
               >
                 <div className="flex items-start justify-between gap-2">
-                  <div>
-                    <p className="font-semibold text-navy-900">{tpl.name}</p>
+                  <div className="min-w-0">
+                    <div className="flex flex-wrap items-center gap-1.5">
+                      <p className="font-semibold text-navy-900 truncate">{tpl.name}</p>
+                      {active && (
+                        <span className="rounded-full bg-navy-900 px-2 py-0.5 text-[9px] font-bold uppercase tracking-wider text-white">
+                          Active in Builder
+                        </span>
+                      )}
+                      {active && isDirty && (
+                        <span className="rounded-full bg-amber-100 border border-amber-300 px-2 py-0.5 text-[9px] font-bold uppercase text-amber-900">
+                          Unsaved
+                        </span>
+                      )}
+                    </div>
                     <p className="text-[11px] text-slate-500">
                       {tpl.category} •{' '}
                       {tpl.latestVersionNumber > 0 ? `v${tpl.latestVersionNumber}` : 'Draft'}
                     </p>
                   </div>
                   <span
-                    className={`rounded-full px-2 py-0.5 text-[10px] font-bold uppercase ${tpl.status === 'published'
+                    className={`rounded-full px-2 py-0.5 text-[10px] font-bold uppercase shrink-0 ${tpl.status === 'published'
                       ? 'bg-emerald-100 text-emerald-800'
                       : tpl.status === 'archived'
                         ? 'bg-slate-200 text-slate-700'
@@ -338,9 +431,9 @@ export const WorkflowDesignerTab: React.FC<WorkflowDesignerTabProps> = ({
                   <button
                     type="button"
                     onClick={() => loadTemplate(tpl, false)}
-                    className="btn-secondary py-1 px-2 text-[11px]"
+                    className={active ? 'btn-primary py-1 px-2.5 text-[11px]' : 'btn-secondary py-1 px-2 text-[11px]'}
                   >
-                    Open Designer
+                    {active ? 'Focus Builder' : 'Open Designer'}
                   </button>
                   {isSuperAdmin && (
                     <button
@@ -375,12 +468,23 @@ export const WorkflowDesignerTab: React.FC<WorkflowDesignerTabProps> = ({
         </div>
       </div>
 
-      <div className="portal-card p-6 space-y-5">
+      <div ref={builderCardRef} className="portal-card p-6 space-y-5 scroll-mt-24">
         <div className="flex flex-col lg:flex-row lg:items-center justify-between gap-3 border-b border-beige-200 pb-4">
           <div>
-            <h3 className="font-serif text-xl font-bold text-navy-900">
-              Workflow Builder — {draftDef.name || selectedId}
-            </h3>
+            <div className="flex flex-wrap items-center gap-2">
+              <h3
+                ref={builderHeadingRef}
+                tabIndex={-1}
+                className="font-serif text-xl font-bold text-navy-900 focus:outline-none"
+              >
+                Workflow Builder — {draftDef.name || selectedId}
+              </h3>
+              {isDirty && (
+                <span className="rounded-full border border-amber-300 bg-amber-100 px-2.5 py-0.5 text-[10px] font-bold uppercase text-amber-900">
+                  Unsaved Draft Changes
+                </span>
+              )}
+            </div>
             <p className="text-xs text-slate-500">
               Template Key: <span className="font-mono">{selectedId}</span>
               {currentTemplateObj?.status === 'archived' && (
@@ -393,7 +497,17 @@ export const WorkflowDesignerTab: React.FC<WorkflowDesignerTabProps> = ({
           <div className="flex flex-wrap items-center gap-2">
             <button
               type="button"
-              onClick={() => setPreviewOpen((p) => !p)}
+              onClick={() =>
+                setPreviewOpen((p) => {
+                  const next = !p;
+                  if (next) {
+                    requestAnimationFrame(() =>
+                      previewCardRef.current?.scrollIntoView({ behavior: 'smooth', block: 'nearest' }),
+                    );
+                  }
+                  return next;
+                })
+              }
               className="btn-secondary text-xs"
             >
               {previewOpen ? <EyeOff className="h-3.5 w-3.5" /> : <Eye className="h-3.5 w-3.5" />}
@@ -454,7 +568,7 @@ export const WorkflowDesignerTab: React.FC<WorkflowDesignerTabProps> = ({
         )}
 
         {previewOpen && (
-          <div className="rounded-2xl border border-navy-200 bg-beige-50/70 p-4 space-y-3 text-xs">
+          <div ref={previewCardRef} className="rounded-2xl border border-navy-200 bg-beige-50/70 p-4 space-y-3 text-xs">
             <p className="font-serif text-base font-bold text-navy-900">
               Visual Stage Flow Preview
             </p>
@@ -969,6 +1083,21 @@ export const WorkflowDesignerTab: React.FC<WorkflowDesignerTabProps> = ({
           } finally {
             onActionEnd();
           }
+        }}
+      />
+
+      <ConfirmActionModal
+        open={Boolean(pendingSwitchAction)}
+        title="Discard Unsaved Workflow Changes?"
+        description={`You have unsaved edits to "${draftDef.name || selectedId}". Save your draft first, or discard those edits to ${pendingSwitchAction?.label || 'continue'}.`}
+        confirmLabel="Discard Changes & Continue"
+        cancelLabel="Keep Editing"
+        tone="amber"
+        onCancel={() => setPendingSwitchAction(null)}
+        onConfirm={() => {
+          const action = pendingSwitchAction?.run;
+          setPendingSwitchAction(null);
+          action?.();
         }}
       />
 

@@ -1,9 +1,11 @@
 import React, { useEffect, useMemo, useState } from 'react';
 import { Link, useLocation, useNavigate } from 'react-router-dom';
 import {
+  AlertTriangle,
   ArrowLeft,
   BookOpen,
   CalendarClock,
+  CheckCircle2,
   ChevronRight,
   Eye,
   EyeOff,
@@ -18,7 +20,9 @@ import {
   Sliders,
   Tags,
   Users,
+  X,
 } from 'lucide-react';
+import { STORAGE_UPLOADS_ENABLED, USE_CLOUD_FUNCTIONS } from '@/config/firebase.config';
 import { useAuth } from '@/contexts/AuthContext';
 import { useConfiguration } from '@/contexts/ConfigurationContext';
 import { usePortalData } from '@/contexts/PortalDataContext';
@@ -590,13 +594,41 @@ export const AdminSettingsPage: React.FC = () => {
           )}
 
           {err && (
-            <div className="rounded-xl border border-rose-200 bg-rose-50 p-3 text-xs text-rose-800">
-              {err}
+            <div
+              role="alert"
+              className="sticky top-20 z-20 flex items-start justify-between gap-3 rounded-xl border border-rose-300 bg-rose-50 px-4 py-3 text-xs text-rose-900 shadow-md"
+            >
+              <span className="flex items-start gap-2 font-medium">
+                <AlertTriangle className="h-4 w-4 shrink-0 mt-0.5 text-rose-700" />
+                <span>{err}</span>
+              </span>
+              <button
+                type="button"
+                onClick={() => setErr(null)}
+                aria-label="Dismiss error notice"
+                className="rounded-lg p-1 text-rose-700 hover:bg-rose-100 shrink-0"
+              >
+                <X className="h-3.5 w-3.5" />
+              </button>
             </div>
           )}
           {msg && (
-            <div className="rounded-xl border border-emerald-200 bg-emerald-50 p-3 text-xs text-emerald-800">
-              {msg}
+            <div
+              role="status"
+              className="sticky top-20 z-20 flex items-start justify-between gap-3 rounded-xl border border-emerald-300 bg-emerald-50 px-4 py-3 text-xs text-emerald-900 shadow-md"
+            >
+              <span className="flex items-start gap-2 font-medium">
+                <CheckCircle2 className="h-4 w-4 shrink-0 mt-0.5 text-emerald-700" />
+                <span>{msg}</span>
+              </span>
+              <button
+                type="button"
+                onClick={() => setMsg(null)}
+                aria-label="Dismiss status notice"
+                className="rounded-lg p-1 text-emerald-700 hover:bg-emerald-100 shrink-0"
+              >
+                <X className="h-3.5 w-3.5" />
+              </button>
             </div>
           )}
 
@@ -678,6 +710,51 @@ export const AdminSettingsPage: React.FC = () => {
                       <ChevronRight className="h-4 w-4 text-slate-400 shrink-0" />
                     </button>
                   ))}
+                </div>
+              </div>
+
+              <div className="portal-card p-6 space-y-4">
+                <div className="flex flex-wrap items-center justify-between gap-2">
+                  <div>
+                    <h2 className="font-serif text-lg font-bold text-navy-900">
+                      Feature Availability &amp; Spark Boundary Overview
+                    </h2>
+                    <p className="text-xs text-slate-600">
+                      Clear separation between immediately available Spark capabilities, database-restricted operations, and future Stage 3 integrations.
+                    </p>
+                  </div>
+                  <span className="rounded-full border border-beige-300 bg-beige-100 px-3 py-1 text-[11px] font-semibold text-navy-900">
+                    {USE_CLOUD_FUNCTIONS ? 'Blaze Cloud Functions Active' : 'Spark Rules-Enforced Mode ($0/mo)'}
+                  </span>
+                </div>
+                <div className="grid grid-cols-1 md:grid-cols-3 gap-3 text-xs">
+                  <div className="rounded-xl border border-emerald-200 bg-emerald-50/70 p-4 space-y-1.5">
+                    <p className="font-bold uppercase tracking-wider text-[10px] text-emerald-900">
+                      Available Now
+                    </p>
+                    <p className="text-slate-700 leading-relaxed">
+                      Roles &amp; permissions, multi-stage workflows, academic sessions, forms, participant registration, draft competition previews, CMS pages/publications/boards, JSON/CSV backups &amp; static website snapshots.
+                    </p>
+                  </div>
+                  <div className="rounded-xl border border-amber-200 bg-amber-50/70 p-4 space-y-1.5">
+                    <p className="font-bold uppercase tracking-wider text-[10px] text-amber-900">
+                      Restricted on Current Spark Mode
+                    </p>
+                    <p className="text-slate-700 leading-relaxed">
+                      {STORAGE_UPLOADS_ENABLED
+                        ? 'Storage uploads enabled in active runtime; '
+                        : 'Binary Storage file uploads disabled (use curated https:// URLs or /cms-assets/ paths); '}
+                      official competition result publishing &amp; competition credit minting require trusted Cloud Functions; unauthenticated public registration stays locked disabled.
+                    </p>
+                  </div>
+                  <div className="rounded-xl border border-navy-200 bg-navy-50/70 p-4 space-y-1.5">
+                    <p className="font-bold uppercase tracking-wider text-[10px] text-navy-900">
+                      Future Stage 3 Integration
+                    </p>
+                    <p className="text-slate-700 leading-relaxed">
+                      Direct CMS-to-<code>sampriti.live</code> connector awaits original website source inspection. Your original website remains preserved and untouched.
+                    </p>
+                  </div>
                 </div>
               </div>
             </div>

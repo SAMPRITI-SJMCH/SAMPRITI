@@ -216,6 +216,41 @@ export const WebsiteStudioWorkspace: React.FC<WebsiteStudioWorkspaceProps> = ({
             </div>
           </div>
 
+          <div className="portal-card p-5 space-y-3 text-xs border-l-4 border-l-navy-900">
+            <div className="flex flex-wrap items-center justify-between gap-2">
+              <h3 className="font-serif text-base font-bold text-navy-900 flex items-center gap-1.5">
+                <Globe className="h-4 w-4 text-navy-800" />
+                Website Integration Status (<code>sampriti.live</code>)
+              </h3>
+              <span className="rounded-full border border-amber-300 bg-amber-100 px-2.5 py-0.5 text-[10px] font-bold uppercase text-amber-900">
+                Pending Stage 3 Integration
+              </span>
+            </div>
+            <div className="grid gap-3 sm:grid-cols-3">
+              <div className="rounded-xl border border-beige-200 bg-beige-50/70 p-3 space-y-1">
+                <p className="text-[10px] font-bold uppercase text-slate-500">Original Public Website</p>
+                <p className="font-semibold text-navy-900"><code>sampriti.live</code> — Preserved</p>
+                <p className="text-[11px] text-slate-600">
+                  Existing website and DNS apex remain untouched until its repository source is inspected in Stage 3.
+                </p>
+              </div>
+              <div className="rounded-xl border border-beige-200 bg-beige-50/70 p-3 space-y-1">
+                <p className="text-[10px] font-bold uppercase text-slate-500">Standalone CMS Portal</p>
+                <p className="font-semibold text-emerald-800"><code>portal.sampriti.live</code> — Independent</p>
+                <p className="text-[11px] text-slate-600">
+                  Authoring, pages, publications, editorial board, SEO &amp; isolated previews run independently on Spark.
+                </p>
+              </div>
+              <div className="rounded-xl border border-beige-200 bg-beige-50/70 p-3 space-y-1">
+                <p className="text-[10px] font-bold uppercase text-slate-500">Live Site Connector</p>
+                <p className="font-semibold text-amber-900">CMS Sync Pending</p>
+                <p className="text-[11px] text-slate-600">
+                  Preview changes safely via <strong>Open Full Website Preview</strong> or export an offline snapshot via System &amp; Recovery.
+                </p>
+              </div>
+            </div>
+          </div>
+
           <div className="portal-card p-5 space-y-3 text-xs">
             <h3 className="font-serif text-base font-bold text-navy-900 flex items-center gap-1.5">
               <ShieldCheck className="h-4 w-4 text-emerald-700" />

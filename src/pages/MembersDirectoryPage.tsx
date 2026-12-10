@@ -393,7 +393,9 @@ export const MembersDirectoryPage: React.FC = () => {
             </div>
 
             <div>
-              <label className="text-xs font-semibold uppercase text-navy-800">Designation</label>
+              <label className="text-xs font-semibold uppercase text-navy-800">
+                Institutional Designation (Display Title)
+              </label>
               <input
                 required
                 list="sampriti-designations"
@@ -421,7 +423,9 @@ export const MembersDirectoryPage: React.FC = () => {
             </div>
 
             <div>
-              <label className="text-xs font-semibold uppercase text-navy-800">Role</label>
+              <label className="text-xs font-semibold uppercase text-navy-800">
+                Security Authority Tier
+              </label>
               <select
                 value={role}
                 onChange={(e) => setRole(e.target.value as UserRole)}

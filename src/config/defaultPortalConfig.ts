@@ -58,7 +58,7 @@ export const DEFAULT_PUBLISHED_CONFIG: PublishedPortalConfiguration = {
       'Proofreading Lead',
       'Design & Layout Lead',
       'Society Secretary',
-      'Super Admin / Chief Editor',
+      'Secretary / Super Admin',
     ],
   },
   rolesAndPermissions: {

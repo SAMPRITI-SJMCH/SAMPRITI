@@ -459,7 +459,7 @@ export const RolePermissionDesigner: React.FC<RolePermissionDesignerProps> = ({
                 checked={syncDesignation}
                 onChange={(e) => setSyncDesignation(e.target.checked)}
               />
-              Update member&apos;s designation if the custom role specifies one
+              Update member&apos;s institutional display designation if specified (display title only — security authority is governed solely by custom role permissions and tier)
             </label>
             {isSuperAdmin && (
               <button type="submit" disabled={busy} className="btn-primary w-full text-xs">

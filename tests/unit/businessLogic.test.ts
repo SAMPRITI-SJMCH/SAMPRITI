@@ -774,4 +774,9 @@ describe('Stage 2.5 Website CMS Permissions, Validation & Safe Projections', () 
     );
     expect(urls).toEqual(['https://sampriti.live/', 'https://sampriti.live/publications']);
   });
+
+  it('uses Secretary / Super Admin in default designations and omits Faculty Advisor / Super Admin', () => {
+    expect(DEFAULT_PUBLISHED_CONFIG.taxonomy.defaultDesignations).toContain('Secretary / Super Admin');
+    expect(DEFAULT_PUBLISHED_CONFIG.taxonomy.defaultDesignations).not.toContain('Faculty Advisor / Super Admin');
+  });
 });

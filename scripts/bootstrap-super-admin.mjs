@@ -128,7 +128,7 @@ function buildBaselinePublishedConfig({ uid, displayName, now }) {
         'Proofreading Lead',
         'Design & Layout Lead',
         'Society Secretary',
-        'Super Admin / Chief Editor',
+        'Secretary / Super Admin',
       ],
     },
     rolesAndPermissions: {
@@ -349,7 +349,7 @@ async function run() {
 
   const now = new Date().toISOString();
   const displayName = args.name || user.displayName || user.email.split('@')[0];
-  const designation = args.designation || 'Faculty Advisor / Super Admin';
+  const designation = args.designation || 'Secretary / Super Admin';
   const publishedConfig = buildBaselinePublishedConfig({ uid: user.uid, displayName, now });
 
   console.log('--- Atomic Bootstrap Preflight Verified ---');

@@ -1,4 +1,4 @@
-import React, { useState } from 'react';
+import React, { useEffect, useState } from 'react';
 import { NavLink, useNavigate } from 'react-router-dom';
 import {
   Award,
@@ -67,6 +67,15 @@ export const PortalShell: React.FC<{ children: React.ReactNode }> = ({ children 
   const [verifyMsg, setVerifyMsg] = useState<string | null>(null);
   const navigate = useNavigate();
 
+  useEffect(() => {
+    if (!mobileOpen) return;
+    const handleEsc = (e: KeyboardEvent) => {
+      if (e.key === 'Escape') setMobileOpen(false);
+    };
+    window.addEventListener('keydown', handleEsc);
+    return () => window.removeEventListener('keydown', handleEsc);
+  }, [mobileOpen]);
+
   const visibleNav = [...config.navigation.items]
     .sort((a, b) => a.sortOrder - b.sortOrder)
     .filter((item) => {
@@ -85,7 +94,7 @@ export const PortalShell: React.FC<{ children: React.ReactNode }> = ({ children 
 
   const SidebarContent = () => (
     <div
-      className="flex h-full flex-col text-beige-100"
+      className="flex h-full flex-col overflow-hidden text-beige-100"
       style={{ backgroundColor: config.branding.theme.primaryColor || '#102542' }}
     >
       {/* Masthead */}
@@ -145,7 +154,7 @@ export const PortalShell: React.FC<{ children: React.ReactNode }> = ({ children 
       </div>
 
       {/* Navigation */}
-      <nav className="flex-1 overflow-y-auto px-3 py-4 space-y-1">
+      <nav aria-label="Primary portal navigation" className="flex-1 min-h-0 overflow-y-auto overscroll-contain px-3 py-4 space-y-1">
         {visibleNav.map((item) => (
           <NavLink
             key={item.to}
@@ -182,15 +191,23 @@ export const PortalShell: React.FC<{ children: React.ReactNode }> = ({ children 
           />
           <div className="min-w-0 flex-1">
             <p className="truncate text-sm font-semibold text-white">{profile?.name}</p>
-            <p className="truncate text-xs text-navy-200">{profile?.designation}</p>
+            <p
+              title={`Institutional Designation (display title): ${profile?.designation || 'Unassigned'}`}
+              className="truncate text-xs text-navy-200"
+            >
+              {profile?.designation}
+            </p>
           </div>
         </div>
         <div className="mt-3 flex items-center justify-between gap-2">
-          <RoleBadge role={effectiveRole} />
+          <div className="flex items-center gap-1.5 min-w-0">
+            <span className="text-[10px] uppercase tracking-wider text-beige-300/80 shrink-0">Access</span>
+            <RoleBadge role={effectiveRole} />
+          </div>
           <button
             type="button"
             onClick={() => void signOut()}
-            className="inline-flex items-center gap-1.5 rounded-lg px-2.5 py-1.5 text-xs font-medium text-beige-200 hover:bg-navy-800 hover:text-white"
+            className="inline-flex items-center gap-1.5 rounded-lg px-2.5 py-1.5 text-xs font-medium text-beige-200 hover:bg-navy-800 hover:text-white shrink-0"
           >
             <LogOut className="h-3.5 w-3.5" />
             Sign Out

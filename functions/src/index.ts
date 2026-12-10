@@ -148,7 +148,7 @@ export const syncSelfMemberProfile = onCall(async (request) => {
     const designation =
       (matchedInvite?.designation && String(matchedInvite.designation)) ||
       (initialRole === 'super_admin'
-        ? 'Super Admin / Chief Editor'
+        ? 'Secretary / Super Admin'
         : initialRole === 'secretary'
           ? 'Society Secretary'
           : 'Editorial Member');

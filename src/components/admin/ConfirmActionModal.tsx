@@ -1,4 +1,4 @@
-import React from 'react';
+import React, { useEffect } from 'react';
 import { AlertTriangle, CheckCircle2, X } from 'lucide-react';
 
 interface ConfirmActionModalProps {
@@ -26,6 +26,15 @@ export const ConfirmActionModal: React.FC<ConfirmActionModalProps> = ({
   onCancel,
   children,
 }) => {
+  useEffect(() => {
+    if (!open || busy) return;
+    const onKeyDown = (e: KeyboardEvent) => {
+      if (e.key === 'Escape') onCancel();
+    };
+    window.addEventListener('keydown', onKeyDown);
+    return () => window.removeEventListener('keydown', onKeyDown);
+  }, [open, busy, onCancel]);
+
   if (!open) return null;
 
   const badgeTone =
@@ -49,7 +58,7 @@ export const ConfirmActionModal: React.FC<ConfirmActionModalProps> = ({
       aria-modal="true"
       aria-labelledby="confirm-modal-title"
     >
-      <div className="w-full max-w-md rounded-2xl border border-beige-200 bg-white p-6 shadow-2xl space-y-4">
+      <div className="w-full max-w-md max-h-[90vh] overflow-y-auto rounded-2xl border border-beige-200 bg-white p-6 shadow-2xl space-y-4">
         <div className="flex items-start justify-between gap-3">
           <div className="flex items-start gap-3">
             <span className={`mt-0.5 rounded-xl p-2 shrink-0 ${badgeTone}`}>
