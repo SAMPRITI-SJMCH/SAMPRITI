@@ -1181,6 +1181,15 @@ export const stage25Api = {
     const resSnap = await getDoc(doc(db, COLLECTIONS.COMPETITION_RESULTS, payload.resultId));
     if (!resSnap.exists()) throw new Error('Competition result not found.');
     const res = resSnap.data() as CompetitionResult;
+    if (
+      res.status !== 'published' ||
+      res.verificationMode !== 'server_verified' ||
+      res.authorityVerified !== true
+    ) {
+      throw new Error(
+        'Only backend-verified official competition results (verificationMode == "server_verified") can be projected to public_results.',
+      );
+    }
     const projection = buildPublicResultProjection({ result: res, actorUid: user.uid });
     await setDoc(doc(db, COLLECTIONS.PUBLIC_RESULTS, projection.id), projection);
     await writeAudit({

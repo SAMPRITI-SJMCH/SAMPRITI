@@ -20,10 +20,10 @@ export const INSTITUTIONAL_EXPORT_SCHEMA_VERSION = 1;
 export const PORTAL_PROVENANCE_REF = {
   portalSubdomain: 'portal.sampriti.live',
   originalWebsiteDomain: 'sampriti.live',
-  gitCheckpointTag: 'pre-standalone-portal-deployment',
+  gitCheckpointTag: 'pre-standalone-portal-deployment-final',
   baselineCommit:
     (import.meta.env.VITE_GIT_COMMIT_SHA || '').trim() ||
-    'pre-standalone-portal-deployment (parent d32bb85)',
+    'pre-standalone-portal-deployment-final (parent c9272b3)',
 } as const;
 
 export const PORTAL_DEPENDENCY_MANIFEST: Record<string, string> = {

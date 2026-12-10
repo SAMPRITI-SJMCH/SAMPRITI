@@ -16,6 +16,7 @@ import {
   Unlock,
   Users,
 } from 'lucide-react';
+import { USE_CLOUD_FUNCTIONS } from '@/config/firebase.config';
 import { backendApi } from '@/services/functions/backendApi';
 import { STARTER_JUDGING_RUBRICS, buildJudgingRubricDefinition } from '@/config/competitionEngine';
 import type {
@@ -512,16 +513,24 @@ export const JudgingResultsStudioTab: React.FC<JudgingResultsStudioTabProps> = (
                     {res.status !== 'published' && (
                       <button
                         type="button"
-                        disabled={busy}
+                        disabled={busy || !USE_CLOUD_FUNCTIONS}
+                        title={
+                          USE_CLOUD_FUNCTIONS
+                            ? 'Publish verified official competition results'
+                            : 'Database-restricted on Spark: official result publication requires Blaze Cloud Functions server verification'
+                        }
                         onClick={() =>
                           void runAction(async () => {
                             await backendApi.approveAndPublishCompetitionResult({ resultId: res.id, action: 'publish' });
                             return 'Published competition results to participants.';
                           })
                         }
-                        className="inline-flex items-center gap-1 rounded-lg bg-navy-900 px-3 py-1 text-[11px] font-semibold text-white"
+                        className={`inline-flex items-center gap-1 rounded-lg px-3 py-1 text-[11px] font-semibold text-white ${
+                          USE_CLOUD_FUNCTIONS ? 'bg-navy-900' : 'bg-slate-400 cursor-not-allowed'
+                        }`}
                       >
-                        <Rocket className="h-3 w-3" /> Publish Results
+                        <Rocket className="h-3 w-3" />{' '}
+                        {USE_CLOUD_FUNCTIONS ? 'Publish Results' : 'Publish Restricted (Blaze Required)'}
                       </button>
                     )}
                     {res.status === 'published' && (

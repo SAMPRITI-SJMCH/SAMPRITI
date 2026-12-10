@@ -1,0 +1,11 @@
+rules_version = '2';
+service cloud.firestore {
+  match /databases/{database}/documents {
+    // SAMPRITI Emergency Security Lockdown Ruleset
+    // Deploy during incident response or authorization regression instead of restoring
+    // historical rulesets. Blocks all client SDK reads/writes while preserving Admin SDK access.
+    match /{document=**} {
+      allow read, write: if false;
+    }
+  }
+}

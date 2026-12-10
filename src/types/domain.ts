@@ -1217,6 +1217,8 @@ export interface CompetitionResult {
   roundName?: string;
   scope: 'round' | 'overall';
   status: 'draft' | 'approved' | 'published';
+  verificationMode?: 'spark_client_preview' | 'server_verified';
+  authorityVerified?: boolean;
   rows: CompetitionRankingRow[];
   winnerEntryIds: string[];
   runnerUpEntryIds: string[];

@@ -1,129 +1,101 @@
 # SAMPRITI Standalone Portal Release Checklist (`portal.sampriti.live`)
 
-**Release Candidate Checkpoint:** Git tag `pre-standalone-portal-deployment` *(parent `d32bb85` / `pre-stage-3`)*  
-**Target Firebase Project:** `union-management-system-e455e` (Spark `$0/month` mode)  
-**Target Standalone Host:** `https://portal.sampriti.live` *(temporary Firebase preview URL: `https://union-management-system-e455e.web.app`)*  
-**Preserved Original Website:** `https://sampriti.live` *(retained completely untouched)*  
-**Current Execution State:** **STOPPED FOR EXPLICIT APPROVAL** — Zero production deployments, zero Firestore/Auth production writes, zero Blaze billing activation, zero IAM modifications, and zero DNS changes have been executed.
+**Baseline Checkpoints:** Preserved `c9272b3` (`pre-standalone-portal-deployment`) → Final Release Candidate Tag `pre-standalone-portal-deployment-final`  
+**Target Firebase Project:** `union-management-system-e455e` (Project Number `560916674912`, Spark `$0/month`)  
+**Target Standalone Host:** `https://portal.sampriti.live` *(default Hosting URL: `https://union-management-system-e455e.web.app`)*  
+**Preserved Original Website Project:** `sampriti-d6fcf` (Project Number `713815957205`, Hosting `https://sampriti-d6fcf.web.app`, DNS `sampriti.live A 199.36.158.100`)  
+**Current Execution State:** **STOPPED FOR EXPLICIT APPROVAL** — Zero production deployments, zero production Firestore/Auth writes, zero Blaze billing activation, zero IAM changes, and zero DNS changes have been executed.
 
 ---
 
-## 1. Verified Production Baseline & Institutional Ownership (`union-management-system-e455e`)
+## 1. Empirical Production & Pre-Deployment Verification Summary
 
-Every item below was verified via read-only inspection prior to release preparation:
+All project-level facts below were verified via read-only CLI and Google Cloud / Firebase REST inspection:
 
-| Area | Verified Production State | Release Readiness Status |
+| Requirement | Verified Status | Evidence & Enforcement Mechanism |
 | :--- | :--- | :--- |
-| **Firebase Project & Hosting** | Project `union-management-system-e455e`, Hosting site `https://union-management-system-e455e.web.app` active on Spark. `sampriti.live` is **not** bound to this Hosting site. | Ready (pending Hosting deploy approval) |
-| **Firestore `(default)` Database** | Native `(default)` database currently contains **0 collections and 0 documents**. | Clean slate for one-time custodian bootstrap |
-| **Firestore Security Rules** | Live deployed `cloud.firestore` ruleset (`rulesets/3aa02f24-ba94-4597-bb11-37810df3e75c`, updated `2026-12-05T14:50:47Z`) is an outdated **232-line** baseline lacking Stage 2.1–2.6, RBAC, workflow, CMS, continuity, and `export_manifests` rules. | **Blocker until `firestore.rules` + `firestore.indexes.json` deploy** |
-| **Firebase Auth & Google Super Admin** | `1` Auth account present: UID `vyQyD9FUAYQlQ6psNkatF1BPR7o2` (`provider: google.com`, `emailVerified: true`, `customAttributes: null`). | Verified UID; requires one-time custodian bootstrap + custom domain Auth allowlist |
-| **Firebase Storage & Billing** | `firebasestorage.googleapis.com` API returns `403 PERMISSION_DENIED` (API disabled / no bucket provisioned); `firebase.storage` rules release returns `404 NOT_FOUND`. | **Binary Storage uploads disabled in production build (`STORAGE_UPLOADS_ENABLED = false`)** |
-| **Institutional Control Planes** | Four distinct authorities must be tracked in Admin Studio → Asset Register after launch: (1) Portal Super Admin UID `vyQyD9FUAYQlQ6psNkatF1BPR7o2`, (2) Firebase/GCP Project IAM Owner (currently Firebase CLI authenticates with institutional account), (3) `sampriti.live` Domain Registrar, (4) Git Repository Owner. | Confirm IAM Owner permissions match institutional custody |
+| **1. Unverified Official Results & Credits Lock** | **Enforced in `firestore.rules` + UI** | `competition_results` client writes are restricted to `draft` / `approved` with `verificationMode == 'spark_client_preview'` and `authorityVerified != true`. Clients cannot write `status: 'published'` or spoof `server_verified`. `competitionAwardConsistent(txData)` (`credit_transactions` `type == 'competition_award'`) and `public_results` both require `status == 'published'`, `verificationMode == 'server_verified'`, and `authorityVerified == true` (writable only via trusted Admin SDK / Blaze Functions). |
+| **2. Atomic Super Admin Bootstrap** | **Implemented & Emulator-Verified** | `scripts/bootstrap-super-admin.mjs` commits all required baseline documents in **one atomic `db.runTransaction(...)`**: `members/{uid}`, `system_settings/bootstrap` (`bootstrapLocked: true`), `portal_config`, `credit_policy`, `academic_sessions/session_2026_2027`, `system_settings/active_session`, `config_published/sampriti`, `config_drafts/sampriti`, `config_versions/sampriti_v1`, and `audit_logs`, followed by `auth.setCustomUserClaims(...)` (`--repair-claims` safely restores missing claims on locked custodian retries without unlocking bootstrap). |
+| **3. Emergency Lockdown Security Rules** | **Implemented & Compiler-Tested** | [firestore.emergency.rules](file:///d:/union/firestore.emergency.rules) (`allow read, write: if false;` on `/{document=**}`) replaces reverting to the stale 232-line historical ruleset during incidents, blocking all client reads/writes while preserving Admin SDK access. Verified via Firestore Rules Emulator compiler tests. |
+| **4. Hosting Rollback, SPA Rewrites & OAuth** | **Verified Read-Only** | `firebase.json` configures SPA rewrite `source: "**" -> destination: "/index.html"` and cache headers. `firebase-tools@15.37.0` has no `hosting:rollback` command; verified CLI rollback is **`firebase hosting:clone <siteId>@<versionId> <siteId>:live`** (or Console → Hosting → Release History → Rollback after 2+ releases). Identity Toolkit config confirms `google.com` OAuth enabled (`enabled: true`, `clientIdSet: true`), `allowDuplicateEmails: false` (single account per verified email), and `authorizedDomains` containing `localhost`, `union-management-system-e455e.firebaseapp.com`, `union-management-system-e455e.web.app`, and **`portal.sampriti.live`**. |
+| **5. Institutional IAM Ownership** | **Verified Read-Only** | Cloud Resource Manager `getIamPolicy` confirms **`roles/owner`** on `union-management-system-e455e` is held by the institutional society Firebase CLI account alongside standard Firebase service agents (`service-560916674912@*`, `firebase-adminsdk-fbsvc@...`), with zero unauthorized external owners. *(Note: `firebase.iam.owner` personal vs institutional recovery backup should still be recorded in Admin Studio → Asset Register after login.)* |
+| **6. Spark Plan, Storage, Functions & Billing** | **Verified Read-Only & Guarded** | Cloud Billing API returns `billingEnabled: false`, `billingAccountName: ""` (strictly Spark `$0/month`). Cloud Functions API returns `403` disabled (zero Functions deployed). `firebasestorage.googleapis.com` returns `403` disabled. Client bundle uses `.env.local` flags `VITE_USE_EMULATORS=false`, `VITE_USE_CLOUD_FUNCTIONS=false`, `VITE_ENABLE_STORAGE_UPLOADS` unset (`STORAGE_UPLOADS_ENABLED = false`), disabling binary uploads cleanly. |
+| **7. Independent Hosting & `sampriti.live` Isolation** | **Verified Read-Only** | `union-management-system-e455e` (`#560916674912`) hosts independent site `https://union-management-system-e455e.web.app` (`0` releases currently) and is completely isolated from `sampriti-d6fcf` (`#713815957205`, `https://sampriti-d6fcf.web.app`). Public DNS confirms `sampriti.live` resolves `A 199.36.158.100` (`ns1hwy.name.com`–`ns4ksy.name.com`) while `portal.sampriti.live` currently has no DNS records. |
+| **8. Emulator Isolation & Source Provenance** | **Verified in `dist/` Bundle** | `PORTAL_PROVENANCE_REF.gitCheckpointTag` matches `'pre-standalone-portal-deployment-final'`. Production Vite bundle (`dist/assets/*.js`) verified with `0` hits for `superadmin.demo@sampriti.local`, `DemoPassword#2026`, `demo-sampriti-local-test`, and `127.0.0.1:9099`. |
 
 ---
 
-## 2. Emulator Isolation & Production Bundle Verification
-
-- **Local Production Env (`.env.local`):** Verified non-secret flags `VITE_USE_EMULATORS=false`, `VITE_USE_CLOUD_FUNCTIONS=false`, `VITE_FIREBASE_PROJECT_ID=union-management-system-e455e`, `VITE_BASE_PATH=/`, and `VITE_ENABLE_STORAGE_UPLOADS` unset (`false`).
-- **Source Provenance (`src/config/exportEngine.ts`):** `PORTAL_PROVENANCE_REF.gitCheckpointTag` is updated to `'pre-standalone-portal-deployment'` so all institutional export manifests tie cleanly to this release candidate.
-- **Seed & Quick-Login Guardrails:**
-  - `EMULATOR_QUICK_ACCOUNTS` quick-login buttons and emulator host warnings in `src/components/auth/LoginPage.tsx` and `src/components/auth/AccessStates.tsx` render **only** when `USE_FIREBASE_EMULATORS === true`.
-  - `src/services/firebase/client.ts` connects Auth/Firestore/Storage/Functions emulators **only** inside `if (USE_FIREBASE_EMULATORS && !emulatorsConnected)`.
-  - `scripts/seed-emulator-demo.mjs` hardcodes project `demo-sampriti-local-test` and exits immediately with code `1` unless `FIREBASE_AUTH_EMULATOR_HOST` and `FIRESTORE_EMULATOR_HOST` point to `127.0.0.1`.
-  - `vite.config.ts` disables public sourcemaps (`sourcemap: false`) and outputs clean production assets to `dist/`.
-  - `.gitignore` excludes `.env*` (except `.env.example`), `.firebaserc`, `functions/.env`, `*.serviceAccountKey*.json`, `firebase-debug*.log`, `.firebase/`, and `dist/`.
-
----
-
-## 3. Disabled & Restricted Capabilities on Spark (`$0/month`)
-
-To uphold **AGENTS.md** and prevent silent failures or weakened security:
+## 2. Database & Spark Capability Boundaries
 
 1. **Firebase Storage Binary Uploads (`STORAGE_UPLOADS_ENABLED = false` in production):**
-   - `src/config/firebase.config.ts` exports `STORAGE_UPLOADS_ENABLED = USE_FIREBASE_EMULATORS || import.meta.env.VITE_ENABLE_STORAGE_UPLOADS === 'true'`.
-   - `src/services/storage/storage.service.ts` and `src/services/functions/stage25Api.ts` throw an explicit error before attempting `uploadBytes` / `getBlob` if `!STORAGE_UPLOADS_ENABLED`.
-   - File upload inputs in **Media Library** (`WebsiteMediaLibraryPanel.tsx`), **Branding Logo** (`BrandingNavigationTab.tsx`), **Profile Avatar** (`MemberProfilePage.tsx`), **Tasks Brief/Submission Attachments** (`TasksPage.tsx`), and **Competition Entries** (`EventParticipationSection.tsx`) are cleanly disabled or restricted in production Spark builds.
-   - **Working Spark Alternative:** Media Library curated `https://` URLs and relative Firebase Hosting static paths (`/cms-assets/...`) remain fully enabled.
-2. **Unauthenticated Public Event Registration (`publicRegistrationEnabled: false`):**
-   - Locked `false` across `stage25Api.ts`, `stage26Api.ts`, `websiteTemplates.ts`, `WebsitePublicFeedsPanel.tsx`, and `firestore.rules`. External public registration remains disabled until Cloud Functions + App Check abuse protection are approved.
-3. **Authoritative Backend-Verified Operations Deferred to Blaze:**
-   - Client-side competition ranking calculations (`stage24Api.ts`) are explicitly labeled **Spark client previews** until approved and published (`competition_results.status == 'published'`).
-   - Strict server-enforced registration race locks, server-side rubric score aggregation, automated Media binary zipping, Git source archive zipping (Modes 1, 3, and full Mode 6), and server push notifications require Blaze Cloud Functions / trusted CI infrastructure.
+   - Blocked in [storage.service.ts](file:///d:/union/src/services/storage/storage.service.ts) and [stage25Api.ts](file:///d:/union/src/services/functions/stage25Api.ts); file upload inputs are disabled in Media Library, Branding Logo, Member Profile Avatar, Tasks, and Competition Entries. Curated `https://` URLs and Hosting `/cms-assets/...` paths remain active.
+2. **Official Competition Results & Credit Awards (`verificationMode != 'server_verified'`):**
+   - Blocked at the Firestore Rules level (`firestore.rules`): coordinators can calculate/approve `draft` or `approved` `spark_client_preview` sheets internally, but cannot promote them to `published`, mint `competition_award` credits, or push them into `public_results` without trusted server verification (`Blaze Cloud Functions`).
+3. **Unauthenticated Public Event Registration (`publicRegistrationEnabled: false`):**
+   - Locked `false` in `websiteEngine.ts`, `stage25Api.ts`, `stage26Api.ts`, and `firestore.rules` pending App Check + Blaze Cloud Functions.
 
 ---
 
-## 4. Safe One-Time Google Super Admin Initialization Procedure
+## 3. Safe Atomic Super Admin Initialization Procedure
 
-**Target Auth Account:** Verified Google account UID `vyQyD9FUAYQlQ6psNkatF1BPR7o2` (no email hardcoded in tracked source; verify `<verified-google-email>` matches `vyQyD9FUAYQlQ6psNkatF1BPR7o2` via dry run).
+**Target Verified Google Auth User:** UID `vyQyD9FUAYQlQ6psNkatF1BPR7o2` (`provider: google.com`, `emailVerified: true`).
 
-`scripts/bootstrap-super-admin.mjs` now enforces:
-- Resolves `firebase-admin` reliably from `functions/package.json` (`createRequire`).
-- Verifies `user.emailVerified === true` and optional `--uid` + `--email` cross-match.
-- **Permanent Lock & Custody Guard:** Refuses execution if `system_settings/bootstrap.bootstrapLocked === true` **or** if any active `members` doc with `role == 'super_admin'` and `status == 'active'` already exists—preserving future Secretary two-step succession and preventing accidental overwrites.
-- Creates (non-destructively via `.create()` / existence check) `members/vyQyD9FUAYQlQ6psNkatF1BPR7o2` (`role: 'super_admin'`, `status: 'active'`), `system_settings/bootstrap` (`bootstrapLocked: true`), `system_settings/portal_config`, `system_settings/credit_policy`, `academic_sessions/session_2026_2027`, `system_settings/active_session`, and an initial `audit_logs` record, plus sets Auth custom claim `{ role: 'super_admin' }`.
-
-**Proposed Commands (Run ONLY After Rules Deploy & Explicit Owner Authorization):**
 ```powershell
-# Step A — Preflight verification (read-only dry run; requires short-lived local Application Default Credentials)
+# Step A — Read-only preflight verification (requires short-lived local ADC key; never commit keys)
 node scripts/bootstrap-super-admin.mjs --project=union-management-system-e455e --uid=vyQyD9FUAYQlQ6psNkatF1BPR7o2 --email=<verified-google-email> --dry-run
 
-# Step B — Execute one-time custodian initialization (writes lock permanently)
+# Step B — Single atomic Firestore transaction + Auth custom claims sync
 node scripts/bootstrap-super-admin.mjs --project=union-management-system-e455e --uid=vyQyD9FUAYQlQ6psNkatF1BPR7o2 --email=<verified-google-email>
+
+# Step C (only if interrupted after transaction commit before custom claims completed)
+node scripts/bootstrap-super-admin.mjs --project=union-management-system-e455e --uid=vyQyD9FUAYQlQ6psNkatF1BPR7o2 --email=<verified-google-email> --repair-claims
 ```
-*(Delete or revoke any temporary Service Account JSON key immediately after Step B completes; never place keys inside `d:\union`.)*
+*(Revoke and delete any temporary ADC Service Account key immediately after bootstrap completes.)*
 
 ---
 
-## 5. Exact Proposed Deployment Sequence (Awaiting Approval)
+## 4. Exact Proposed Deployment Sequence (Awaiting Explicit Approval)
 
-**Do NOT run any command below until explicit deployment authorization is given:**
+**Do NOT run until owner approval is granted:**
 
-1. **Pre-Flight Local Checks (Clean Production Environment):**
-   - Confirm `.env.local` has `VITE_USE_EMULATORS=false`, `VITE_USE_CLOUD_FUNCTIONS=false`, `VITE_FIREBASE_PROJECT_ID=union-management-system-e455e`, `VITE_BASE_PATH=/`, and `VITE_ENABLE_STORAGE_UPLOADS` unset or `false`.
-   - Confirm Firebase Console → Authentication → Settings:
-     - **Authorized domains:** Add `portal.sampriti.live` (keep `union-management-system-e455e.web.app` and `union-management-system-e455e.firebaseapp.com`).
-     - **User account linking:** Verify **Link accounts that use the same email** is enabled.
-     - **Google provider:** Confirm Google Sign-In is enabled with Web SDK configuration matching `.env.local`.
-2. **Deploy Firestore Security Rules & Composite Indexes ONLY:**
+1. **Verify Local Production Env:** Confirm `.env.local` sets `VITE_FIREBASE_PROJECT_ID=union-management-system-e455e`, `VITE_BASE_PATH=/`, `VITE_USE_CLOUD_FUNCTIONS=false`, `VITE_USE_EMULATORS=false`, and `VITE_ENABLE_STORAGE_UPLOADS` unset/`false`.
+2. **Deploy Production Rules & Indexes Only:**
    ```powershell
    firebase deploy --only firestore --project union-management-system-e455e
    ```
-   *(Do **not** deploy `storage` unless Storage bucket & billing policy are explicitly enabled; do **not** deploy `functions` on Spark.)*
-3. **Run One-Time Google Super Admin Bootstrap (Section 4):**
-   - Run Step A (`--dry-run`), verify UID `vyQyD9FUAYQlQ6psNkatF1BPR7o2` and verified Google email match, then run Step B once.
-4. **Build Production Release Candidate & Deploy Hosting:**
+   *(Do **not** deploy `storage` or `functions` on Spark.)*
+3. **Run Atomic Custodian Bootstrap (Section 3):** Run `--dry-run` first, then commit once against `vyQyD9FUAYQlQ6psNkatF1BPR7o2`.
+4. **Build & Deploy Independent Hosting Target:**
    ```powershell
    npm run build
    firebase deploy --only hosting --project union-management-system-e455e
    ```
-5. **Pre-DNS Smoke Verification (`https://union-management-system-e455e.web.app`):**
-   - Sign in with Google UID `vyQyD9FUAYQlQ6psNkatF1BPR7o2`. Confirm direct entry into the portal **Dashboard** (never `PendingApprovalScreen`).
-   - Confirm `system_settings/bootstrap.bootstrapLocked === true` and confirm Guest/Invite-Only enrollment rejects uninvited accounts.
-   - Verify disabled Storage notice renders gracefully and System & Recovery → Asset Register + Backup Centre work cleanly.
-6. **Subdomain-Only DNS Cutover (`portal.sampriti.live`):**
-   - In Firebase Console → Hosting → **Add custom domain** → enter `portal.sampriti.live`.
-   - Add **only** the subdomain `TXT` ownership verification record and `A` (or `CNAME`) record specified by Firebase for host `portal` at the DNS registrar.
-   - **Preservation Check:** Leave root `@` (`sampriti.live`), `www`, `MX`, `SPF`, and any existing website records completely untouched.
-7. **Post-Cutover Sign-Off (`https://portal.sampriti.live`):**
-   - Repeat Google Sign-In on `https://portal.sampriti.live`, populate **Admin Studio → System & Recovery → Institutional Asset Register**, execute an initial JSON backup manifest, and confirm original `https://sampriti.live` loads identically.
+5. **Pre-DNS Smoke Verification on `https://union-management-system-e455e.web.app`:**
+   - Sign in with Google UID `vyQyD9FUAYQlQ6psNkatF1BPR7o2`; confirm direct entry into the Dashboard (and confirm SPA deep-link refresh e.g. `/admin` resolves cleanly).
+   - Confirm `system_settings/bootstrap.bootstrapLocked === true` and `config_published/sampriti` exists.
+   - Verify unauthenticated / uninvited users hit `PendingApprovalScreen` and cannot enroll as Super Admin.
+6. **Subdomain-Only DNS Configuration (`portal.sampriti.live` at Name.com):**
+   - In Firebase Console (`union-management-system-e455e`) → Hosting → **Add custom domain** → `portal.sampriti.live`.
+   - At Name.com DNS (`ns1hwy.name.com`–`ns4ksy.name.com`), add **only** the verification `TXT` record and subdomain `portal` `A`/`CNAME` records provided by Firebase Hosting.
+   - **Mandatory Preservation:** Leave apex `@` (`sampriti.live` → `199.36.158.100`), `www`, `MX`, and existing site records completely untouched.
 
 ---
 
-## 6. Rollback Procedures
+## 5. Verified Rollback & Incident Response Procedures
 
-| Failure Mode | Immediate Rollback Action | Impact on `sampriti.live` |
+| Incident Scenario | Supported Rollback / Lockdown Command | Impact on `sampriti.live` |
 | :--- | :--- | :--- |
-| **Hosting UI / bundle issue** | Run `firebase hosting:rollback --project union-management-system-e455e` (or deploy prior checkpoint `git checkout pre-stage-3 && npm run build && firebase deploy --only hosting`) | Zero impact on `sampriti.live` |
-| **Security rules regression** | Restore previous rules snapshot or lock writes temporarily via Firebase Console Rules history (`rulesets/3aa02f24-ba94-4597-bb11-37810df3e75c` prior baseline) | Zero impact on `sampriti.live` |
-| **Custodian / member state issue before public onboarding** | Pause invites (`registrationMode: 'invite_only'`), inspect `audit_logs`, never unlock bootstrap for arbitrary users | Zero impact on `sampriti.live` |
-| **Subdomain DNS misconfiguration** | Remove `portal` subdomain record / custom domain binding in Firebase Hosting | Zero impact on apex `sampriti.live` |
+| **Security rules defect / emergency incident** | Deploy emergency full-lockdown ruleset (never restore stale 232-line baseline):<br>`npx firebase deploy --only firestore:rules --project union-management-system-e455e -c <temp-emergency-config>` *(or paste `firestore.emergency.rules` in Firebase Console → Firestore Rules)* | Zero impact (`sampriti-d6fcf` isolated) |
+| **Hosting frontend regression (with 2+ releases)** | Promote prior verified version:<br>`firebase hosting:clone union-management-system-e455e:<PREV_VERSION_ID> union-management-system-e455e:live --project union-management-system-e455e`<br>*(or Console → Hosting → Release History → **Rollback**)* | Zero impact |
+| **Hosting regression on Release #1** | Deploy emergency maintenance static page or re-deploy `git checkout c9272b3 && npm run build && firebase deploy --only hosting --project union-management-system-e455e` | Zero impact |
+| **Custodian / member incident** | Keep `registrationMode: 'invite_only'`, inspect `audit_logs`; never unlock bootstrap (`bootstrapLocked`) | Zero impact |
+| **Subdomain DNS issue** | Remove `portal` subdomain record in Name.com DNS / Firebase Hosting custom domain panel | Zero impact on apex `sampriti.live` (`199.36.158.100`) |
 
 ---
 
-## 7. Remaining Blockers & Pre-Approval Checklist
+## 6. Final Blockers Before Production Go-Live
 
-- [ ] **Owner IAM Confirmation:** Verify whether institutional CLI account or owner Google account holds **Owner / Editor** IAM role on `union-management-system-e455e` to run `firebase deploy` and mint short-lived bootstrap credentials.
-- [ ] **Firebase Auth Console Setup:** `portal.sampriti.live` added to Auth → Authorized Domains & Google Sign-In enabled.
-- [ ] **Decision on Storage Uploads:** Confirm launch proceeds on Spark `$0/month` with binary Storage uploads disabled (`STORAGE_UPLOADS_ENABLED = false`, using external `https://` URLs & future Hosting `/cms-assets/`), **or** defer go-live if binary file uploads are required Day 1.
-- [ ] **Explicit User Authorization:** Owner approval required before running `firebase deploy`, `bootstrap-super-admin.mjs` against production, or DNS updates for `portal.sampriti.live`.
+1. **IAM Recovery / Secondary Custodian Review (Governance Choice):** Currently a single Google account holds `roles/owner` on `union-management-system-e455e`; confirm whether a second faculty/institutional owner should be added **or** document single-owner recovery procedures before launch.
+2. **Short-Lived ADC Credentials for One-Time Bootstrap:** Running `scripts/bootstrap-super-admin.mjs` requires a temporary local Service Account JSON key (to be deleted immediately after bootstrap) — **not** stored in the repository.
+3. **Name.com DNS Access for `portal` Subdomain:** Required only at Step 6 after `https://union-management-system-e455e.web.app` smoke tests pass.
+4. **Explicit User Deployment Approval:** Required to lift the local-only stop gate and run `firebase deploy --only firestore,hosting` and custodian bootstrap.

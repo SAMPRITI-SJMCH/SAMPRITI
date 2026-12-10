@@ -1,16 +1,22 @@
 #!/usr/bin/env node
 /**
- * Safe, non-destructive one-time Admin SDK bootstrap script for SAMPRITI Management Portal.
+ * Atomic, interruption-safe one-time Admin SDK bootstrap script for SAMPRITI Management Portal.
  *
- * Enforces permanent bootstrap custody locking:
- *  - Refuses execution if system_settings/bootstrap already has bootstrapLocked === true.
- *  - Refuses execution if an active super_admin member record already exists (preserving succession).
- *  - Requires user.emailVerified === true on the target Firebase Auth account.
- *  - Supports --dry-run to verify Auth UID, emailVerified status, and empty Firestore state first.
+ * Security & Atomicity Guarantees:
+ *  - Executes all initial Firestore documents (members/{uid}, system_settings/bootstrap,
+ *    portal_config, credit_policy, active_session, academic_sessions, config_published/sampriti,
+ *    config_drafts/sampriti, config_versions/sampriti_v1, audit_logs) inside a SINGLE
+ *    db.runTransaction(...) commit so partial/half-bootstrapped states cannot occur.
+ *  - Refuses execution if system_settings/bootstrap already has bootstrapLocked === true
+ *    (unless --repair-claims is explicitly passed for the already-bound claimedByUid whose
+ *    Auth custom claim was interrupted after Firestore commit).
+ *  - Refuses execution if any active super_admin member record already exists.
+ *  - Requires user.emailVerified === true on Firebase Auth.
+ *  - Supports --dry-run to verify Auth UID, emailVerified status, and empty Firestore state.
  *
  * Usage:
  *   GOOGLE_APPLICATION_CREDENTIALS=/path/to/serviceAccountKey.json \
- *   node scripts/bootstrap-super-admin.mjs --project=union-management-system-e455e --email=<verified-google-email> [--uid=<expected-uid>] [--dry-run]
+ *   node scripts/bootstrap-super-admin.mjs --project=union-management-system-e455e --uid=<expected-uid> --email=<verified-google-email> [--dry-run]
  *
  * Security: Never commit service account JSON keys into the repository.
  */
@@ -35,8 +41,135 @@ function parseArgs() {
   return args;
 }
 
+function buildBaselinePublishedConfig({ uid, displayName, now }) {
+  const milestones = [
+    {
+      badgeCode: 'first_contribution',
+      title: 'Inaugural Contributor',
+      description: 'Completed and gained approval for your first SAMPRITI task.',
+      minCompletedTasks: 1,
+      enabled: true,
+    },
+    {
+      badgeCode: 'editorial_fellow',
+      title: 'Editorial Fellow',
+      description: 'Earned 100 verified SAMPRITI contribution credits.',
+      minCredits: 100,
+      enabled: true,
+    },
+    {
+      badgeCode: 'society_pillar',
+      title: 'Pillar of SAMPRITI',
+      description: 'Completed 10 verified tasks for the Journal Society.',
+      minCompletedTasks: 10,
+      enabled: true,
+    },
+    {
+      badgeCode: 'laureate_scribe',
+      title: 'Laureate Scribe',
+      description: 'Accumulated 300+ verified contribution credits.',
+      minCredits: 300,
+      enabled: true,
+    },
+  ];
+
+  return {
+    schemaVersion: 1,
+    societyId: 'sampriti',
+    publishedVersionId: 'sampriti_v1',
+    publishedVersionNumber: 1,
+    publishedAt: now,
+    publishedByUid: uid,
+    publishedByName: displayName,
+    branding: {
+      societyName: 'SAMPRITI',
+      shortName: 'SAMPRITI',
+      subtitle: 'Journal Society • SJMCH Puri',
+      institutionName: 'Shri Jagannath Medical College and Hospital, Puri',
+      contactEmail: '',
+      websiteUrl: 'https://sampriti.live',
+      logoUrl: '',
+      faviconUrl: '',
+      theme: {
+        primaryColor: '#102542',
+        accentColor: '#D8C39E',
+        surfaceColor: '#F7F3EA',
+      },
+    },
+    session: {
+      academicCycle: '2026–2027',
+      registrationMode: 'invite_only',
+      allowSelfProfileEdit: true,
+      enablePushNotifications: false,
+    },
+    taxonomy: {
+      eventCategories: [
+        { id: 'journal_release', label: 'Journal Release', enabled: true, sortOrder: 1 },
+        { id: 'workshop', label: 'Workshop', enabled: true, sortOrder: 2 },
+        { id: 'editorial_meet', label: 'Editorial Meet', enabled: true, sortOrder: 3 },
+        { id: 'symposium', label: 'Symposium', enabled: true, sortOrder: 4 },
+        { id: 'general', label: 'General', enabled: true, sortOrder: 5 },
+      ],
+      announcementCategories: [
+        { id: 'general', label: 'General', badgeTone: 'navy', enabled: true, sortOrder: 1 },
+        { id: 'editorial', label: 'Editorial', badgeTone: 'amber', enabled: true, sortOrder: 2 },
+        { id: 'event', label: 'Event', badgeTone: 'emerald', enabled: true, sortOrder: 3 },
+        { id: 'urgent', label: 'Urgent', badgeTone: 'rose', enabled: true, sortOrder: 4 },
+      ],
+      defaultVenues: ['SJMCH Auditorium, Puri', 'Central Lecture Theatre', 'Library Seminar Hall'],
+      defaultDesignations: [
+        'Editorial Member',
+        'Senior Editor',
+        'Proofreading Lead',
+        'Design & Layout Lead',
+        'Society Secretary',
+        'Super Admin / Chief Editor',
+      ],
+    },
+    rolesAndPermissions: {
+      customRoleLabels: {
+        super_admin: 'Super Admin',
+        secretary: 'Secretary',
+        member: 'Member',
+      },
+    },
+    workflowAndCredits: {
+      secretaryMaxAwardPerAction: 50,
+      deadlineReminderHoursBefore: 24,
+      defaultLowPriorityCredits: 10,
+      defaultMediumPriorityCredits: 20,
+      defaultHighPriorityCredits: 35,
+      defaultUrgentPriorityCredits: 50,
+      maxAttachmentSizeMb: 15,
+      maxAvatarSizeMb: 5,
+      leaderboard: {
+        enabled: true,
+        podiumSize: 3,
+        showCompletionRate: true,
+        tieBreaker: 'completed_tasks',
+      },
+      achievementMilestones: milestones,
+    },
+    navigation: {
+      items: [
+        { moduleKey: 'dashboard', label: 'Dashboard', route: '/', visible: true, minTier: 'member', sortOrder: 1 },
+        { moduleKey: 'events', label: 'Events & Activities', route: '/events', visible: true, minTier: 'member', sortOrder: 2 },
+        { moduleKey: 'tasks', label: 'Task Management', route: '/tasks', visible: true, minTier: 'member', sortOrder: 3 },
+        { moduleKey: 'members', label: 'Member Directory', route: '/members', visible: true, minTier: 'member', sortOrder: 4 },
+        { moduleKey: 'profile', label: 'My Profile', route: '/members/__self__', visible: true, minTier: 'member', sortOrder: 5 },
+        { moduleKey: 'credits', label: 'Performance & Credits', route: '/credits', visible: true, minTier: 'member', sortOrder: 6 },
+        { moduleKey: 'leaderboard', label: 'Leaderboard', route: '/leaderboard', visible: true, minTier: 'member', sortOrder: 7 },
+        { moduleKey: 'announcements', label: 'Announcements', route: '/announcements', visible: true, minTier: 'member', sortOrder: 8 },
+        { moduleKey: 'notifications', label: 'Notifications', route: '/notifications', visible: true, minTier: 'member', sortOrder: 9 },
+        { moduleKey: 'admin', label: 'Admin Studio', route: '/admin', visible: true, minTier: 'secretary', sortOrder: 10 },
+      ],
+    },
+  };
+}
+
 const args = parseArgs();
 const isDryRun = args['dry-run'] === 'true';
+const isRepairClaims = args['repair-claims'] === 'true';
 const projectId = (args.project || process.env.GCLOUD_PROJECT || 'union-management-system-e455e').trim();
 
 if (!args.email && !args.uid) {
@@ -44,8 +177,11 @@ if (!args.email && !args.uid) {
   process.exit(1);
 }
 
+const isEmulator = Boolean(
+  process.env.FIRESTORE_EMULATOR_HOST && process.env.FIREBASE_AUTH_EMULATOR_HOST,
+);
 if (getApps().length === 0) {
-  initializeApp({ credential: applicationDefault(), projectId });
+  initializeApp(isEmulator ? { projectId } : { credential: applicationDefault(), projectId });
 }
 const auth = getAuth();
 const db = getFirestore();
@@ -69,14 +205,17 @@ async function run() {
     process.exit(1);
   }
 
-  // Enforce permanent bootstrap lock & active custody preservation
-  const bootstrapSnap = await db.collection('system_settings').doc('bootstrap').get();
-  if (bootstrapSnap.exists && bootstrapSnap.data()?.bootstrapLocked === true) {
-    console.error(
-      `Refusing bootstrap: system_settings/bootstrap is already permanently locked (claimedByUid=${bootstrapSnap.data()?.claimedByUid || 'unknown'}). Use verified two-step succession inside the portal instead.`,
-    );
-    process.exit(1);
-  }
+  const bootstrapRef = db.collection('system_settings').doc('bootstrap');
+  const memberRef = db.collection('members').doc(user.uid);
+  const creditPolicyRef = db.collection('system_settings').doc('credit_policy');
+  const portalConfigRef = db.collection('system_settings').doc('portal_config');
+  const defaultSessionId = 'session_2026_2027';
+  const sessionDocRef = db.collection('academic_sessions').doc(defaultSessionId);
+  const activeSessionRef = db.collection('system_settings').doc('active_session');
+  const configPublishedRef = db.collection('config_published').doc('sampriti');
+  const configDraftRef = db.collection('config_drafts').doc('sampriti');
+  const configVersionRef = db.collection('config_versions').doc('sampriti_v1');
+  const auditRef = db.collection('audit_logs').doc();
 
   const existingSuperAdmins = await db
     .collection('members')
@@ -84,10 +223,31 @@ async function run() {
     .where('status', '==', 'active')
     .limit(1)
     .get();
-  if (!existingSuperAdmins.empty) {
-    const existing = existingSuperAdmins.docs[0];
+
+  const bootSnapPreview = await bootstrapRef.get();
+  if (bootSnapPreview.exists && bootSnapPreview.data()?.bootstrapLocked === true) {
+    if (isRepairClaims && bootSnapPreview.data()?.claimedByUid === user.uid) {
+      if ((user.customClaims || {}).role === 'super_admin') {
+        console.log(`Claims already synced for locked custodian ${user.uid}. Nothing to repair.`);
+        return;
+      }
+      if (isDryRun) {
+        console.log(`DRY RUN: Would repair missing custom claim role='super_admin' for locked custodian ${user.uid}.`);
+        return;
+      }
+      await auth.setCustomUserClaims(user.uid, { ...(user.customClaims || {}), role: 'super_admin' });
+      console.log(`Repaired custom claim role='super_admin' for locked custodian ${user.uid}.`);
+      return;
+    }
     console.error(
-      `Refusing bootstrap: an active Super Admin already exists (${existing.id}). Never bypass verified succession.`,
+      `Refusing bootstrap: system_settings/bootstrap is already permanently locked (claimedByUid=${bootSnapPreview.data()?.claimedByUid || 'unknown'}). Use verified two-step succession inside the portal instead.`,
+    );
+    process.exit(1);
+  }
+
+  if (!existingSuperAdmins.empty) {
+    console.error(
+      `Refusing bootstrap: an active Super Admin already exists (${existingSuperAdmins.docs[0].id}). Never bypass verified succession.`,
     );
     process.exit(1);
   }
@@ -95,129 +255,190 @@ async function run() {
   const now = new Date().toISOString();
   const displayName = args.name || user.displayName || user.email.split('@')[0];
   const designation = args.designation || 'Faculty Advisor / Super Admin';
+  const publishedConfig = buildBaselinePublishedConfig({ uid: user.uid, displayName, now });
 
-  console.log('--- Bootstrap Preflight Verified ---');
+  console.log('--- Atomic Bootstrap Preflight Verified ---');
   console.log(`Project ID    : ${projectId}`);
   console.log(`Auth UID      : ${user.uid}`);
   console.log(`Verified Email: ${user.email}`);
   console.log(`Display Name  : ${displayName}`);
-  console.log(`Mode          : ${isDryRun ? 'DRY RUN (no writes)' : 'LIVE INITIALIZATION'}`);
+  console.log('Atomic Writes : members, bootstrap, portal_config, credit_policy, active_session, academic_sessions, config_published/sampriti, config_drafts/sampriti, config_versions/sampriti_v1, audit_logs');
+  console.log(`Mode          : ${isDryRun ? 'DRY RUN (no writes)' : 'LIVE ATOMIC TRANSACTION'}`);
 
   if (isDryRun) {
     console.log('Dry run succeeded cleanly. Re-run without --dry-run when ready to initialize.');
     return;
   }
 
+  // Step 1: Atomic Firestore transaction — all baseline docs commit together or none commit.
+  await db.runTransaction(async (tx) => {
+    const [
+      txBootSnap,
+      txMemberSnap,
+      txCreditSnap,
+      txPortalSnap,
+      txSessionSnap,
+      txActiveSessionSnap,
+      txPublishedSnap,
+      txDraftSnap,
+      txVersionSnap,
+    ] = await Promise.all([
+      tx.get(bootstrapRef),
+      tx.get(memberRef),
+      tx.get(creditPolicyRef),
+      tx.get(portalConfigRef),
+      tx.get(sessionDocRef),
+      tx.get(activeSessionRef),
+      tx.get(configPublishedRef),
+      tx.get(configDraftRef),
+      tx.get(configVersionRef),
+    ]);
+
+    if (txBootSnap.exists && txBootSnap.data()?.bootstrapLocked === true) {
+      throw new Error('Concurrent bootstrap detected: system_settings/bootstrap is already locked.');
+    }
+    if (txMemberSnap.exists) {
+      throw new Error(`Member document members/${user.uid} already exists.`);
+    }
+
+    tx.create(memberRef, {
+      uid: user.uid,
+      name: displayName,
+      email: user.email,
+      role: 'super_admin',
+      designation,
+      status: 'active',
+      joinedAt: now,
+      stats: {
+        totalCredits: 0,
+        completedTasks: 0,
+        pendingTasks: 0,
+        overdueTasks: 0,
+        completionRate: 0,
+        eventsParticipated: 0,
+      },
+      achievements: [],
+      createdAt: now,
+      updatedAt: now,
+    });
+
+    tx.set(bootstrapRef, {
+      superAdminEmail: user.email.trim().toLowerCase(),
+      claimedByUid: user.uid,
+      bootstrapLocked: true,
+      claimedAt: now,
+      updatedAt: now,
+    });
+
+    if (!txCreditSnap.exists) {
+      tx.set(creditPolicyRef, {
+        secretaryMaxAwardPerAction: 50,
+        defaultLowPriorityCredits: 10,
+        defaultMediumPriorityCredits: 20,
+        defaultHighPriorityCredits: 35,
+        defaultUrgentPriorityCredits: 50,
+        deadlineReminderHoursBefore: 24,
+        updatedAt: now,
+        updatedByUid: user.uid,
+      });
+    }
+
+    if (!txPortalSnap.exists) {
+      tx.set(portalConfigRef, {
+        societyName: 'SAMPRITI – The Journal Society',
+        institutionName: 'Shri Jagannath Medical College and Hospital, Puri',
+        academicCycle: '2026–2027',
+        registrationMode: 'invite_only',
+        allowSelfProfileEdit: true,
+        enablePushNotifications: false,
+        updatedAt: now,
+        updatedByUid: user.uid,
+      });
+    }
+
+    if (!txSessionSnap.exists) {
+      tx.set(sessionDocRef, {
+        id: defaultSessionId,
+        label: '2026–2027',
+        status: 'active',
+        startDate: '2026-07-01T00:00:00.000Z',
+        endDate: '2027-06-30T23:59:59.000Z',
+        officeBearers: [
+          {
+            uid: user.uid,
+            name: displayName,
+            role: 'super_admin',
+            designation,
+          },
+        ],
+        createdAt: now,
+        createdByUid: user.uid,
+        updatedAt: now,
+      });
+    }
+
+    if (!txActiveSessionSnap.exists) {
+      tx.set(activeSessionRef, {
+        activeSessionId: defaultSessionId,
+        activeSessionLabel: '2026–2027',
+        updatedAt: now,
+        updatedByUid: user.uid,
+      });
+    }
+
+    if (!txVersionSnap.exists) {
+      tx.set(configVersionRef, {
+        id: 'sampriti_v1',
+        societyId: 'sampriti',
+        versionNumber: 1,
+        changeSummary: 'Initial custodian bootstrap baseline configuration',
+        changedSections: ['branding', 'session', 'taxonomy', 'rolesAndPermissions', 'workflowAndCredits', 'navigation'],
+        publishedAt: now,
+        publishedByUid: user.uid,
+        publishedByName: displayName,
+        snapshot: publishedConfig,
+      });
+    }
+
+    if (!txPublishedSnap.exists) {
+      tx.set(configPublishedRef, publishedConfig);
+    }
+
+    if (!txDraftSnap.exists) {
+      tx.set(configDraftRef, {
+        ...publishedConfig,
+        draftRevision: 1,
+        baseVersionNumber: 1,
+        dirtySections: [],
+      });
+    }
+
+    tx.create(auditRef, {
+      actorUid: user.uid,
+      actorEmail: user.email,
+      actorRole: 'super_admin',
+      action: 'system.super_admin_bootstrapped',
+      targetType: 'member',
+      targetId: user.uid,
+      details: {
+        email: user.email,
+        projectId,
+        sessionId: defaultSessionId,
+        initializedConfigVersionId: 'sampriti_v1',
+      },
+      createdAt: now,
+    });
+  });
+
+  // Step 2: Set Auth custom claims after atomic Firestore commit (repairable via --repair-claims if interrupted).
   await auth.setCustomUserClaims(user.uid, {
     ...(user.customClaims || {}),
     role: 'super_admin',
   });
 
-  await db.collection('members').doc(user.uid).create({
-    uid: user.uid,
-    name: displayName,
-    email: user.email,
-    role: 'super_admin',
-    designation,
-    status: 'active',
-    joinedAt: now,
-    stats: {
-      totalCredits: 0,
-      completedTasks: 0,
-      pendingTasks: 0,
-      overdueTasks: 0,
-      completionRate: 0,
-      eventsParticipated: 0,
-    },
-    achievements: [],
-    createdAt: now,
-    updatedAt: now,
-  });
-
-  await db.collection('system_settings').doc('bootstrap').create({
-    superAdminEmail: user.email.trim().toLowerCase(),
-    claimedByUid: user.uid,
-    bootstrapLocked: true,
-    claimedAt: now,
-    updatedAt: now,
-  });
-
-  // Non-destructively initialize baseline settings only if absent
-  const creditPolicyRef = db.collection('system_settings').doc('credit_policy');
-  if (!(await creditPolicyRef.get()).exists) {
-    await creditPolicyRef.set({
-      secretaryMaxAwardPerAction: 50,
-      defaultLowPriorityCredits: 10,
-      defaultMediumPriorityCredits: 20,
-      defaultHighPriorityCredits: 35,
-      defaultUrgentPriorityCredits: 50,
-      deadlineReminderHoursBefore: 24,
-      updatedAt: now,
-      updatedByUid: user.uid,
-    });
-  }
-
-  const portalConfigRef = db.collection('system_settings').doc('portal_config');
-  if (!(await portalConfigRef.get()).exists) {
-    await portalConfigRef.set({
-      societyName: 'SAMPRITI – The Journal Society',
-      institutionName: 'Shri Jagannath Medical College and Hospital, Puri',
-      academicCycle: '2026–2027',
-      registrationMode: 'invite_only',
-      allowSelfProfileEdit: true,
-      enablePushNotifications: false,
-      updatedAt: now,
-      updatedByUid: user.uid,
-    });
-  }
-
-  const defaultSessionId = 'session_2026_2027';
-  const sessionDocRef = db.collection('academic_sessions').doc(defaultSessionId);
-  if (!(await sessionDocRef.get()).exists) {
-    await sessionDocRef.set({
-      id: defaultSessionId,
-      label: '2026–2027',
-      status: 'active',
-      startDate: '2026-07-01T00:00:00.000Z',
-      endDate: '2027-06-30T23:59:59.000Z',
-      officeBearers: [
-        {
-          uid: user.uid,
-          name: displayName,
-          role: 'super_admin',
-          designation,
-        },
-      ],
-      createdAt: now,
-      createdByUid: user.uid,
-      updatedAt: now,
-    });
-  }
-
-  const activeSessionRef = db.collection('system_settings').doc('active_session');
-  if (!(await activeSessionRef.get()).exists) {
-    await activeSessionRef.set({
-      activeSessionId: defaultSessionId,
-      activeSessionLabel: '2026–2027',
-      updatedAt: now,
-      updatedByUid: user.uid,
-    });
-  }
-
-  await db.collection('audit_logs').add({
-    actorUid: user.uid,
-    actorEmail: user.email,
-    actorRole: 'super_admin',
-    action: 'system.super_admin_bootstrapped',
-    targetType: 'member',
-    targetId: user.uid,
-    details: { email: user.email, projectId, sessionId: defaultSessionId },
-    createdAt: now,
-  });
-
-  console.log(`Super Admin bootstrapped cleanly for UID: ${user.uid} (${user.email})`);
-  console.log('Permanent lock written to system_settings/bootstrap (bootstrapLocked: true).');
-  console.log('Sign out and sign back in to receive refreshed custom claims.');
+  console.log(`Atomic Super Admin bootstrap committed for UID: ${user.uid} (${user.email})`);
+  console.log('Created: members/{uid}, bootstrap lock, portal_config, credit_policy, active_session, config_published/sampriti, config_drafts/sampriti, config_versions/sampriti_v1.');
+  console.log('Sign out and sign back in to refresh your Firebase Auth ID token claims.');
 }
 
 run().catch((err) => {

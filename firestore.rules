@@ -497,11 +497,24 @@ service cloud.firestore {
         );
     }
 
+    function isClientPreviewResult(resData) {
+      return (!('verificationMode' in resData) || resData.verificationMode == 'spark_client_preview')
+        && (!('authorityVerified' in resData) || resData.authorityVerified == false);
+    }
+
+    function isServerVerifiedResult(resData) {
+      return ('verificationMode' in resData) && resData.verificationMode == 'server_verified'
+        && ('authorityVerified' in resData) && resData.authorityVerified == true;
+    }
+
     function competitionAwardConsistent(txData) {
       return ('eventId' in txData) && txData.eventId is string
         && ('resultId' in txData) && txData.resultId is string
+        && (txData.amount is int || txData.amount is float)
+        && txData.amount > 0
         && exists(/databases/$(database)/documents/competition_results/$(txData.resultId))
         && get(/databases/$(database)/documents/competition_results/$(txData.resultId)).data.status == 'published'
+        && isServerVerifiedResult(get(/databases/$(database)/documents/competition_results/$(txData.resultId)).data)
         && get(/databases/$(database)/documents/competition_results/$(txData.resultId)).data.eventId == txData.eventId
         && exists(/databases/$(database)/documents/events/$(txData.eventId))
         && (!('publicationStatus' in get(/databases/$(database)/documents/events/$(txData.eventId)).data)
@@ -1317,31 +1330,38 @@ service cloud.firestore {
       allow delete: if false;
     }
 
-    // Competition results — draft/approved results hidden until published; archived competition results locked;
-    // post-publish edits require versioned correction history
+    // Competition results — Spark client calculations remain draft/approved previews ONLY;
+    // official 'published' status requires trusted server verification (Admin SDK / Cloud Functions),
+    // preventing client fabrication of official results or competition_award credits.
     match /competition_results/{resultId} {
       allow read: if hasPermission('events.manage')
         || (isActiveMember() && resource.data.status == 'published');
       allow create: if hasPermission('events.manage')
         && request.resource.data.id == resultId
-        && request.resource.data.status in ['draft', 'approved']
+        && request.resource.data.status == 'draft'
+        && isClientPreviewResult(request.resource.data)
         && request.resource.data.correctionVersion == 0
         && exists(/databases/$(database)/documents/events/$(request.resource.data.eventId))
         && (!('publicationStatus' in get(/databases/$(database)/documents/events/$(request.resource.data.eventId)).data)
             || get(/databases/$(database)/documents/events/$(request.resource.data.eventId)).data.publicationStatus != 'archived')
         && (!('sessionId' in request.resource.data) || sessionNotArchived(request.resource.data.sessionId));
-      allow update: if hasPermission('events.manage')
-        && (!('sessionId' in resource.data) || sessionNotArchived(resource.data.sessionId))
+      allow update: if (!('sessionId' in resource.data) || sessionNotArchived(resource.data.sessionId))
+        && request.resource.data.eventId == resource.data.eventId
         && exists(/databases/$(database)/documents/events/$(resource.data.eventId))
         && (!('publicationStatus' in get(/databases/$(database)/documents/events/$(resource.data.eventId)).data)
             || get(/databases/$(database)/documents/events/$(resource.data.eventId)).data.publicationStatus != 'archived')
         && (
           (
-            resource.data.status in ['draft', 'approved']
-            && request.resource.data.status in ['draft', 'approved', 'published']
+            hasPermission('events.manage')
+            && resource.data.status in ['draft', 'approved']
+            && request.resource.data.status in ['draft', 'approved']
+            && isClientPreviewResult(request.resource.data)
           ) || (
-            resource.data.status == 'published'
+            isVerifiedSuperAdmin()
+            && resource.data.status == 'published'
+            && isServerVerifiedResult(resource.data)
             && request.resource.data.status == 'published'
+            && isServerVerifiedResult(request.resource.data)
             && request.resource.data.correctionVersion == resource.data.correctionVersion + 1
             && ('lastCorrectionReason' in request.resource.data)
             && request.resource.data.lastCorrectionReason is string
@@ -1844,14 +1864,15 @@ service cloud.firestore {
       allow delete: if hasPermission('cms.content.edit') || hasPermission('cms.publish');
     }
 
-    // Enforces that unofficial or draft competition rankings CANNOT be exposed on public website
+    // Enforces that unofficial or Spark client-preview competition rankings CANNOT be exposed on public website
     match /public_results/{resId} {
       allow read: if resource != null;
       allow create, update: if (hasPermission('cms.content.edit') || hasPermission('cms.publish'))
         && request.resource.data.id == resId
         && request.resource.data.sourceResultId is string
         && exists(/databases/$(database)/documents/competition_results/$(request.resource.data.sourceResultId))
-        && get(/databases/$(database)/documents/competition_results/$(request.resource.data.sourceResultId)).data.status == 'published';
+        && get(/databases/$(database)/documents/competition_results/$(request.resource.data.sourceResultId)).data.status == 'published'
+        && isServerVerifiedResult(get(/databases/$(database)/documents/competition_results/$(request.resource.data.sourceResultId)).data);
       allow delete: if hasPermission('cms.content.edit') || hasPermission('cms.publish');
     }
 

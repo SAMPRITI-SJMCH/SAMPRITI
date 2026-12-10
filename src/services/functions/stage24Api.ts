@@ -1537,6 +1537,8 @@ export const stage24Api = {
       ...(payload.roundId ? { roundId: payload.roundId, roundName } : {}),
       scope: payload.scope,
       status: 'draft',
+      verificationMode: 'spark_client_preview',
+      authorityVerified: false,
       rows,
       winnerEntryIds,
       runnerUpEntryIds,
@@ -1584,6 +1586,8 @@ export const stage24Api = {
     if (payload.action === 'approve') {
       await updateDoc(ref, {
         status: 'approved',
+        verificationMode: 'spark_client_preview',
+        authorityVerified: false,
         approvedByUid: user.uid,
         approvedByName: actorName,
         approvedAt: now,
@@ -1599,42 +1603,9 @@ export const stage24Api = {
         details: { eventId: res.eventId },
       });
     } else {
-      await updateDoc(ref, {
-        status: 'published',
-        approvedByUid: res.approvedByUid || user.uid,
-        approvedByName: res.approvedByName || actorName,
-        approvedAt: res.approvedAt || now,
-        publishedByUid: user.uid,
-        publishedByName: actorName,
-        publishedAt: now,
-        updatedAt: now,
-      });
-      if (res.roundId) {
-        await stage24Api.updateRoundScoringStatus({
-          eventId: res.eventId,
-          roundId: res.roundId,
-          scoringStatus: 'finalized',
-        });
-      }
-      const participantUids = res.rows.map((r) => r.participantUid).filter((x): x is string => Boolean(x));
-      if (participantUids.length > 0) {
-        await dispatchInAppNotifications({
-          recipientUids: participantUids,
-          type: 'competition_result',
-          title: `Results Published: ${res.eventTitle}`,
-          body: res.roundName ? `${res.roundName} official standings are now live.` : 'Official competition results are now published.',
-          actionRoute: '/events',
-        });
-      }
-      await writeAudit({
-        actorUid: user.uid,
-        actorEmail: user.email,
-        actorRole: callerCtx.role,
-        action: 'competition.result_published',
-        targetType: 'competition',
-        targetId: payload.resultId,
-        details: { eventId: res.eventId, roundId: res.roundId },
-      });
+      throw new Error(
+        'Publishing official competition results is disabled at the database level in Spark client mode and requires trusted backend verification (Blaze Cloud Functions). Draft and internally approved coordinator previews remain preserved.',
+      );
     }
     return { success: true };
   },
@@ -1716,8 +1687,14 @@ export const stage24Api = {
       throw new Error('Archived competitions cannot issue new credits.');
     }
     const res = resSnap.data() as CompetitionResult;
-    if (res.status !== 'published') {
-      throw new Error('Results must be published before competition credits can be released.');
+    if (
+      res.status !== 'published' ||
+      res.verificationMode !== 'server_verified' ||
+      res.authorityVerified !== true
+    ) {
+      throw new Error(
+        'Competition credit awards are blocked at the database level unless results are server-verified and officially published (Blaze Cloud Functions required).',
+      );
     }
 
     const cp = (ev.creditPolicy || {}) as Partial<EventCreditPolicy>;

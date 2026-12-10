@@ -1781,23 +1781,58 @@ describe('10. Stage 2.4 Events, Dynamic Forms, Participant PII, Anonymous Judgin
       }),
     );
 
-    // 6. Draft results are hidden from mem1 until explicitly published; post-publish edits require correctionVersion + reason
+    // 6. Client-computed results are locked to draft/approved preview; clients CANNOT publish unverified official results
+    // or forge server_verified authority; server-verified published results unlock controlled Super Admin corrections
+    await assertFails(
+      setDoc(doc(admin1Db, 'competition_results', 'comp_essay__forged'), {
+        id: 'comp_essay__forged',
+        eventId: 'comp_essay',
+        status: 'published',
+        verificationMode: 'server_verified',
+        authorityVerified: true,
+        correctionVersion: 0,
+        rows: [],
+      }),
+    );
     await assertSucceeds(
       setDoc(doc(admin1Db, 'competition_results', 'comp_essay__overall'), {
         id: 'comp_essay__overall',
         eventId: 'comp_essay',
         status: 'draft',
+        verificationMode: 'spark_client_preview',
+        authorityVerified: false,
         correctionVersion: 0,
         rows: [],
       }),
     );
     await assertFails(getDoc(doc(mem1Db, 'competition_results', 'comp_essay__overall')));
-
     await assertSucceeds(
+      updateDoc(doc(admin1Db, 'competition_results', 'comp_essay__overall'), {
+        status: 'approved',
+      }),
+    );
+    // Client SDK CANNOT promote an unverified preview to official published status or spoof server_verified
+    await assertFails(
       updateDoc(doc(admin1Db, 'competition_results', 'comp_essay__overall'), {
         status: 'published',
       }),
     );
+    await assertFails(
+      updateDoc(doc(admin1Db, 'competition_results', 'comp_essay__overall'), {
+        status: 'published',
+        verificationMode: 'server_verified',
+        authorityVerified: true,
+      }),
+    );
+
+    // Trusted Admin SDK backend publishes verified official result -> members can read; post-publish edits require Super Admin + reason
+    await testEnv.withSecurityRulesDisabled(async (ctx) => {
+      await updateDoc(doc(ctx.firestore(), 'competition_results', 'comp_essay__overall'), {
+        status: 'published',
+        verificationMode: 'server_verified',
+        authorityVerified: true,
+      });
+    });
     await assertSucceeds(getDoc(doc(mem1Db, 'competition_results', 'comp_essay__overall')));
     await assertFails(
       updateDoc(doc(admin1Db, 'competition_results', 'comp_essay__overall'), {
@@ -1981,14 +2016,21 @@ describe('10. Stage 2.4 Events, Dynamic Forms, Participant PII, Anonymous Judgin
       }),
     );
 
-    // Draft result CANNOT unlock competition_award credit transactions (even with atomic stats sync!)
+    // Unverified Spark client preview CANNOT unlock competition_award credit transactions or client-side publish
     await assertSucceeds(
       setDoc(doc(admin1Db, 'competition_results', 'cap_comp__overall'), {
         id: 'cap_comp__overall',
         eventId: 'cap_comp',
         status: 'draft',
+        verificationMode: 'spark_client_preview',
+        authorityVerified: false,
         correctionVersion: 0,
         rows: [{ entryId: 'cap_entry_1', participantUid: 'mem1', placement: 'winner' }],
+      }),
+    );
+    await assertFails(
+      updateDoc(doc(admin1Db, 'competition_results', 'cap_comp__overall'), {
+        status: 'published',
       }),
     );
     const draftAwardBatch = writeBatch(admin1Db);
@@ -2007,12 +2049,36 @@ describe('10. Stage 2.4 Events, Dynamic Forms, Participant PII, Anonymous Judgin
     });
     await assertFails(draftAwardBatch.commit());
 
-    // Publish result -> atomic competition_award transaction now passes
-    await assertSucceeds(
-      updateDoc(doc(admin1Db, 'competition_results', 'cap_comp__overall'), {
+    // Even if a legacy doc had status='published' without server_verified + authorityVerified, competition_award is STILL blocked
+    await testEnv.withSecurityRulesDisabled(async (ctx) => {
+      await updateDoc(doc(ctx.firestore(), 'competition_results', 'cap_comp__overall'), {
         status: 'published',
-      }),
-    );
+      });
+    });
+    const unverifiedPubAwardBatch = writeBatch(admin1Db);
+    unverifiedPubAwardBatch.set(doc(admin1Db, 'credit_transactions', 'comp_cap_comp_winner_mem1'), {
+      memberUid: 'mem1',
+      type: 'competition_award',
+      amount: 35,
+      eventId: 'cap_comp',
+      resultId: 'cap_comp__overall',
+      issuedByUid: 'admin1',
+      issuedByRole: 'super_admin',
+    });
+    unverifiedPubAwardBatch.update(doc(admin1Db, 'members', 'mem1'), {
+      'stats.totalCredits': 35,
+      'stats.lastCreditTxId': 'comp_cap_comp_winner_mem1',
+    });
+    await assertFails(unverifiedPubAwardBatch.commit());
+
+    // Trusted server-verified published result unlocks atomic competition_award credit transaction
+    await testEnv.withSecurityRulesDisabled(async (ctx) => {
+      await updateDoc(doc(ctx.firestore(), 'competition_results', 'cap_comp__overall'), {
+        status: 'published',
+        verificationMode: 'server_verified',
+        authorityVerified: true,
+      });
+    });
     const publishedAwardBatch = writeBatch(admin1Db);
     publishedAwardBatch.set(doc(admin1Db, 'credit_transactions', 'comp_cap_comp_winner_mem1'), {
       memberUid: 'mem1',
@@ -2323,13 +2389,32 @@ describe('11. Stage 2.5 Website CMS Security, Granular Permissions, Draft Isolat
     // Historical archived-session board cannot be tampered with
     await assertFails(updateDoc(doc(admin1Db, 'editorial_boards', 'board_2025'), { title: 'Rewritten History' }));
 
-    // Public competition results projection blocks draft results and allows only officially published results
+    // Public competition results projection blocks draft and unverified results; allows only server_verified published results
     await testEnv.withSecurityRulesDisabled(async (ctx) => {
-      await setDoc(doc(ctx.firestore(), 'competition_results', 'res_draft'), { id: 'res_draft', status: 'draft' });
-      await setDoc(doc(ctx.firestore(), 'competition_results', 'res_pub'), { id: 'res_pub', status: 'published' });
+      await setDoc(doc(ctx.firestore(), 'competition_results', 'res_draft'), {
+        id: 'res_draft',
+        status: 'draft',
+        verificationMode: 'spark_client_preview',
+        authorityVerified: false,
+      });
+      await setDoc(doc(ctx.firestore(), 'competition_results', 'res_unverified_pub'), {
+        id: 'res_unverified_pub',
+        status: 'published',
+        verificationMode: 'spark_client_preview',
+        authorityVerified: false,
+      });
+      await setDoc(doc(ctx.firestore(), 'competition_results', 'res_pub'), {
+        id: 'res_pub',
+        status: 'published',
+        verificationMode: 'server_verified',
+        authorityVerified: true,
+      });
     });
     await assertFails(
       setDoc(doc(secDb, 'public_results', 'res_draft'), { id: 'res_draft', sourceResultId: 'res_draft', eventTitle: 'Unofficial' }),
+    );
+    await assertFails(
+      setDoc(doc(secDb, 'public_results', 'res_unverified_pub'), { id: 'res_unverified_pub', sourceResultId: 'res_unverified_pub', eventTitle: 'Unverified Pub' }),
     );
     await assertSucceeds(
       setDoc(doc(secDb, 'public_results', 'res_pub'), { id: 'res_pub', sourceResultId: 'res_pub', eventTitle: 'Official Quiz' }),
@@ -2639,5 +2724,31 @@ describe('13. Institutional Export Centre Super Admin Enforcement & Secret Rejec
     await assertFails(getDoc(doc(unverifiedAdminDb, 'export_manifests', 'exp_001')));
     await assertFails(updateDoc(doc(admin1Db, 'export_manifests', 'exp_001'), { mode: 'portal_cms_source' }));
     await assertFails(deleteDoc(doc(admin1Db, 'export_manifests', 'exp_001')));
+  });
+});
+
+describe('14. Emergency Security Lockdown Ruleset Verification', () => {
+  it('compiles firestore.emergency.rules cleanly and denies all client read/write SDK access', async () => {
+    const emergencyEnv = await initializeTestEnvironment({
+      projectId: 'demo-sampriti-emergency-rules-test',
+      firestore: {
+        host: '127.0.0.1',
+        port: 8080,
+        rules: readFileSync('firestore.emergency.rules', 'utf8'),
+      },
+    });
+    try {
+      await emergencyEnv.withSecurityRulesDisabled(async (ctx) => {
+        await setDoc(doc(ctx.firestore(), 'members', 'admin1'), { uid: 'admin1', role: 'super_admin', status: 'active' });
+        await setDoc(doc(ctx.firestore(), 'website_published', 'sampriti'), { currentReleaseId: 'rel_1' });
+      });
+      const adminDb = emergencyEnv.authenticatedContext('admin1', { email: 'admin@example.org', email_verified: true }).firestore();
+      const unauthDb = emergencyEnv.unauthenticatedContext().firestore();
+      await assertFails(getDoc(doc(adminDb, 'members', 'admin1')));
+      await assertFails(getDoc(doc(unauthDb, 'website_published', 'sampriti')));
+      await assertFails(setDoc(doc(adminDb, 'tasks', 't_lock'), { title: 'Blocked' }));
+    } finally {
+      await emergencyEnv.cleanup();
+    }
   });
 });

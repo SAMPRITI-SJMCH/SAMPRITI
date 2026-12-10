@@ -40,7 +40,12 @@ export const WebsitePublicFeedsPanel: React.FC<WebsitePublicFeedsPanelProps> = (
   const [achDate, setAchDate] = useState(() => new Date().toISOString().slice(0, 10));
   const [achFeatured, setAchFeatured] = useState(true);
 
-  const publishedOfficialResults = competitionResults.filter((r) => r.status === 'published');
+  const publishedOfficialResults = competitionResults.filter(
+    (r) =>
+      r.status === 'published' &&
+      r.verificationMode === 'server_verified' &&
+      r.authorityVerified === true,
+  );
 
   return (
     <div className="space-y-6 text-xs">
