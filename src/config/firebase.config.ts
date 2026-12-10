@@ -54,3 +54,6 @@ export const USE_FIREBASE_EMULATORS =
 
 export const USE_CLOUD_FUNCTIONS =
   import.meta.env.VITE_USE_CLOUD_FUNCTIONS === 'true';
+
+export const STORAGE_UPLOADS_ENABLED =
+  USE_FIREBASE_EMULATORS || import.meta.env.VITE_ENABLE_STORAGE_UPLOADS === 'true';

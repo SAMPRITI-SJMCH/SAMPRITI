@@ -4,7 +4,16 @@
 
 **The original developer must be the last Secretary who needs to modify source code for routine society administration.**
 
-Future Secretaries and society leaders of **SAMPRITI — The Journal Society** (Shri Jagannath Medical College and Hospital, Puri) must be able to independently operate, administer, configure, and customize the management portal and public society platform (`sampriti.live`) entirely through an online browser-based Central Administration Studio—**without editing source code, paying for AI coding tools, running terminal commands, opening Firebase Console, or performing manual code redeployments** for any supported administrative operation.
+Future Secretaries and society leaders of **SAMPRITI — The Journal Society** (Shri Jagannath Medical College and Hospital, Puri) must be able to independently operate, administer, configure, export, and sustain the management portal and public society platform without editing source code, paying for AI coding tools, running routine terminal commands, opening Firebase Console, or performing manual code redeployments for any supported administrative operation.
+
+## Permanent Strategic Decisions (Pre-Stage 3 Revised Mandate)
+
+1. **Retain Original `sampriti.live`:** Preserve the existing `sampriti.live` public website; do not build an unsolicited replacement website.
+2. **Independent Portal & CMS Completion:** Complete, harden, and operate the SAMPRITI Management Portal and WordPress-style CMS independently under **`portal.sampriti.live`** (proposed production subdomain).
+3. **Recovered-Source Integration Later:** Integrate the original `sampriti.live` website with live CMS feeds only after its source files are recovered and inspected.
+4. **Firebase Spark First & Automated Hosting Asset Publishing:** Prefer Firebase Spark (`$0/month`) wherever securely feasible; explore automated Firebase Hosting static asset publishing pipelines for public photographs and PDFs instead of mandatory paid Cloud Storage / Blaze.
+5. **Preserve CMS Customization Capabilities:** Retain all Page Builder, Publications, Editorial Board, Media Library, Appearance/Nav/SEO, and `/website-preview` capabilities.
+6. **Institutional Source Ownership & Data Portability:** Establish institutional source-code custody (authoritative Git repository ownership) and complete data/website portability (`Backup Centre` + `Institutional Export Centre`) as permanent objectives so future Secretaries can retrieve source references, published CMS content, offline website snapshots, available media, and authorized data exports cleanly.
 
 ## Permanent Architectural Principles
 

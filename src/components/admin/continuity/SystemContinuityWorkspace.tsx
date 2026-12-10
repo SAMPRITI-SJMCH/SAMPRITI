@@ -1,6 +1,7 @@
 import React, { useEffect, useMemo, useState } from 'react';
 import {
   Activity,
+  Archive,
   BookOpen,
   Building2,
   ChevronDown,
@@ -11,6 +12,7 @@ import {
   RotateCcw,
   Shield,
 } from 'lucide-react';
+import { useAuth } from '@/contexts/AuthContext';
 import { useConfiguration } from '@/contexts/ConfigurationContext';
 import { usePortalData } from '@/contexts/PortalDataContext';
 import { buildInstitutionalHealthReport } from '@/config/continuityEngine';
@@ -19,13 +21,14 @@ import { RoleBadge } from '@/components/ui/Badges';
 import { VersionHistoryTab } from '@/components/admin/VersionHistoryTab';
 import { InstitutionalHealthPanel } from '@/components/admin/continuity/InstitutionalHealthPanel';
 import { BackupCentrePanel } from '@/components/admin/continuity/BackupCentrePanel';
+import { InstitutionalExportPanel } from '@/components/admin/continuity/InstitutionalExportPanel';
 import { RecoveryCentrePanel } from '@/components/admin/continuity/RecoveryCentrePanel';
 import { HandoverCentrePanel } from '@/components/admin/continuity/HandoverCentrePanel';
 import { InstitutionalAssetsPanel } from '@/components/admin/continuity/InstitutionalAssetsPanel';
 import { HandbookPanel } from '@/components/admin/continuity/HandbookPanel';
 import type { ConfigurationVersion } from '@/types/domain';
 
-type ContinuitySubTab = 'health' | 'backup' | 'recovery' | 'handover' | 'assets' | 'handbook' | 'audit';
+type ContinuitySubTab = 'health' | 'backup' | 'export_centre' | 'recovery' | 'handover' | 'assets' | 'handbook' | 'audit';
 
 interface SystemContinuityWorkspaceProps {
   isSuperAdmin: boolean;
@@ -52,6 +55,7 @@ export const SystemContinuityWorkspace: React.FC<SystemContinuityWorkspaceProps>
   onNavigateSection,
   onRollbackConfigVersion,
 }) => {
+  const { identity } = useAuth();
   const { publishedConfig, draftConfig, versions } = useConfiguration();
   const {
     hasPermission,
@@ -64,14 +68,22 @@ export const SystemContinuityWorkspace: React.FC<SystemContinuityWorkspaceProps>
     workflowTemplates,
     websiteDraft,
     websitePublished,
+    websiteReleases,
     websitePages,
+    publications,
+    editorialBoards,
     mediaAssets,
+    publicEvents,
+    publicAnnouncements,
+    publicAchievements,
+    publicResults,
     enrollmentRequests,
     auditLogs,
     backupRecords,
     recoveryLogs,
     handoverRecords,
     institutionalAssets,
+    exportManifests,
   } = usePortalData();
 
   const [subTab, setSubTab] = useState<ContinuitySubTab>(initialSubTab || 'health');
@@ -151,6 +163,7 @@ export const SystemContinuityWorkspace: React.FC<SystemContinuityWorkspaceProps>
   const TABS: Array<{ id: ContinuitySubTab; label: string; icon: React.ReactNode }> = [
     { id: 'health', label: 'Health Overview', icon: <Activity className="h-3.5 w-3.5" /> },
     { id: 'backup', label: 'Backup Centre', icon: <Database className="h-3.5 w-3.5" /> },
+    { id: 'export_centre', label: 'Institutional Export', icon: <Archive className="h-3.5 w-3.5" /> },
     { id: 'recovery', label: 'Recovery & Rollback', icon: <RotateCcw className="h-3.5 w-3.5" /> },
     { id: 'handover', label: 'Annual Handover', icon: <ClipboardCheck className="h-3.5 w-3.5" /> },
     { id: 'assets', label: 'Asset Register', icon: <Building2 className="h-3.5 w-3.5" /> },
@@ -193,6 +206,29 @@ export const SystemContinuityWorkspace: React.FC<SystemContinuityWorkspaceProps>
           canIncludePrivateContacts={canIncludePrivateContacts}
           busy={busy}
           runAction={runAction}
+        />
+      )}
+
+      {subTab === 'export_centre' && (
+        <InstitutionalExportPanel
+          isVerifiedSuperAdmin={isSuperAdmin && Boolean(identity?.emailVerified)}
+          busy={busy}
+          publishedManifest={websitePublished}
+          latestRelease={
+            websiteReleases.find((r) => r.id === websitePublished?.currentReleaseId) || websiteReleases[0] || null
+          }
+          publications={publications}
+          boards={editorialBoards}
+          mediaAssets={mediaAssets}
+          publicEvents={publicEvents}
+          publicAnnouncements={publicAnnouncements}
+          publicAchievements={publicAchievements}
+          publicResults={publicResults}
+          backupRecords={backupRecords}
+          assetRecords={institutionalAssets}
+          exportManifests={exportManifests}
+          runAction={runAction}
+          onOpenBackupCentre={() => setSubTab('backup')}
         />
       )}
 

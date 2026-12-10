@@ -5,7 +5,8 @@ const mockContinuityState = vi.hoisted(() => ({
     uid: 'admin1',
     email: 'admin1@example.org',
     displayName: 'Admin One',
-  } as { uid: string; email: string; displayName: string } | null,
+    emailVerified: true,
+  } as { uid: string; email: string; displayName: string; emailVerified?: boolean } | null,
   docs: new Map<string, Record<string, unknown>>(),
   collections: new Map<string, Array<{ id: string; data: Record<string, unknown> }>>(),
 }));
@@ -19,6 +20,7 @@ vi.mock('@/services/firebase/client', () => ({
 
 vi.mock('@/config/firebase.config', () => ({
   FIREBASE_DATABASE_ID: '(default)',
+  STORAGE_UPLOADS_ENABLED: true,
   USE_CLOUD_FUNCTIONS: false,
   USE_FIREBASE_EMULATORS: true,
   getFirebaseWebConfig: () => ({ projectId: 'demo-sampriti-local-test' }),
@@ -72,6 +74,7 @@ import {
   validateInstitutionalAssetInput,
 } from '@/config/continuityEngine';
 import { ADMINISTRATOR_HANDBOOK_ARTICLES } from '@/config/handbookData';
+import { INSTITUTIONAL_EXPORT_MODES, compileStandaloneStaticWebsiteSnapshot } from '@/config/exportEngine';
 import { getBuiltinTierPermissions } from '@/config/permissionCatalog';
 import { stage26Api } from '@/services/functions/stage26Api';
 
@@ -83,6 +86,7 @@ describe('Stage 2.6 Institutional Continuity, Backup, Recovery, Assets & Handboo
       uid: 'admin1',
       email: 'admin1@example.org',
       displayName: 'Admin One',
+      emailVerified: true,
     };
     mockContinuityState.docs.set('members/admin1', {
       uid: 'admin1',
@@ -140,7 +144,7 @@ describe('Stage 2.6 Institutional Continuity, Backup, Recovery, Assets & Handboo
 
   it('enforces export authorization, private phone isolation, and records SHA-256 manifests', async () => {
     // Default secretary lacks continuity.backup
-    mockContinuityState.user = { uid: 'sec1', email: 'sec1@example.org', displayName: 'Sec' };
+    mockContinuityState.user = { uid: 'sec1', email: 'sec1@example.org', displayName: 'Sec', emailVerified: true };
     await expect(
       stage26Api.exportSocietyBackup({
         categories: ['members_roles'],
@@ -150,7 +154,7 @@ describe('Stage 2.6 Institutional Continuity, Backup, Recovery, Assets & Handboo
     ).rejects.toThrow(/continuity\.backup/i);
 
     // Custom role with continuity.backup ONLY cannot export private contacts without member_directory.manage
-    mockContinuityState.user = { uid: 'backup_delegate', email: 'del@example.org', displayName: 'Del' };
+    mockContinuityState.user = { uid: 'backup_delegate', email: 'del@example.org', displayName: 'Del', emailVerified: true };
     await expect(
       stage26Api.exportSocietyBackup({
         categories: ['members_roles'],
@@ -279,5 +283,137 @@ describe('Stage 2.6 Institutional Continuity, Backup, Recovery, Assets & Handboo
     expect(health.checks.find((c) => c.id === 'custody')?.severity).toBe('verified');
     expect(health.checks.find((c) => c.id === 'latest_backup')?.severity).toBe('warning');
     expect(health.checks.find((c) => c.id === 'deferred_boundaries')?.severity).toBe('deferred');
+  });
+
+  it('enforces verified Super Admin export access, blocks fake server source packs, and isolates drafts in static snapshots', async () => {
+    expect(INSTITUTIONAL_EXPORT_MODES).toHaveLength(6);
+    expect(INSTITUTIONAL_EXPORT_MODES.find((m) => m.id === 'public_website_with_cms')?.canDownloadArtifact).toBe(false);
+    expect(INSTITUTIONAL_EXPORT_MODES.find((m) => m.id === 'portal_cms_source')?.canDownloadArtifact).toBe(false);
+
+    // Secretary & backup delegate & unverified admin cannot invoke Institutional Export Centre
+    mockContinuityState.user = { uid: 'sec1', email: 'sec1@example.org', displayName: 'Sec', emailVerified: true };
+    await expect(
+      stage26Api.executeInstitutionalExport({
+        mode: 'standalone_static_snapshot',
+        publishedManifest: null,
+        latestRelease: null,
+        publications: [],
+        boards: [],
+        mediaAssets: [],
+        publicEvents: [],
+        publicAnnouncements: [],
+        publicAchievements: [],
+        publicResults: [],
+      }),
+    ).rejects.toThrow(/verified Super Admin/i);
+
+    mockContinuityState.user = { uid: 'admin1', email: 'admin1@example.org', displayName: 'Admin One', emailVerified: false };
+    await expect(
+      stage26Api.executeInstitutionalExport({
+        mode: 'available_media_files',
+        publishedManifest: null,
+        latestRelease: null,
+        publications: [],
+        boards: [],
+        mediaAssets: [],
+        publicEvents: [],
+        publicAnnouncements: [],
+        publicAchievements: [],
+        publicResults: [],
+      }),
+    ).rejects.toThrow(/verified Super Admin/i);
+
+    // Restricted source modes reject direct browser export cleanly
+    mockContinuityState.user = { uid: 'admin1', email: 'admin1@example.org', displayName: 'Admin One', emailVerified: true };
+    await expect(
+      stage26Api.executeInstitutionalExport({
+        mode: 'portal_cms_source',
+        publishedManifest: null,
+        latestRelease: null,
+        publications: [],
+        boards: [],
+        mediaAssets: [],
+        publicEvents: [],
+        publicAnnouncements: [],
+        publicAchievements: [],
+        publicResults: [],
+      }),
+    ).rejects.toThrow(/trusted Git\/CI runner/i);
+
+    // Offline static snapshot excludes draft publications/media and HTML-escapes injected tags
+    const snap = await compileStandaloneStaticWebsiteSnapshot({
+      publishedManifest: {
+        id: 'sampriti',
+        schemaVersion: 1,
+        currentReleaseId: 'sampriti_r0001',
+        currentReleaseNumber: 1,
+        homepagePageId: 'p1',
+        homepageSlug: 'home',
+        appearance: {
+          siteTitle: 'SAMPRITI <script>alert(1)</script>',
+          tagline: 'SJMCH Puri',
+          institutionName: 'SJMCH',
+          themePreset: 'navy_cream_institutional',
+          primaryColor: '#102542',
+          secondaryColor: '#f7f3ea',
+          accentColor: '#d8c39e',
+          typography: 'serif_classic',
+          headerStyle: 'institutional_bar',
+          footerSummary: 'Footer',
+          copyrightText: 'Copyright',
+          socialLinks: [],
+          contactInfo: { email: 'ed@sampriti.live', address: 'Puri' },
+        },
+        navigation: [],
+        seo: { titleTemplate: '%s', defaultDescription: 'Desc', canonicalBaseUrl: 'https://sampriti.live', allowIndexing: true, robotsPolicy: 'index,follow' },
+        publicFeeds: { featuredEventIds: [], featuredAnnouncementIds: [], featuredPublicationIds: [], featuredBoardIds: [], featuredAchievementIds: [], featuredResultIds: [], publicRegistrationEnabled: false },
+        publishedPageSlugs: ['home'],
+        sitemapEntries: [],
+        referencedMediaAssetIds: [],
+        publishedByUid: 'admin1',
+        publishedByName: 'Admin',
+        publishedAt: 'now',
+      },
+      latestRelease: null,
+      publications: [
+        { id: 'pub_live', title: 'Public Vol 4', category: 'journal_issue', categoryLabel: 'Journal Issue', publicationDate: '2026-10-01', description: 'Live issue', pdfSourceType: 'none', tableOfContents: [], status: 'published', featured: true, authors: ['Dr. A'], createdByUid: 'admin1', createdAt: 'now', updatedAt: 'now' },
+        { id: 'pub_draft', title: 'SECRET_DRAFT_ISSUE', category: 'newsletter', categoryLabel: 'Newsletter', publicationDate: '2026-10-01', description: 'Draft issue', pdfSourceType: 'none', tableOfContents: [], status: 'draft', featured: false, authors: [], createdByUid: 'admin1', createdAt: 'now', updatedAt: 'now' },
+      ],
+      boards: [],
+      mediaAssets: [
+        { id: 'med_pub', title: 'Public Logo', assetType: 'logo', folder: 'brand', altText: 'Logo', status: 'published', sourceType: 'external_url', url: 'https://sampriti.live/logo.png', contentType: 'image/png', sizeBytes: 10, usedByPages: [], usedByPublications: [], usedByBoards: [], activePublishedReleaseRefs: 1, createdByUid: 'admin1', createdAt: 'now', updatedAt: 'now' },
+        { id: 'med_draft', title: 'UNPUBLISHED_ASSET', assetType: 'image', folder: 'draft', altText: 'Draft', status: 'draft', sourceType: 'storage', storagePath: 'cms_media/draft/med_draft/secret.jpg', url: '', contentType: 'image/jpeg', sizeBytes: 10, usedByPages: [], usedByPublications: [], usedByBoards: [], activePublishedReleaseRefs: 0, createdByUid: 'admin1', createdAt: 'now', updatedAt: 'now' },
+      ],
+      publicEvents: [],
+      publicAnnouncements: [],
+      publicAchievements: [],
+      publicResults: [],
+    });
+
+    expect(snap.html).not.toContain('<script>alert(1)</script>');
+    expect(snap.html).toContain('&lt;script&gt;alert(1)&lt;/script&gt;');
+    expect(snap.html).toContain('Public Vol 4');
+    expect(snap.html).not.toContain('SECRET_DRAFT_ISSUE');
+    expect(snap.jsonPayload).not.toContain('UNPUBLISHED_ASSET');
+
+    // Available media export skips unpublished draft storage assets cleanly
+    const mediaExport = await stage26Api.executeInstitutionalExport({
+      mode: 'available_media_files',
+      publishedManifest: null,
+      latestRelease: null,
+      publications: [],
+      boards: [],
+      mediaAssets: [
+        { id: 'med_pub', title: 'Public Photo', assetType: 'image', folder: 'pub', altText: 'Photo', status: 'published', sourceType: 'external_url', url: 'https://sampriti.live/p.jpg', contentType: 'image/jpeg', sizeBytes: 10, usedByPages: [], usedByPublications: [], usedByBoards: [], activePublishedReleaseRefs: 1, createdByUid: 'admin1', createdAt: 'now', updatedAt: 'now' },
+        { id: 'med_priv_draft', title: 'Hidden Draft Photo', assetType: 'image', folder: 'draft', altText: 'Draft', status: 'draft', sourceType: 'storage', storagePath: 'cms_media/draft/secret.jpg', url: '', contentType: 'image/jpeg', sizeBytes: 10, usedByPages: [], usedByPublications: [], usedByBoards: [], activePublishedReleaseRefs: 0, createdByUid: 'admin1', createdAt: 'now', updatedAt: 'now' },
+      ],
+      publicEvents: [],
+      publicAnnouncements: [],
+      publicAchievements: [],
+      publicResults: [],
+    });
+    expect(mediaExport.manifest.mode).toBe('available_media_files');
+    expect(mediaExport.files[0].content).toContain('Public Photo');
+    expect(mediaExport.files[0].content).not.toContain('Hidden Draft Photo');
   });
 });

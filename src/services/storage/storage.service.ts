@@ -1,5 +1,6 @@
 import { getDownloadURL, ref, uploadBytes } from 'firebase/storage';
 import { APP_CONFIG } from '@/config/app.config';
+import { STORAGE_UPLOADS_ENABLED } from '@/config/firebase.config';
 import { getFirebaseClient } from '@/services/firebase/client';
 import type { AttachmentRef } from '@/types/domain';
 
@@ -45,6 +46,11 @@ async function uploadToPath(
   file: File,
   uploadedByUid: string,
 ): Promise<AttachmentRef> {
+  if (!STORAGE_UPLOADS_ENABLED) {
+    throw new Error(
+      'Firebase Storage binary uploads are disabled on this Spark deployment (Storage bucket not provisioned). Use a verified https:// URL or relative Hosting asset path (/cms-assets/...), or enable Storage uploads once provisioned.',
+    );
+  }
   const { storage } = getFirebaseClient();
   const storageRef = ref(storage, storagePath);
   try {

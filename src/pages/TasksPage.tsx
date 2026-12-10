@@ -14,6 +14,7 @@ import {
   X,
 } from 'lucide-react';
 import { useAuth } from '@/contexts/AuthContext';
+import { STORAGE_UPLOADS_ENABLED } from '@/config/firebase.config';
 import { usePortalData } from '@/contexts/PortalDataContext';
 import { isTaskOverdueForMember } from '@/services/db/tasks.repo';
 import { backendApi } from '@/services/functions/backendApi';
@@ -1220,12 +1221,17 @@ export const TasksPage: React.FC = () => {
             </div>
 
             <div className="flex items-center justify-between gap-3">
-              <label className="btn-secondary cursor-pointer text-xs">
+              <label
+                className={`btn-secondary text-xs ${
+                  STORAGE_UPLOADS_ENABLED ? 'cursor-pointer' : 'opacity-60 cursor-not-allowed'
+                }`}
+              >
                 <FileUp className="h-4 w-4" />
-                Attach Brief File ({briefAttachments.length})
+                {STORAGE_UPLOADS_ENABLED ? `Attach Brief File (${briefAttachments.length})` : 'File Upload Disabled (Spark)'}
                 <input
                   type="file"
                   className="hidden"
+                  disabled={!STORAGE_UPLOADS_ENABLED}
                   onChange={(e) => {
                     const f = e.target.files?.[0];
                     if (f) void handleUploadBriefFile(f);
@@ -1339,12 +1345,19 @@ export const TasksPage: React.FC = () => {
             )}
 
             <div>
-              <label className="btn-secondary cursor-pointer text-xs">
+              <label
+                className={`btn-secondary text-xs ${
+                  STORAGE_UPLOADS_ENABLED ? 'cursor-pointer' : 'opacity-60 cursor-not-allowed'
+                }`}
+              >
                 <FileUp className="h-4 w-4" />
-                Upload Supporting Files ({submissionFiles.length})
+                {STORAGE_UPLOADS_ENABLED
+                  ? `Upload Supporting Files (${submissionFiles.length})`
+                  : 'File Upload Disabled on Spark (Use Reference Links Above)'}
                 <input
                   type="file"
                   className="hidden"
+                  disabled={!STORAGE_UPLOADS_ENABLED}
                   onChange={(e) => {
                     const f = e.target.files?.[0];
                     if (f) void handleUploadSubmissionFile(f);

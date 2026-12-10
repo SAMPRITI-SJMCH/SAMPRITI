@@ -2572,3 +2572,72 @@ describe('12. Stage 2.6 Institutional Continuity, Backups, Recovery, Handover & 
     );
   });
 });
+
+describe('13. Institutional Export Centre Super Admin Enforcement & Secret Rejection', () => {
+  it('restricts export_manifests strictly to verified active Super Admins and blocks secret leaks or tampering', async () => {
+    const admin1Db = testEnv
+      .authenticatedContext('admin1', { email: 'official-society@example.org', email_verified: true })
+      .firestore();
+    const unverifiedAdminDb = testEnv
+      .authenticatedContext('admin1', { email: 'official-society@example.org', email_verified: false })
+      .firestore();
+    const secDb = testEnv.authenticatedContext('sec1', { email: 'sec1@example.org', email_verified: true }).firestore();
+    const mem1Db = testEnv.authenticatedContext('mem1', { email: 'mem1@example.org', email_verified: true }).firestore();
+    const staleClaimDb = testEnv
+      .authenticatedContext('ghost_admin', { email: 'ghost@example.org', email_verified: true, role: 'super_admin' })
+      .firestore();
+
+    // Custom role holding all continuity permissions still CANNOT write/read export_manifests (Super Admin only)
+    await assertSucceeds(
+      setDoc(doc(admin1Db, 'role_definitions', 'continuity_delegate'), {
+        id: 'continuity_delegate',
+        name: 'Continuity Delegate',
+        status: 'active',
+        permissions: { 'continuity.backup': true, 'continuity.recovery': true, 'continuity.assets': true },
+      }),
+    );
+    await assertSucceeds(updateDoc(doc(admin1Db, 'members', 'mem1'), { customRoleId: 'continuity_delegate' }));
+
+    const validManifest = {
+      id: 'exp_001',
+      exportSchemaVersion: 1,
+      mode: 'standalone_static_snapshot',
+      availabilityStatus: 'implemented_client_export',
+      gitRepositoryRef: 'https://github.com/sampriti-sjmch/portal',
+      gitCheckpointTag: 'pre-stage-3',
+      checksumSha256: 'c'.repeat(64),
+      exportedByUid: 'admin1',
+    };
+
+    // Unverified super admin, secretary, custom-role delegate, and stale custom-claim ghost ALL blocked
+    await assertFails(setDoc(doc(unverifiedAdminDb, 'export_manifests', 'exp_unver'), { ...validManifest, id: 'exp_unver' }));
+    await assertFails(setDoc(doc(secDb, 'export_manifests', 'exp_sec'), { ...validManifest, id: 'exp_sec', exportedByUid: 'sec1' }));
+    await assertFails(setDoc(doc(mem1Db, 'export_manifests', 'exp_del'), { ...validManifest, id: 'exp_del', exportedByUid: 'mem1' }));
+    await assertFails(setDoc(doc(staleClaimDb, 'export_manifests', 'exp_ghost'), { ...validManifest, id: 'exp_ghost', exportedByUid: 'ghost_admin' }));
+
+    // Secret keys / private key patterns rejected even for verified Super Admin
+    await assertFails(
+      setDoc(doc(admin1Db, 'export_manifests', 'exp_secret_key'), {
+        ...validManifest,
+        id: 'exp_secret_key',
+        accessToken: 'ghp_leaked_token',
+      }),
+    );
+    await assertFails(
+      setDoc(doc(admin1Db, 'export_manifests', 'exp_pem_pattern'), {
+        ...validManifest,
+        id: 'exp_pem_pattern',
+        gitRepositoryRef: '-----BEGIN RSA PRIVATE KEY-----',
+      }),
+    );
+
+    // Verified active Super Admin succeeds, and non-Super-Admins cannot read; manifest is immutable
+    await assertSucceeds(setDoc(doc(admin1Db, 'export_manifests', 'exp_001'), validManifest));
+    await assertSucceeds(getDoc(doc(admin1Db, 'export_manifests', 'exp_001')));
+    await assertFails(getDoc(doc(secDb, 'export_manifests', 'exp_001')));
+    await assertFails(getDoc(doc(mem1Db, 'export_manifests', 'exp_001')));
+    await assertFails(getDoc(doc(unverifiedAdminDb, 'export_manifests', 'exp_001')));
+    await assertFails(updateDoc(doc(admin1Db, 'export_manifests', 'exp_001'), { mode: 'portal_cms_source' }));
+    await assertFails(deleteDoc(doc(admin1Db, 'export_manifests', 'exp_001')));
+  });
+});

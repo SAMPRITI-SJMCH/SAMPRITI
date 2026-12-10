@@ -1961,5 +1961,31 @@ service cloud.firestore {
         && textHasNoSecretPattern(request.resource.data.maintenanceNotes);
       allow delete: if isSuperAdmin();
     }
+
+    // Complete Source & Institutional Export Center manifests — restricted strictly to verified active Super Admin
+    function isVerifiedSuperAdmin() {
+      return isSuperAdmin() && isEmailVerified();
+    }
+
+    match /export_manifests/{exportId} {
+      allow read: if isVerifiedSuperAdmin();
+      allow create: if isVerifiedSuperAdmin()
+        && request.resource.data.id == exportId
+        && request.resource.data.exportSchemaVersion == 1
+        && request.resource.data.exportedByUid == request.auth.uid
+        && request.resource.data.mode in [
+          'public_website_with_cms',
+          'standalone_static_snapshot',
+          'portal_cms_source',
+          'institutional_database_export',
+          'available_media_files',
+          'complete_recovery_package'
+        ]
+        && request.resource.data.checksumSha256 is string
+        && request.resource.data.checksumSha256.size() >= 32
+        && hasNoSecretFields(request.resource.data)
+        && textHasNoSecretPattern(request.resource.data.gitRepositoryRef);
+      allow update, delete: if false;
+    }
   }
 }

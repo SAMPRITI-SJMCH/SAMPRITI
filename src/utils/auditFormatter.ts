@@ -473,6 +473,12 @@ export function formatAuditLogEntry(log: AuditLogEntry): FormattedAuditEntry {
         description: `${actor} updated institutional register entry "${str(details.name, log.targetId)}".`,
         tone: log.action === 'continuity.asset_deleted' ? 'rose' : 'navy',
       };
+    case 'continuity.institutional_export':
+      return {
+        headline: `Generated Institutional Export (${str(details.mode, 'export')})`,
+        description: `${actor} recorded export manifest ${log.targetId} (${str(details.availabilityStatus, 'client')}).`,
+        tone: 'emerald',
+      };
     default:
       return {
         headline: log.action.replace(/[._]/g, ' '),

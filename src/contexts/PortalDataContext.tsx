@@ -60,6 +60,7 @@ import {
 } from '@/services/db/admin.repo';
 import {
   subscribeBackupRecords,
+  subscribeExportManifests,
   subscribeHandoverRecords,
   subscribeInstitutionalAssets,
   subscribeRecoveryLogs,
@@ -84,6 +85,7 @@ import type {
   FormVersion,
   HandoverRecord,
   InstitutionalAssetRecord,
+  InstitutionalExportManifest,
   JudgeScore,
   JudgingRubric,
   MemberInvite,
@@ -164,6 +166,7 @@ interface PortalDataContextValue {
   recoveryLogs: RecoveryLogEntry[];
   handoverRecords: HandoverRecord[];
   institutionalAssets: InstitutionalAssetRecord[];
+  exportManifests: InstitutionalExportManifest[];
   dataErrors: string[];
 }
 
@@ -219,6 +222,7 @@ export const PortalDataProvider: React.FC<{ children: React.ReactNode }> = ({ ch
   const [recoveryLogs, setRecoveryLogs] = useState<RecoveryLogEntry[]>([]);
   const [handoverRecords, setHandoverRecords] = useState<HandoverRecord[]>([]);
   const [institutionalAssets, setInstitutionalAssets] = useState<InstitutionalAssetRecord[]>([]);
+  const [exportManifests, setExportManifests] = useState<InstitutionalExportManifest[]>([]);
   const [dataErrors, setDataErrors] = useState<string[]>([]);
 
   useEffect(() => {
@@ -351,6 +355,7 @@ export const PortalDataProvider: React.FC<{ children: React.ReactNode }> = ({ ch
       setRecoveryLogs([]);
       setHandoverRecords([]);
       setInstitutionalAssets([]);
+      setExportManifests([]);
       return;
     }
 
@@ -455,12 +460,19 @@ export const PortalDataProvider: React.FC<{ children: React.ReactNode }> = ({ ch
       setInstitutionalAssets([]);
     }
 
+    if (effectiveRole === 'super_admin' && identity.emailVerified) {
+      unsubs.push(subscribeExportManifests(setExportManifests, () => setExportManifests([])));
+    } else {
+      setExportManifests([]);
+    }
+
     return () => {
       unsubs.forEach((u) => u());
     };
   }, [
     gateState,
     identity,
+    effectiveRole,
     canReadAllTasks,
     canReadAllSubmissions,
     canReadAllCredits,
@@ -597,6 +609,7 @@ export const PortalDataProvider: React.FC<{ children: React.ReactNode }> = ({ ch
         recoveryLogs,
         handoverRecords,
         institutionalAssets,
+        exportManifests,
         dataErrors,
       }}
     >

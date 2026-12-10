@@ -1,6 +1,6 @@
 import { COLLECTIONS } from '@/services/db/collections';
 import { validateWebsiteForPublish } from '@/config/websiteEngine';
-import { FIREBASE_DATABASE_ID, USE_CLOUD_FUNCTIONS, USE_FIREBASE_EMULATORS, getFirebaseWebConfig } from '@/config/firebase.config';
+import { FIREBASE_DATABASE_ID, STORAGE_UPLOADS_ENABLED, USE_CLOUD_FUNCTIONS, USE_FIREBASE_EMULATORS, getFirebaseWebConfig } from '@/config/firebase.config';
 import type {
   AcademicSession,
   ActiveSessionPointer,
@@ -751,6 +751,16 @@ export function buildInstitutionalHealthReport(input: {
         ? `Cloud Functions Mode (${cfg.projectId}, DB ${FIREBASE_DATABASE_ID})`
         : `Spark Client Rules Mode (${cfg.projectId}, DB ${FIREBASE_DATABASE_ID})`,
     detail: 'Firebase billing quotas & usage telemetry are not queried from client browsers (verify quotas directly in Firebase Console).',
+  });
+
+  checks.push({
+    id: 'storage_availability',
+    label: 'Binary Storage Uploads',
+    severity: STORAGE_UPLOADS_ENABLED ? 'verified' : 'deferred',
+    summary: STORAGE_UPLOADS_ENABLED
+      ? 'Enabled (emulator or provisioned bucket)'
+      : 'Disabled on Spark (Storage bucket unprovisioned; HTTPS & Hosting /cms-assets/ supported)',
+    detail: 'When disabled, direct binary file upload inputs are locked to prevent storage/unknown errors.',
   });
 
   checks.push({

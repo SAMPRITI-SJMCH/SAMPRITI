@@ -8,9 +8,17 @@ import {
 } from '@/services/db/continuity.repo';
 import {
   assertCallerPermissionSpark,
+  getCallerAuthContextSpark,
   getCallerIdentity,
   writeAudit,
 } from '@/services/functions/sparkFallback';
+import {
+  buildClientExportManifestRecord,
+  buildPublishedMediaInventoryExport,
+  compileStandaloneStaticWebsiteSnapshot,
+  PORTAL_DEPENDENCY_MANIFEST,
+  PORTAL_PROVENANCE_REF,
+} from '@/config/exportEngine';
 import {
   BACKUP_CATEGORY_CATALOG,
   BACKUP_SCHEMA_VERSION,
@@ -25,12 +33,24 @@ import type {
   BackupFormat,
   BackupRecord,
   DraftPortalConfiguration,
+  EditorialBoard,
   HandoverChecklistItem,
   HandoverRecord,
   InstitutionalAssetCategory,
+  InstitutionalAssetRecord,
+  InstitutionalExportManifest,
+  InstitutionalExportModeId,
+  MediaAsset,
+  PublicAchievementProjection,
+  PublicAnnouncementProjection,
+  PublicCompetitionResultProjection,
+  PublicEventProjection,
   RecoveryLogEntry,
+  SocietyPublication,
   WebsiteDraftConfig,
   WebsitePage,
+  WebsitePublishedManifest,
+  WebsiteRelease,
   WorkflowTemplate,
 } from '@/types/domain';
 
@@ -555,5 +575,164 @@ export const stage26Api = {
       details: { name: assetId },
     });
     return { deleted: true };
+  },
+
+  async executeInstitutionalExport(payload: {
+    mode: InstitutionalExportModeId;
+    gitRepositoryRef?: string;
+    publishedManifest: WebsitePublishedManifest | null;
+    latestRelease: WebsiteRelease | null;
+    publications: SocietyPublication[];
+    boards: EditorialBoard[];
+    mediaAssets: MediaAsset[];
+    publicEvents: PublicEventProjection[];
+    publicAnnouncements: PublicAnnouncementProjection[];
+    publicAchievements: PublicAchievementProjection[];
+    publicResults: PublicCompetitionResultProjection[];
+    latestBackupRecord?: BackupRecord | null;
+    assetRecords?: InstitutionalAssetRecord[];
+  }): Promise<{
+    manifest: InstitutionalExportManifest;
+    files: Array<{ filename: string; content: string; mimeType: string }>;
+  }> {
+    const user = getCallerIdentity();
+    const { db } = getFirebaseClient();
+    const callerCtx = await getCallerAuthContextSpark(user.uid);
+    if (callerCtx.role !== 'super_admin' || !user.emailVerified) {
+      throw new Error(
+        'Institutional Export Centre is restricted strictly to an active, email-verified Super Admin account.',
+      );
+    }
+
+    if (payload.mode === 'public_website_with_cms' || payload.mode === 'portal_cms_source') {
+      throw new Error(
+        'Source code tarball packaging is unavailable in browser Spark mode and requires a trusted Git/CI runner.',
+      );
+    }
+
+    const repoAsset = (payload.assetRecords || []).find((a) => a.category === 'git_repository');
+    const gitRef = payload.gitRepositoryRef?.trim() || repoAsset?.identifier || 'Institutional Git Repository';
+    const exportId = `exp_${Date.now()}`;
+    const files: Array<{ filename: string; content: string; mimeType: string }> = [];
+    let checksumSha256 = '';
+    let fileInventory: InstitutionalExportManifest['fileInventory'] = [];
+    let availabilityStatus: InstitutionalExportManifest['availabilityStatus'] = 'implemented_client_export';
+
+    if (payload.mode === 'standalone_static_snapshot') {
+      const snap = await compileStandaloneStaticWebsiteSnapshot({
+        publishedManifest: payload.publishedManifest,
+        latestRelease: payload.latestRelease,
+        publications: payload.publications,
+        boards: payload.boards,
+        mediaAssets: payload.mediaAssets,
+        publicEvents: payload.publicEvents,
+        publicAnnouncements: payload.publicAnnouncements,
+        publicAchievements: payload.publicAchievements,
+        publicResults: payload.publicResults,
+        gitRepositoryRef: gitRef,
+      });
+      checksumSha256 = snap.checksumSha256;
+      const stamp = new Date().toISOString().slice(0, 10);
+      files.push(
+        { filename: `sampriti-static-site-${stamp}.html`, content: snap.html, mimeType: 'text/html;charset=utf-8' },
+        { filename: `sampriti-published-cms-${stamp}.json`, content: snap.jsonPayload, mimeType: 'application/json;charset=utf-8' },
+      );
+      fileInventory = [
+        { path: `sampriti-static-site-${stamp}.html`, category: 'offline_static_html', included: true, note: `${snap.publishedPagesCount} published page(s)` },
+        { path: `sampriti-published-cms-${stamp}.json`, category: 'published_cms_json', included: true, note: `${snap.publishedPublicationsCount} pubs, ${snap.publishedBoardsCount} boards` },
+        { path: 'website_drafts & members/private/*', category: 'restricted_omitted', included: false, note: 'Drafts & private member data excluded' },
+      ];
+    } else if (payload.mode === 'available_media_files') {
+      const mediaRes = await buildPublishedMediaInventoryExport({
+        mediaAssets: payload.mediaAssets,
+        publications: payload.publications,
+      });
+      checksumSha256 = mediaRes.checksumSha256;
+      const stamp = new Date().toISOString().slice(0, 10);
+      files.push({
+        filename: `sampriti-published-media-index-${stamp}.json`,
+        content: JSON.stringify({
+          provenance: PORTAL_PROVENANCE_REF,
+          checksumSha256,
+          checksumScopeNote: 'Integrity check only — not proof of cryptographic authenticity.',
+          excludedDraftMediaCount: mediaRes.excludedDraftCount,
+          publishedMediaAssets: mediaRes.inventory,
+        }, null, 2),
+        mimeType: 'application/json;charset=utf-8',
+      });
+      fileInventory = [
+        { path: `sampriti-published-media-index-${stamp}.json`, category: 'published_media_metadata', included: true, note: `${mediaRes.inventory.length} public media/PDF item(s)` },
+        { path: '/cms_media/draft/*', category: 'draft_media', included: false, note: `${mediaRes.excludedDraftCount} unpublished draft/archived asset(s) excluded` },
+      ];
+    } else if (payload.mode === 'complete_recovery_package') {
+      availabilityStatus = 'partial_client_plus_trusted_runner';
+      const snap = await compileStandaloneStaticWebsiteSnapshot({
+        publishedManifest: payload.publishedManifest,
+        latestRelease: payload.latestRelease,
+        publications: payload.publications,
+        boards: payload.boards,
+        mediaAssets: payload.mediaAssets,
+        publicEvents: payload.publicEvents,
+        publicAnnouncements: payload.publicAnnouncements,
+        publicAchievements: payload.publicAchievements,
+        publicResults: payload.publicResults,
+        gitRepositoryRef: gitRef,
+      });
+      const mediaRes = await buildPublishedMediaInventoryExport({
+        mediaAssets: payload.mediaAssets,
+        publications: payload.publications,
+      });
+      const stamp = new Date().toISOString().slice(0, 10);
+      const manifestBundle = {
+        packageType: 'PARTIAL_CLIENT_RECOVERY_INDEX_ONLY',
+        disclaimer: 'Client browser package omits authoritative Git source tarballs, Firebase Auth credentials, and binary Cloud Storage files. Combine with Git repository tag + gcloud/gsutil DR procedures.',
+        provenance: PORTAL_PROVENANCE_REF,
+        gitRepositoryRef: gitRef,
+        dependencyManifest: PORTAL_DEPENDENCY_MANIFEST,
+        latestDatabaseBackupManifest: payload.latestBackupRecord || null,
+        publishedCmsReleaseId: snap.releaseId,
+        publishedCmsReleaseNumber: snap.releaseNumber,
+        staticSnapshotSha256: snap.checksumSha256,
+        mediaIndexSha256: mediaRes.checksumSha256,
+        publishedMediaInventory: mediaRes.inventory,
+      };
+      checksumSha256 = await computePayloadChecksumSha256({ recoveryIndex: [manifestBundle as unknown as Record<string, unknown>] });
+      files.push(
+        { filename: `sampriti-partial-recovery-index-${stamp}.json`, content: JSON.stringify(manifestBundle, null, 2), mimeType: 'application/json;charset=utf-8' },
+        { filename: `sampriti-static-site-${stamp}.html`, content: snap.html, mimeType: 'text/html;charset=utf-8' },
+      );
+      fileInventory = [
+        { path: `sampriti-partial-recovery-index-${stamp}.json`, category: 'continuity_index', included: true },
+        { path: `sampriti-static-site-${stamp}.html`, category: 'offline_static_html', included: true },
+        { path: 'git_source_tarball & storage_binaries', category: 'trusted_runner_required', included: false, note: 'Retrieve via Git tag + CLI' },
+      ];
+    }
+
+    const manifest = buildClientExportManifestRecord({
+      id: exportId,
+      mode: payload.mode,
+      availabilityStatus,
+      gitRepositoryRef: gitRef,
+      cmsReleaseId: payload.latestRelease?.id || payload.publishedManifest?.currentReleaseId,
+      cmsReleaseNumber: payload.latestRelease?.releaseNumber || payload.publishedManifest?.currentReleaseNumber,
+      checksumSha256,
+      fileInventory,
+      exportedByUid: user.uid,
+      exportedByEmail: user.email || '',
+    });
+
+    await setDoc(doc(db, COLLECTIONS.EXPORT_MANIFESTS, exportId), manifest);
+
+    await writeAudit({
+      actorUid: user.uid,
+      actorEmail: user.email,
+      actorRole: callerCtx.role,
+      action: 'continuity.institutional_export',
+      targetType: 'continuity',
+      targetId: exportId,
+      details: { mode: payload.mode, availabilityStatus, checksumSha256 },
+    });
+
+    return { manifest, files };
   },
 };

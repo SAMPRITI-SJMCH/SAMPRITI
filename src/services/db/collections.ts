@@ -48,6 +48,7 @@ export const COLLECTIONS = {
   RECOVERY_LOGS: 'recovery_logs',
   HANDOVER_RECORDS: 'handover_records',
   INSTITUTIONAL_ASSETS: 'institutional_assets',
+  EXPORT_MANIFESTS: 'export_manifests',
 } as const;
 
 export function toIsoString(value: unknown, fallback = ''): string {

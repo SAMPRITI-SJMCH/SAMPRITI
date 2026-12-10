@@ -93,7 +93,7 @@ export async function getCallerRole(uid: string): Promise<UserRole> {
   return (snap.data().role as UserRole) || 'member';
 }
 
-async function getCallerAuthContextSpark(uid: string): Promise<{
+export async function getCallerAuthContextSpark(uid: string): Promise<{
   role: UserRole;
   customRoleId: string | null;
   permissions: EffectivePermissionMap;

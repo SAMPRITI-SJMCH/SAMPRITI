@@ -1,5 +1,6 @@
 import React, { useMemo, useState } from 'react';
 import { Folder, Image as ImageIcon, Link2, Lock, Rocket, ShieldCheck, Trash2, Upload } from 'lucide-react';
+import { STORAGE_UPLOADS_ENABLED } from '@/config/firebase.config';
 import { backendApi } from '@/services/functions/backendApi';
 import { maybeCompressImageForCms } from '@/config/websiteEngine';
 import type { MediaAsset, MediaAssetType } from '@/types/domain';
@@ -36,7 +37,9 @@ export const WebsiteMediaLibraryPanel: React.FC<WebsiteMediaLibraryPanelProps> =
   const [altText, setAltText] = useState('');
   const [caption, setCaption] = useState('');
   const [attribution, setAttribution] = useState('');
-  const [sourceType, setSourceType] = useState<'storage' | 'external_url'>('storage');
+  const [sourceType, setSourceType] = useState<'storage' | 'external_url'>(
+    STORAGE_UPLOADS_ENABLED ? 'storage' : 'external_url',
+  );
   const [initialStatus, setInitialStatus] = useState<'draft' | 'published'>('draft');
   const [compressImage, setCompressImage] = useState(true);
   const [file, setFile] = useState<File | null>(null);
@@ -143,8 +146,12 @@ export const WebsiteMediaLibraryPanel: React.FC<WebsiteMediaLibraryPanelProps> =
             <div>
               <label className="block text-[11px] font-semibold text-slate-700 mb-1">Storage Method</label>
               <select value={sourceType} onChange={(e) => setSourceType(e.target.value as 'storage' | 'external_url')} className="w-full rounded-xl border border-beige-300 px-3 py-1.5">
-                <option value="storage">Upload File (Firebase Storage)</option>
-                <option value="external_url">Safe External HTTPS URL</option>
+                <option value="storage" disabled={!STORAGE_UPLOADS_ENABLED}>
+                  {STORAGE_UPLOADS_ENABLED
+                    ? 'Upload File (Firebase Storage)'
+                    : 'Upload File (Disabled on Spark — Storage Bucket Unprovisioned)'}
+                </option>
+                <option value="external_url">Safe External HTTPS URL / Hosting Path</option>
               </select>
             </div>
             <div>

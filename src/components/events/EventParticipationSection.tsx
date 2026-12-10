@@ -1,6 +1,7 @@
 import React, { useMemo, useState } from 'react';
 import { Award, CheckCircle2, Lock, Send, Trophy, Users } from 'lucide-react';
 import { ref, uploadBytes, getDownloadURL } from 'firebase/storage';
+import { STORAGE_UPLOADS_ENABLED } from '@/config/firebase.config';
 import { getFirebaseClient } from '@/services/firebase/client';
 import { backendApi } from '@/services/functions/backendApi';
 import type {
@@ -105,6 +106,11 @@ export const EventParticipationSection: React.FC<EventParticipationSectionProps>
       const activeRound = (event.rounds || []).find((r) => r.id === selectedRoundId);
       const isBlindRound = Boolean(activeRound?.anonymousJudging);
       if (entryFile) {
+        if (!STORAGE_UPLOADS_ENABLED) {
+          throw new Error(
+            'Binary file uploads are currently disabled on this Spark deployment (Storage bucket not provisioned). Submit an https:// external link instead.',
+          );
+        }
         const { storage } = getFirebaseClient();
         const ownerKey = myRegistration?.uploadKey || uid;
         const ext = entryFile.name.includes('.') ? entryFile.name.split('.').pop() : 'bin';
@@ -307,7 +313,13 @@ export const EventParticipationSection: React.FC<EventParticipationSectionProps>
           <input required value={entryTitle} onChange={(e) => setEntryTitle(e.target.value)} placeholder="Entry / Work Title *" className="w-full rounded-lg border border-beige-300 px-3 py-1.5 text-xs" />
           <textarea required rows={2} value={entrySummary} onChange={(e) => setEntrySummary(e.target.value)} placeholder="Abstract, caption, or submission notes..." className="w-full rounded-lg border border-beige-300 px-3 py-1.5 text-xs" />
           <div className="grid gap-2 sm:grid-cols-2">
-            <input type="file" onChange={(e) => setEntryFile(e.target.files?.[0] || null)} className="text-[11px]" />
+            {STORAGE_UPLOADS_ENABLED ? (
+              <input type="file" onChange={(e) => setEntryFile(e.target.files?.[0] || null)} className="text-[11px]" />
+            ) : (
+              <div className="rounded-lg border border-amber-200 bg-amber-50 px-2.5 py-1.5 text-[11px] text-amber-900">
+                File upload disabled on Spark (Storage unprovisioned). Provide a secure <code>https://</code> link.
+              </div>
+            )}
             <input value={externalLink} onChange={(e) => setExternalLink(e.target.value)} placeholder="Optional external URL" className="rounded-lg border border-beige-300 px-2.5 py-1 text-xs" />
           </div>
           <button type="submit" disabled={busy} className="btn-primary text-xs">Submit Round Entry</button>

@@ -20,6 +20,7 @@ import type {
   BackupRecord,
   HandoverRecord,
   InstitutionalAssetRecord,
+  InstitutionalExportManifest,
   RecoveryLogEntry,
 } from '@/types/domain';
 
@@ -195,6 +196,25 @@ export function subscribeInstitutionalAssets(
   return onSnapshot(
     q,
     (snap) => onData(snap.docs.map((d) => mapAssetRecord(d.id, d.data() as Record<string, unknown>))),
+    (err) => onError?.(err),
+  );
+}
+
+export function subscribeExportManifests(
+  onData: (items: InstitutionalExportManifest[]) => void,
+  onError?: (err: Error) => void,
+): Unsubscribe {
+  const { db } = getFirebaseClient();
+  const q = query(collection(db, COLLECTIONS.EXPORT_MANIFESTS), orderBy('exportedAt', 'desc'), limit(30));
+  return onSnapshot(
+    q,
+    (snap) =>
+      onData(
+        snap.docs.map((d) => ({
+          id: d.id,
+          ...(d.data() as Omit<InstitutionalExportManifest, 'id'>),
+        })),
+      ),
     (err) => onError?.(err),
   );
 }

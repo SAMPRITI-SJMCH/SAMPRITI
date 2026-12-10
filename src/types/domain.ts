@@ -1873,3 +1873,42 @@ export interface InstitutionalAssetRecord {
   createdAt: string;
   updatedAt: string;
 }
+
+export type InstitutionalExportModeId =
+  | 'public_website_with_cms'
+  | 'standalone_static_snapshot'
+  | 'portal_cms_source'
+  | 'institutional_database_export'
+  | 'available_media_files'
+  | 'complete_recovery_package';
+
+export type InstitutionalExportAvailability =
+  | 'implemented_client_export'
+  | 'partial_client_plus_trusted_runner'
+  | 'restricted_trusted_packager_required';
+
+export interface InstitutionalExportManifest {
+  id: string;
+  exportSchemaVersion: number;
+  mode: InstitutionalExportModeId;
+  availabilityStatus: InstitutionalExportAvailability;
+  portalSubdomain: string;
+  originalWebsiteDomain: string;
+  gitRepositoryRef: string;
+  gitCheckpointTag: string;
+  cmsReleaseId?: string;
+  cmsReleaseNumber?: number;
+  checksumSha256: string;
+  checksumScopeNote: string;
+  fileInventory: Array<{
+    path: string;
+    category: string;
+    included: boolean;
+    note?: string;
+  }>;
+  dependencyManifest: Record<string, string>;
+  recoveryInstructions: string[];
+  exportedAt: string;
+  exportedByUid: string;
+  exportedByEmail: string;
+}

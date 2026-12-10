@@ -10,6 +10,7 @@ import {
   writeBatch,
 } from 'firebase/firestore';
 import { deleteObject, getBlob, getDownloadURL, ref, uploadBytes } from 'firebase/storage';
+import { STORAGE_UPLOADS_ENABLED } from '@/config/firebase.config';
 import { getFirebaseClient } from '@/services/firebase/client';
 import { COLLECTIONS } from '@/services/db/collections';
 import {
@@ -829,6 +830,11 @@ export const stage25Api = {
     let sizeBytes = 0;
 
     if (payload.sourceType === 'storage') {
+      if (!STORAGE_UPLOADS_ENABLED) {
+        throw new Error(
+          'Firebase Storage binary uploads are disabled on this Spark deployment until a Storage bucket is provisioned. Register an https:// external asset or relative Hosting /cms-assets/ URL instead.',
+        );
+      }
       if (!payload.file) throw new Error('Select a file to upload.');
       const cleanName = payload.file.name.replace(/[^a-zA-Z0-9._-]/g, '_');
       const scopeFolder = payload.status === 'published' ? 'public' : 'draft';
@@ -930,6 +936,11 @@ export const stage25Api = {
     let nextPath = asset.storagePath;
 
     if (asset.sourceType === 'storage' && asset.storagePath?.startsWith('cms_media/draft/')) {
+      if (!STORAGE_UPLOADS_ENABLED) {
+        throw new Error(
+          'Promoting Storage-hosted draft assets requires Firebase Storage uploads to be enabled (VITE_ENABLE_STORAGE_UPLOADS=true) with a provisioned bucket.',
+        );
+      }
       const draftRef = ref(storage, asset.storagePath);
       const blob = await getBlob(draftRef);
       const fileName = asset.storagePath.split('/').pop() || `${asset.id}.bin`;

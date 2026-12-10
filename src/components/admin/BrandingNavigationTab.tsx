@@ -1,6 +1,7 @@
 import React, { useState } from 'react';
 import { ArrowDown, ArrowUp, ImagePlus, Info, Palette, Upload } from 'lucide-react';
 import { useAuth } from '@/contexts/AuthContext';
+import { STORAGE_UPLOADS_ENABLED } from '@/config/firebase.config';
 import { uploadBrandingLogo } from '@/services/storage/storage.service';
 import type { DraftPortalConfiguration, NavigationItemConfig } from '@/types/domain';
 
@@ -162,14 +163,23 @@ export const BrandingNavigationTab: React.FC<BrandingNavigationTabProps> = ({
                   <ImagePlus className="h-5 w-5" />
                 </div>
               )}
-              <label className="btn-secondary py-1.5 px-3 text-xs cursor-pointer shrink-0">
+              <label
+                title={
+                  STORAGE_UPLOADS_ENABLED
+                    ? 'Upload logo to Firebase Storage'
+                    : 'Binary upload disabled on Spark without provisioned Storage bucket'
+                }
+                className={`btn-secondary py-1.5 px-3 text-xs shrink-0 ${
+                  STORAGE_UPLOADS_ENABLED ? 'cursor-pointer' : 'opacity-60 cursor-not-allowed'
+                }`}
+              >
                 <Upload className="h-3.5 w-3.5" />
-                {logoUploadBusy ? 'Uploading...' : 'Upload Logo'}
+                {!STORAGE_UPLOADS_ENABLED ? 'Upload Unavailable (Use URL)' : logoUploadBusy ? 'Uploading...' : 'Upload Logo'}
                 <input
                   type="file"
                   accept="image/png,image/jpeg,image/webp"
                   className="hidden"
-                  disabled={logoUploadBusy}
+                  disabled={logoUploadBusy || !STORAGE_UPLOADS_ENABLED}
                   onChange={(e) => void handleLogoFileUpload(e.target.files?.[0])}
                 />
               </label>

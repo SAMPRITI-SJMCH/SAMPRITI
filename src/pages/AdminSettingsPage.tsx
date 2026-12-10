@@ -167,7 +167,7 @@ export const AdminSettingsPage: React.FC = () => {
   const [membersSubTab, setMembersSubTab] = useState<'roles_matrix' | 'custody'>('roles_matrix');
   const [workflowSubTab, setWorkflowSubTab] = useState<'designer' | 'policy'>('designer');
   const [eventsSubTab, setEventsSubTab] = useState<'builder' | 'forms' | 'judging' | 'taxonomy'>('builder');
-  const [systemSubTab, setSystemSubTab] = useState<'health' | 'backup' | 'recovery' | 'handover' | 'assets' | 'handbook' | 'audit'>('health');
+  const [systemSubTab, setSystemSubTab] = useState<'health' | 'backup' | 'export_centre' | 'recovery' | 'handover' | 'assets' | 'handbook' | 'audit'>('health');
   const [handbookTopic, setHandbookTopic] = useState<string | undefined>(undefined);
 
   const currentSection: StudioSection = useMemo(() => {

@@ -11,6 +11,7 @@ import {
   Save,
 } from 'lucide-react';
 import { useAuth } from '@/contexts/AuthContext';
+import { STORAGE_UPLOADS_ENABLED } from '@/config/firebase.config';
 import { usePortalData } from '@/contexts/PortalDataContext';
 import { backendApi } from '@/services/functions/backendApi';
 import { uploadProfileAvatar } from '@/services/storage/storage.service';
@@ -142,7 +143,7 @@ export const MemberProfilePage: React.FC = () => {
                   size="xl"
                   className="ring-4 ring-white shadow-md"
                 />
-                {canEdit && (
+                {canEdit && STORAGE_UPLOADS_ENABLED && (
                   <label
                     title="Upload Profile Photo"
                     className="absolute bottom-0 right-0 flex h-8 w-8 cursor-pointer items-center justify-center rounded-full border border-beige-300 bg-white text-navy-900 shadow-md hover:bg-beige-100"

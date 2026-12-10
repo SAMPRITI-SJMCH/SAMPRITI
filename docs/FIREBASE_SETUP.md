@@ -63,7 +63,7 @@ firebase emulators:exec --only firestore,storage "npm run test:rules"
 Bootstrap initial Super Admin:
 ```bash
 GOOGLE_APPLICATION_CREDENTIALS=/path/to/serviceAccountKey.json \
-node scripts/bootstrap-super-admin.mjs --email=admin@example.org --name="SAMPRITI Chief Editor" --designation="Super Admin"
+node scripts/bootstrap-super-admin.mjs --email=<verified-super-admin-email> --name="SAMPRITI Chief Editor" --designation="Super Admin"
 ```
 
 Sync Firestore roles to Firebase Auth Custom Claims on Spark (reduces Storage rule Firestore reads):
