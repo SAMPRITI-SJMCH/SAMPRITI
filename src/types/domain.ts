@@ -644,6 +644,14 @@ export interface LeaderboardConfig {
   tieBreaker: 'completed_tasks' | 'earliest_joined';
 }
 
+export interface InstitutionalDesignationConfig {
+  id: string;
+  label: string;
+  description?: string;
+  status: 'active' | 'archived';
+  sortOrder: number;
+}
+
 export interface PublishedPortalConfiguration {
   schemaVersion: number;
   societyId: string;
@@ -678,6 +686,7 @@ export interface PublishedPortalConfiguration {
     announcementCategories: AnnouncementCategoryConfig[];
     defaultVenues: string[];
     defaultDesignations: string[];
+    designationItems?: InstitutionalDesignationConfig[];
   };
   rolesAndPermissions: {
     customRoleLabels: Record<UserRole, string>;

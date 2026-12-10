@@ -47,6 +47,64 @@ const BADGE_COLORS: Array<{ value: CustomRoleDefinition['badgeColor']; label: st
   { value: 'rose', label: 'Urgent Rose' },
 ];
 
+const QUICK_START_ROLE_PRESETS: Array<{
+  id: string;
+  name: string;
+  description: string;
+  badgeColor: CustomRoleDefinition['badgeColor'];
+  defaultDesignation: string;
+  perms: PermissionKey[];
+}> = [
+  {
+    id: 'assistant_secretary',
+    name: 'Assistant Secretary',
+    description: 'Supports member onboarding, directory updates, announcements, and event coordination.',
+    badgeColor: 'navy',
+    defaultDesignation: 'Assistant Secretary',
+    perms: ['member_directory.manage', 'membership.approve', 'events.manage', 'announcements.manage'],
+  },
+  {
+    id: 'editorial_lead',
+    name: 'Editorial Lead',
+    description: 'Leads manuscript assignment, submission reviews, publications, and editorial board curation.',
+    badgeColor: 'indigo',
+    defaultDesignation: 'Editorial Lead',
+    perms: ['tasks.manage', 'submissions.review', 'cms.publications.manage', 'cms.board.manage', 'cms.content.edit'],
+  },
+  {
+    id: 'research_lead',
+    name: 'Research Lead',
+    description: 'Coordinates research tasks, peer screening reviews, and academic notices.',
+    badgeColor: 'emerald',
+    defaultDesignation: 'Research Lead',
+    perms: ['tasks.manage', 'submissions.review', 'announcements.manage'],
+  },
+  {
+    id: 'event_lead',
+    name: 'Event Lead',
+    description: 'Creates and manages society symposiums, workshops, competitions, and event feeds.',
+    badgeColor: 'amber',
+    defaultDesignation: 'Event Lead',
+    perms: ['events.manage', 'announcements.manage', 'cms.content.edit'],
+  },
+  {
+    id: 'technical_lead',
+    name: 'Technical Lead',
+    description: 'Manages CMS page layouts, media library curation, and configuration drafts without custody authority.',
+    badgeColor: 'beige',
+    defaultDesignation: 'Technical Lead',
+    perms: ['config.edit_draft', 'cms.pages.manage', 'cms.media.manage', 'cms.content.edit'],
+  },
+  {
+    id: 'reviewer',
+    name: 'Reviewer',
+    description: 'Evaluates assigned submissions cleanly without administrative directory or publishing access.',
+    badgeColor: 'amber',
+    defaultDesignation: 'Reviewer',
+    perms: ['submissions.review'],
+  },
+];
+
 export const RolePermissionDesigner: React.FC<RolePermissionDesignerProps> = ({
   members,
   roleDefinitions,
@@ -222,6 +280,36 @@ export const RolePermissionDesigner: React.FC<RolePermissionDesignerProps> = ({
               </span>
             )}
           </div>
+
+          {isSuperAdmin && !editingRoleId && (
+            <div className="rounded-xl border border-beige-200 bg-beige-50/70 p-3 space-y-2">
+              <p className="text-[11px] font-bold uppercase tracking-wider text-navy-800">
+                Quick-Start Society Role Templates (Pre-filled Least-Privilege Presets)
+              </p>
+              <div className="flex flex-wrap gap-1.5">
+                {QUICK_START_ROLE_PRESETS.map((preset) => (
+                  <button
+                    key={preset.id}
+                    type="button"
+                    disabled={busy}
+                    onClick={() => {
+                      const nextPerms = emptyPermissionMap();
+                      for (const p of preset.perms) nextPerms[p] = true;
+                      setEditingRoleId('');
+                      setName(preset.name);
+                      setDescription(preset.description);
+                      setBadgeColor(preset.badgeColor);
+                      setDefaultDesignation(preset.defaultDesignation);
+                      setPermissions(nextPerms);
+                    }}
+                    className="rounded-lg border border-beige-300 bg-white px-2.5 py-1 text-[11px] font-semibold text-navy-900 hover:bg-beige-100 transition"
+                  >
+                    + {preset.name}
+                  </button>
+                ))}
+              </div>
+            </div>
+          )}
 
           <div className="grid grid-cols-1 sm:grid-cols-2 gap-3 text-xs">
             <div>

@@ -775,8 +775,45 @@ describe('Stage 2.5 Website CMS Permissions, Validation & Safe Projections', () 
     expect(urls).toEqual(['https://sampriti.live/', 'https://sampriti.live/publications']);
   });
 
-  it('uses Secretary / Super Admin in default designations and omits Faculty Advisor / Super Admin', () => {
-    expect(DEFAULT_PUBLISHED_CONFIG.taxonomy.defaultDesignations).toContain('Secretary / Super Admin');
+  it('supports all Phase 5B institutional designations independently from security authority and hydrates legacy lists', () => {
+    const expected = [
+      'Secretary / Super Admin',
+      'Secretary',
+      'Assistant Secretary',
+      'Editorial Lead',
+      'Research Lead',
+      'Event Lead',
+      'Technical Lead',
+      'Reviewer',
+      'General Society Member',
+    ];
+    for (const label of expected) {
+      expect(DEFAULT_PUBLISHED_CONFIG.taxonomy.defaultDesignations).toContain(label);
+    }
     expect(DEFAULT_PUBLISHED_CONFIG.taxonomy.defaultDesignations).not.toContain('Faculty Advisor / Super Admin');
+
+    const hydratedLegacy = hydratePublishedConfig({
+      taxonomy: {
+        eventCategories: [],
+        announcementCategories: [],
+        defaultVenues: [],
+        defaultDesignations: ['Editorial Lead', 'Reviewer'],
+      },
+    });
+    expect(hydratedLegacy.taxonomy.designationItems?.map((d) => d.label)).toEqual(['Editorial Lead', 'Reviewer']);
+
+    const hydratedWithArchived = hydratePublishedConfig({
+      taxonomy: {
+        eventCategories: [],
+        announcementCategories: [],
+        defaultVenues: [],
+        defaultDesignations: ['Archived Old Title', 'Editorial Lead'],
+        designationItems: [
+          { id: 'old', label: 'Archived Old Title', status: 'archived', sortOrder: 1 },
+          { id: 'ed', label: 'Editorial Lead', status: 'active', sortOrder: 2 },
+        ],
+      },
+    });
+    expect(hydratedWithArchived.taxonomy.defaultDesignations).toEqual(['Editorial Lead']);
   });
 });

@@ -29,6 +29,7 @@ import { usePortalData } from '@/contexts/PortalDataContext';
 import { createInitialDraftFromPublished } from '@/config/defaultPortalConfig';
 import { backendApi } from '@/services/functions/backendApi';
 import { RolesGovernanceTab } from '@/components/admin/RolesGovernanceTab';
+import { InstitutionalDesignationsPanel } from '@/components/admin/InstitutionalDesignationsPanel';
 import { BrandingNavigationTab } from '@/components/admin/BrandingNavigationTab';
 import { TaxonomyConfigTab } from '@/components/admin/TaxonomyConfigTab';
 import { PolicyLeaderboardTab } from '@/components/admin/PolicyLeaderboardTab';
@@ -168,7 +169,7 @@ export const AdminSettingsPage: React.FC = () => {
   const isStaff =
     isSuperAdmin || effectiveRole === 'secretary' || canEditDraft || canManageEvents || canAccessCms || canContinuity;
 
-  const [membersSubTab, setMembersSubTab] = useState<'roles_matrix' | 'custody'>('roles_matrix');
+  const [membersSubTab, setMembersSubTab] = useState<'roles_matrix' | 'designations' | 'custody'>('roles_matrix');
   const [workflowSubTab, setWorkflowSubTab] = useState<'designer' | 'policy'>('designer');
   const [eventsSubTab, setEventsSubTab] = useState<'builder' | 'forms' | 'judging' | 'taxonomy'>('builder');
   const [systemSubTab, setSystemSubTab] = useState<'health' | 'backup' | 'export_centre' | 'recovery' | 'handover' | 'assets' | 'handbook' | 'audit'>('health');
@@ -371,6 +372,7 @@ export const AdminSettingsPage: React.FC = () => {
 
   const showPublishingToolbar =
     currentSection === 'branding' ||
+    (currentSection === 'members' && membersSubTab === 'designations') ||
     (currentSection === 'events' && eventsSubTab === 'taxonomy') ||
     (currentSection === 'workflows' && workflowSubTab === 'policy');
 
@@ -781,7 +783,7 @@ export const AdminSettingsPage: React.FC = () => {
                 </Link>
               </div>
 
-              <div className="inline-flex rounded-xl border border-beige-300 bg-white p-1 text-xs">
+              <div className="inline-flex flex-wrap rounded-xl border border-beige-300 bg-white p-1 text-xs gap-1">
                 <button
                   type="button"
                   onClick={() => setMembersSubTab('roles_matrix')}
@@ -792,6 +794,17 @@ export const AdminSettingsPage: React.FC = () => {
                   }`}
                 >
                   Custom Roles &amp; Permissions Matrix
+                </button>
+                <button
+                  type="button"
+                  onClick={() => setMembersSubTab('designations')}
+                  className={`rounded-lg px-3.5 py-1.5 font-semibold transition ${
+                    membersSubTab === 'designations'
+                      ? 'bg-navy-900 text-white'
+                      : 'text-navy-800 hover:bg-beige-100'
+                  }`}
+                >
+                  Institutional Designations
                 </button>
                 <button
                   type="button"
@@ -820,6 +833,12 @@ export const AdminSettingsPage: React.FC = () => {
                   onSuccess={(m) => setMsg(m)}
                   onError={(m) => setErr(m)}
                   onActionEnd={() => setBusy(false)}
+                />
+              ) : membersSubTab === 'designations' ? (
+                <InstitutionalDesignationsPanel
+                  draft={localDraft}
+                  canManage={isSuperAdmin}
+                  onChangeDraft={updateLocalDraft}
                 />
               ) : (
                 <RolesGovernanceTab
@@ -933,7 +952,11 @@ export const AdminSettingsPage: React.FC = () => {
               )}
 
               {eventsSubTab === 'taxonomy' && (
-                <TaxonomyConfigTab draft={localDraft} onChangeDraft={updateLocalDraft} />
+                <TaxonomyConfigTab
+                  draft={localDraft}
+                  canManageDesignations={isSuperAdmin}
+                  onChangeDraft={updateLocalDraft}
+                />
               )}
             </div>
           )}

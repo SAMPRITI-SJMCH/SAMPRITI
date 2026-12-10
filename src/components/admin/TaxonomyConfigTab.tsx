@@ -1,17 +1,22 @@
 import React, { useState } from 'react';
 import { Info, Plus, Tags, Trash2 } from 'lucide-react';
+import { InstitutionalDesignationsPanel } from '@/components/admin/InstitutionalDesignationsPanel';
 import type { DraftPortalConfiguration } from '@/types/domain';
 
 interface TaxonomyConfigTabProps {
   draft: DraftPortalConfiguration;
+  canManageDesignations?: boolean;
   onChangeDraft: (updater: (prev: DraftPortalConfiguration) => DraftPortalConfiguration, section: string) => void;
 }
 
-export const TaxonomyConfigTab: React.FC<TaxonomyConfigTabProps> = ({ draft, onChangeDraft }) => {
+export const TaxonomyConfigTab: React.FC<TaxonomyConfigTabProps> = ({
+  draft,
+  canManageDesignations = true,
+  onChangeDraft,
+}) => {
   const [newEvLabel, setNewEvLabel] = useState('');
   const [newAnnLabel, setNewAnnLabel] = useState('');
   const [newVenue, setNewVenue] = useState('');
-  const [newDesig, setNewDesig] = useState('');
 
   const addEventCategory = () => {
     const label = newEvLabel.trim();
@@ -277,66 +282,11 @@ export const TaxonomyConfigTab: React.FC<TaxonomyConfigTabProps> = ({ draft, onC
           </div>
         </div>
 
-        <div className="portal-card p-6 space-y-3 text-xs">
-          <h2 className="font-serif text-xl font-bold text-navy-900">Default Member Designations</h2>
-          <div className="flex flex-wrap gap-2">
-            {draft.taxonomy.defaultDesignations.map((d) => (
-              <span
-                key={d}
-                className="inline-flex items-center gap-1.5 rounded-full border border-beige-300 bg-beige-100 px-3 py-1 font-medium text-navy-900"
-              >
-                {d}
-                <button
-                  type="button"
-                  onClick={() =>
-                    onChangeDraft(
-                      (prev) => ({
-                        ...prev,
-                        taxonomy: {
-                          ...prev.taxonomy,
-                          defaultDesignations: prev.taxonomy.defaultDesignations.filter((x) => x !== d),
-                        },
-                      }),
-                      'taxonomy',
-                    )
-                  }
-                  className="text-slate-400 hover:text-rose-700"
-                >
-                  <Trash2 className="h-3 w-3" />
-                </button>
-              </span>
-            ))}
-          </div>
-          <div className="flex gap-2">
-            <input
-              value={newDesig}
-              onChange={(e) => setNewDesig(e.target.value)}
-              placeholder="Add default designation..."
-              className="input-field"
-            />
-            <button
-              type="button"
-              onClick={() => {
-                const d = newDesig.trim();
-                if (!d || draft.taxonomy.defaultDesignations.includes(d)) return;
-                onChangeDraft(
-                  (prev) => ({
-                    ...prev,
-                    taxonomy: {
-                      ...prev.taxonomy,
-                      defaultDesignations: [...prev.taxonomy.defaultDesignations, d],
-                    },
-                  }),
-                  'taxonomy',
-                );
-                setNewDesig('');
-              }}
-              className="btn-secondary shrink-0"
-            >
-              Add
-            </button>
-          </div>
-        </div>
+        <InstitutionalDesignationsPanel
+          draft={draft}
+          canManage={canManageDesignations}
+          onChangeDraft={onChangeDraft}
+        />
       </div>
     </div>
   );

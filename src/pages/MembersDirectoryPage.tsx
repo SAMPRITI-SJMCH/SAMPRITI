@@ -11,7 +11,7 @@ import type { UserRole } from '@/types/domain';
 
 export const MembersDirectoryPage: React.FC = () => {
   const { effectiveRole } = useAuth();
-  const { members, memberInvites, enrollmentRequests, hasPermission } = usePortalData();
+  const { members, memberInvites, enrollmentRequests, roleDefinitions, hasPermission } = usePortalData();
   const { config } = useConfiguration();
   const canManageDirectory = hasPermission('member_directory.manage');
   const canApproveMembership = hasPermission('membership.approve');
@@ -20,6 +20,9 @@ export const MembersDirectoryPage: React.FC = () => {
 
   const [queryText, setQueryText] = useState('');
   const [roleFilter, setRoleFilter] = useState<'all' | UserRole>('all');
+  const [customRoleFilter, setCustomRoleFilter] = useState<string>('all');
+  const [designationFilter, setDesignationFilter] = useState<string>('all');
+  const [statusFilter, setStatusFilter] = useState<'all' | 'active' | 'suspended'>('all');
   const [showAddModal, setShowAddModal] = useState(false);
 
   const [mode, setMode] = useState<'invite' | 'direct'>('invite');
@@ -34,18 +37,51 @@ export const MembersDirectoryPage: React.FC = () => {
   const [busy, setBusy] = useState(false);
   const [error, setError] = useState<string | null>(null);
 
+  const designationOptions = useMemo(
+    () =>
+      Array.from(
+        new Set([
+          ...(config.taxonomy.defaultDesignations || []),
+          ...members.map((m) => m.designation).filter(Boolean),
+        ]),
+      ).sort((a, b) => a.localeCompare(b)),
+    [config.taxonomy.defaultDesignations, members],
+  );
+
   const filtered = useMemo(() => {
     const q = queryText.trim().toLowerCase();
     return members.filter((m) => {
       if (roleFilter !== 'all' && m.role !== roleFilter) return false;
+      if (statusFilter !== 'all' && m.status !== statusFilter) return false;
+      if (customRoleFilter === '__none__' && m.customRoleId) return false;
+      if (customRoleFilter === '__any__' && !m.customRoleId) return false;
+      if (
+        customRoleFilter !== 'all' &&
+        customRoleFilter !== '__none__' &&
+        customRoleFilter !== '__any__' &&
+        m.customRoleId !== customRoleFilter
+      ) {
+        return false;
+      }
+      if (designationFilter !== 'all' && m.designation !== designationFilter) return false;
       if (!q) return true;
       return (
         m.name.toLowerCase().includes(q) ||
         m.email.toLowerCase().includes(q) ||
-        m.designation.toLowerCase().includes(q)
+        m.designation.toLowerCase().includes(q) ||
+        (m.batchOrDepartment || '').toLowerCase().includes(q) ||
+        (m.customRoleName || '').toLowerCase().includes(q)
       );
     });
-  }, [members, queryText, roleFilter]);
+  }, [members, queryText, roleFilter, customRoleFilter, designationFilter, statusFilter]);
+
+  const hasActiveFilters = Boolean(
+    queryText.trim() ||
+      roleFilter !== 'all' ||
+      customRoleFilter !== 'all' ||
+      designationFilter !== 'all' ||
+      statusFilter !== 'all',
+  );
 
   const unclaimedInvites = useMemo(
     () => memberInvites.filter((inv) => !inv.claimedByUid),
@@ -112,26 +148,92 @@ export const MembersDirectoryPage: React.FC = () => {
       </div>
 
       {/* Filters */}
-      <div className="portal-card p-4 flex flex-col sm:flex-row gap-3">
-        <div className="relative flex-1">
-          <Search className="pointer-events-none absolute left-3.5 top-3 h-4 w-4 text-slate-400" />
-          <input
-            value={queryText}
-            onChange={(e) => setQueryText(e.target.value)}
-            placeholder="Search by name, email, or designation..."
-            className="input-field pl-10"
-          />
+      <div className="portal-card p-4 space-y-3">
+        <div className="grid grid-cols-1 sm:grid-cols-2 lg:grid-cols-5 gap-3">
+          <div className="relative sm:col-span-2">
+            <Search className="pointer-events-none absolute left-3.5 top-3 h-4 w-4 text-slate-400" />
+            <input
+              value={queryText}
+              onChange={(e) => setQueryText(e.target.value)}
+              placeholder="Search name, email, designation, role, batch..."
+              className="input-field pl-10"
+            />
+          </div>
+          <select
+            value={roleFilter}
+            onChange={(e) => setRoleFilter(e.target.value as 'all' | UserRole)}
+            aria-label="Filter by security role"
+            className="input-field"
+          >
+            <option value="all">All Security Tiers</option>
+            <option value="super_admin">Super Admin</option>
+            <option value="secretary">Secretary</option>
+            <option value="member">Member</option>
+          </select>
+          <select
+            value={customRoleFilter}
+            onChange={(e) => setCustomRoleFilter(e.target.value)}
+            aria-label="Filter by custom society role"
+            className="input-field"
+          >
+            <option value="all">All Custom Roles</option>
+            <option value="__any__">Any Custom Role Assigned</option>
+            <option value="__none__">No Custom Role</option>
+            {roleDefinitions.map((r) => (
+              <option key={r.id} value={r.id}>
+                {r.name}
+                {r.status === 'archived' ? ' (Archived)' : ''}
+              </option>
+            ))}
+          </select>
+          <select
+            value={designationFilter}
+            onChange={(e) => setDesignationFilter(e.target.value)}
+            aria-label="Filter by institutional designation"
+            className="input-field"
+          >
+            <option value="all">All Designations</option>
+            {designationOptions.map((d) => (
+              <option key={d} value={d}>
+                {d}
+              </option>
+            ))}
+          </select>
         </div>
-        <select
-          value={roleFilter}
-          onChange={(e) => setRoleFilter(e.target.value as 'all' | UserRole)}
-          className="input-field sm:w-48"
-        >
-          <option value="all">All Roles</option>
-          <option value="super_admin">Super Admin</option>
-          <option value="secretary">Secretary</option>
-          <option value="member">Member</option>
-        </select>
+        <div className="flex flex-wrap items-center justify-between gap-2 text-xs text-slate-600">
+          <div className="flex flex-wrap items-center gap-3">
+            <span>
+              Showing <strong className="text-navy-900">{filtered.length}</strong> of {members.length} members
+            </span>
+            {canManageDirectory && (
+              <select
+                value={statusFilter}
+                onChange={(e) => setStatusFilter(e.target.value as 'all' | 'active' | 'suspended')}
+                aria-label="Filter by account status"
+                className="rounded-lg border border-beige-300 bg-white px-2.5 py-1 text-xs font-medium text-navy-900"
+              >
+                <option value="all">All Account Statuses</option>
+                <option value="active">Active Only</option>
+                <option value="suspended">Suspended Only</option>
+              </select>
+            )}
+          </div>
+          {hasActiveFilters && (
+            <button
+              type="button"
+              onClick={() => {
+                setQueryText('');
+                setRoleFilter('all');
+                setCustomRoleFilter('all');
+                setDesignationFilter('all');
+                setStatusFilter('all');
+              }}
+              className="text-xs font-semibold text-navy-800 hover:underline"
+            >
+              Reset Filters
+            </button>
+          )}
+        </div>
       </div>
 
       {/* Pending Access Requests Queue */}
@@ -288,6 +390,11 @@ export const MembersDirectoryPage: React.FC = () => {
                 <RoleBadge role={m.role} />
                 {m.customRoleName && (
                   <CustomRoleBadge name={m.customRoleName} color={m.customRoleBadgeColor} />
+                )}
+                {m.status === 'suspended' && (
+                  <span className="rounded-full border border-rose-200 bg-rose-50 px-2 py-0.5 text-[10px] font-bold uppercase text-rose-800">
+                    Suspended
+                  </span>
                 )}
               </div>
             </div>

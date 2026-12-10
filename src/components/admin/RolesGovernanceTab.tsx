@@ -1,7 +1,8 @@
 import React, { useState } from 'react';
-import { CheckCircle2, Shield, XCircle } from 'lucide-react';
+import { CheckCircle2, Eye, Shield, XCircle } from 'lucide-react';
 import { backendApi } from '@/services/functions/backendApi';
 import { RoleBadge } from '@/components/ui/Badges';
+import { PERMISSION_CATALOG, getBuiltinTierPermissions } from '@/config/permissionCatalog';
 import type {
   BootstrapConfigInfo,
   MemberProfile,
@@ -38,6 +39,22 @@ export const RolesGovernanceTab: React.FC<RolesGovernanceTabProps> = ({
   const [incomingUid, setIncomingUid] = useState('');
   const [confirmEmail, setConfirmEmail] = useState('');
   const [demoteOutgoingTo, setDemoteOutgoingTo] = useState<'secretary' | 'member' | 'keep'>('secretary');
+  const [previewTier, setPreviewTier] = useState<UserRole>('secretary');
+
+  const BUILTIN_TIER_SUMMARY: Record<UserRole, { summary: string; custodyNote: string }> = {
+    super_admin: {
+      summary: 'Full governance authority across roles, workflow publishing, website publishing, backups, exports, and annual succession.',
+      custodyNote: 'Single primary custodian lock enforced by Firestore Rules; changes only via verified two-step succession.',
+    },
+    secretary: {
+      summary: 'Operational coordination across member onboarding, tasks, submission reviews, events, announcements, and drafts within credit caps.',
+      custodyNote: 'Cannot publish live configuration changes, grant Super Admin roles, or override archived sessions.',
+    },
+    member: {
+      summary: 'Standard society contributor access: view events/directory, participate in tasks & competitions, and manage own profile.',
+      custodyNote: 'Cannot elevate privileges, view private phone records of peers, or review own/unassigned submissions unless delegated.',
+    },
+  };
 
   const activePending = Boolean(
     successionRecord &&
@@ -118,6 +135,54 @@ export const RolesGovernanceTab: React.FC<RolesGovernanceTabProps> = ({
 
       {isSuperAdmin && (
         <>
+          <div className="portal-card p-6 space-y-4">
+            <div className="flex flex-wrap items-center justify-between gap-2">
+              <div>
+                <h2 className="font-serif text-xl font-bold text-navy-900 flex items-center gap-2">
+                  <Eye className="h-5 w-5 text-navy-800" />
+                  Built-In Security Tier Descriptions &amp; Effective Permissions
+                </h2>
+                <p className="text-xs text-slate-600 mt-0.5">
+                  Preview exact permissions enforced for each base security tier independently of member display designations.
+                </p>
+              </div>
+              <div className="inline-flex rounded-xl border border-beige-300 bg-beige-50 p-1 text-xs">
+                {(['super_admin', 'secretary', 'member'] as UserRole[]).map((t) => (
+                  <button
+                    key={t}
+                    type="button"
+                    onClick={() => setPreviewTier(t)}
+                    className={`rounded-lg px-3 py-1 font-semibold transition ${
+                      previewTier === t ? 'bg-navy-900 text-white' : 'text-navy-800 hover:bg-white'
+                    }`}
+                  >
+                    {t === 'super_admin' ? 'Super Admin' : t === 'secretary' ? 'Secretary' : 'Member'}
+                  </button>
+                ))}
+              </div>
+            </div>
+            <div className="rounded-xl border border-beige-200 bg-beige-50/70 p-4 text-xs space-y-2.5">
+              <p className="font-semibold text-navy-900">{BUILTIN_TIER_SUMMARY[previewTier].summary}</p>
+              <p className="text-[11px] text-slate-600">{BUILTIN_TIER_SUMMARY[previewTier].custodyNote}</p>
+              <div className="flex flex-wrap gap-1.5 pt-1">
+                {PERMISSION_CATALOG.filter((p) => getBuiltinTierPermissions(previewTier)[p.key]).map((p) => (
+                  <span
+                    key={p.key}
+                    className="rounded-full border border-emerald-200 bg-emerald-50 px-2.5 py-0.5 text-[10px] font-semibold text-emerald-900"
+                    title={p.description}
+                  >
+                    {p.label}
+                  </span>
+                ))}
+                {PERMISSION_CATALOG.every((p) => !getBuiltinTierPermissions(previewTier)[p.key]) && (
+                  <span className="text-[11px] italic text-slate-500">
+                    Baseline contributor tier has zero administrative privileges unless assigned an active custom role.
+                  </span>
+                )}
+              </div>
+            </div>
+          </div>
+
           <div className="portal-card p-6 overflow-x-auto">
             <h2 className="font-serif text-xl font-bold text-navy-900 mb-4">
               Appoint Secretaries &amp; Manage Access

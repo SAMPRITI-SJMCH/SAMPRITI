@@ -2,9 +2,85 @@ import { DEFAULT_CREDIT_POLICY, DEFAULT_PORTAL_CONFIG } from '@/services/db/admi
 import type {
   CreditPolicySettings,
   DraftPortalConfiguration,
+  InstitutionalDesignationConfig,
   PortalConfigSettings,
   PublishedPortalConfiguration,
 } from '@/types/domain';
+
+export const DEFAULT_DESIGNATION_ITEMS: InstitutionalDesignationConfig[] = [
+  {
+    id: 'secretary_super_admin',
+    label: 'Secretary / Super Admin',
+    description: 'Primary institutional executive display title for the active custodian.',
+    status: 'active',
+    sortOrder: 1,
+  },
+  {
+    id: 'secretary',
+    label: 'Secretary',
+    description: 'Coordinates society operations, records, events, and member administration.',
+    status: 'active',
+    sortOrder: 2,
+  },
+  {
+    id: 'assistant_secretary',
+    label: 'Assistant Secretary',
+    description: 'Supports secretarial coordination, attendance, and member communications.',
+    status: 'active',
+    sortOrder: 3,
+  },
+  {
+    id: 'editorial_lead',
+    label: 'Editorial Lead',
+    description: 'Leads journal manuscript screening, proofreading, and editorial curation.',
+    status: 'active',
+    sortOrder: 4,
+  },
+  {
+    id: 'research_lead',
+    label: 'Research Lead',
+    description: 'Coordinates clinical & academic research initiatives and workshops.',
+    status: 'active',
+    sortOrder: 5,
+  },
+  {
+    id: 'event_lead',
+    label: 'Event Lead',
+    description: 'Organizes symposiums, literary competitions, and society logistics.',
+    status: 'active',
+    sortOrder: 6,
+  },
+  {
+    id: 'technical_lead',
+    label: 'Technical Lead',
+    description: 'Maintains digital layouts, portal settings, and CMS content presentation.',
+    status: 'active',
+    sortOrder: 7,
+  },
+  {
+    id: 'reviewer',
+    label: 'Reviewer',
+    description: 'Evaluates assigned task submissions and manuscript review stages.',
+    status: 'active',
+    sortOrder: 8,
+  },
+  {
+    id: 'general_society_member',
+    label: 'General Society Member',
+    description: 'Active SAMPRITI member participating in tasks, events, and publications.',
+    status: 'active',
+    sortOrder: 9,
+  },
+];
+
+export function deriveDesignationItemsFromStrings(list: string[]): InstitutionalDesignationConfig[] {
+  return list.map((label, idx) => ({
+    id: label.toLowerCase().replace(/[^a-z0-9]+/g, '_').replace(/^_|_$/g, '') || `desig_${idx + 1}`,
+    label,
+    status: 'active',
+    sortOrder: idx + 1,
+  }));
+}
 
 export const SAMPRITI_SOCIETY_ID = 'sampriti';
 
@@ -52,14 +128,8 @@ export const DEFAULT_PUBLISHED_CONFIG: PublishedPortalConfiguration = {
       { id: 'urgent', label: 'Urgent', badgeTone: 'rose', enabled: true, sortOrder: 4 },
     ],
     defaultVenues: ['SJMCH Auditorium, Puri', 'Central Lecture Theatre', 'Library Seminar Hall'],
-    defaultDesignations: [
-      'Editorial Member',
-      'Senior Editor',
-      'Proofreading Lead',
-      'Design & Layout Lead',
-      'Society Secretary',
-      'Secretary / Super Admin',
-    ],
+    defaultDesignations: DEFAULT_DESIGNATION_ITEMS.map((d) => d.label),
+    designationItems: DEFAULT_DESIGNATION_ITEMS,
   },
   rolesAndPermissions: {
     customRoleLabels: {
@@ -189,10 +259,23 @@ export function hydratePublishedConfig(
           ? rawPublished.taxonomy.defaultVenues
           : base.taxonomy.defaultVenues,
       defaultDesignations:
-        Array.isArray(rawPublished.taxonomy?.defaultDesignations) &&
-        rawPublished.taxonomy.defaultDesignations.length > 0
-          ? rawPublished.taxonomy.defaultDesignations
-          : base.taxonomy.defaultDesignations,
+        Array.isArray(rawPublished.taxonomy?.designationItems) &&
+        rawPublished.taxonomy.designationItems.length > 0
+          ? rawPublished.taxonomy.designationItems
+              .filter((d) => d.status === 'active')
+              .map((d) => d.label)
+          : Array.isArray(rawPublished.taxonomy?.defaultDesignations) &&
+              rawPublished.taxonomy.defaultDesignations.length > 0
+            ? rawPublished.taxonomy.defaultDesignations
+            : base.taxonomy.defaultDesignations,
+      designationItems:
+        Array.isArray(rawPublished.taxonomy?.designationItems) &&
+        rawPublished.taxonomy.designationItems.length > 0
+          ? rawPublished.taxonomy.designationItems
+          : Array.isArray(rawPublished.taxonomy?.defaultDesignations) &&
+              rawPublished.taxonomy.defaultDesignations.length > 0
+            ? deriveDesignationItemsFromStrings(rawPublished.taxonomy.defaultDesignations)
+            : DEFAULT_DESIGNATION_ITEMS,
     },
     rolesAndPermissions: {
       customRoleLabels: {
