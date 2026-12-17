@@ -49,11 +49,11 @@ export const ADMINISTRATOR_HANDBOOK_ARTICLES: HandbookArticle[] = [
     title: '3. Dynamic Roles & Granular Permissions',
     category: 'Governance & Continuity',
     studioSection: 'members',
-    summary: 'Creating custom student/faculty roles without giving away Super Admin or website publishing custody.',
+    summary: 'Separating institutional designations (Assistant Secretary, Secretary, Editor, etc.) from system security authorities and custom roles.',
     steps: [
       'Open Admin Studio -> Members & Governance -> Custom Roles & Permissions Matrix.',
       'Create or duplicate a role, select specific checkboxes (e.g., submissions.review, cms.content.edit), and preview effective capabilities.',
-      'Assign the active role to members; archiving a custom role revokes its rule-enforced privileges immediately.',
+      'Assign custom roles to members or manage serving Secretaries independently; institutional display designations never grant or limit Super Admin custody.',
     ],
     cautions: [
       'Default Secretaries can edit Website drafts/media/publications, while cms.publish, continuity.backup, continuity.recovery, and continuity.assets remain restricted unless explicitly delegated.',
@@ -223,13 +223,13 @@ export const ADMINISTRATOR_HANDBOOK_ARTICLES: HandbookArticle[] = [
   },
   {
     id: 'annual-handover',
-    title: '15. Annual Secretary Succession & Handover',
+    title: '15. Annual Office-Bearer Handover & Super Admin Custody Succession',
     category: 'Governance & Continuity',
     studioSection: 'system',
-    summary: 'Coordinating session archival, backup verification, assets, and optional Super Admin transfer.',
+    summary: 'Coordinating session archival, backup verification, assets, and optional designation-agnostic Super Admin custody transfer.',
     steps: [
       'Open System & Recovery -> Annual Handover Centre and work through the outgoing, incoming, technical, and governance checklists.',
-      'Run Academic Session Rollover (for the new year) and Two-Step Super Admin Succession (when transferring ownership) independently.',
+      'Run Academic Session Rollover (for the new year) and Two-Step Super Admin Succession (nominating any eligible, verified, active successor regardless of designation) independently.',
       'Complete and save the Handover Record after verifying a recent backup and reviewing the Institutional Asset Register.',
     ],
     cautions: [

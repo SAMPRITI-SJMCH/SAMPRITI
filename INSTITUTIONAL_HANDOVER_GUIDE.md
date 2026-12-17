@@ -1,12 +1,12 @@
 # SAMPRITI Annual Institutional Handover Guide
 
-This guide ensures outgoing and incoming Secretaries/Super Admins can transfer institutional governance cleanly every academic year without developer involvement.
+This guide ensures outgoing and incoming office bearers and institutional custodians (such as the serving Secretary, Assistant Secretary, or any nominated successor) can transfer governance cleanly every academic year without developer involvement.
 
 ---
 
 ## 1. Two Independent Processes (Never Conflated)
 1. **Academic Session Rollover (`Admin Studio → Academic Sessions`):** Closes the outgoing academic year, freezes its leaderboard and office-bearer snapshots (`academic_sessions/{id}`), optionally carries forward unfinished tasks, and activates the next term (`system_settings/active_session`).
-2. **Two-Step Super Admin Custody Succession (`Admin Studio → Members & Governance`):** Transfers the portal Super Admin custodian seat (`system_settings/bootstrap.claimedByUid`) via outgoing nomination and verified incoming acceptance, revoking outgoing elevated authority automatically.
+2. **Two-Step Super Admin Custody Succession (`Admin Studio → Members & Governance`):** Transfers the portal Super Admin custodian seat (`system_settings/bootstrap.claimedByUid`) via outgoing nomination of any eligible, active, email-verified successor (regardless of institutional designation) and verified incoming acceptance, revoking outgoing elevated authority automatically.
 
 Both actions run independently and are coordinated cleanly through **Admin Studio → System & Recovery → Annual Handover**.
 
@@ -16,7 +16,7 @@ Both actions run independently and are coordinated cleanly through **Admin Studi
 1. **Export Pre-Handover Backup:** In **Backup Centre**, run a full JSON export (and CSVs if needed) and verify the logged SHA-256 manifest.
 2. **Review Website & Publications:** In **Website Manager**, publish any approved drafts, ensure the outgoing session's **Editorial Board** is finalized (`editorial_boards`), and confirm Volume publications are tagged with the closing `sessionId`.
 3. **Run Academic Session Rollover:** In **Academic Sessions**, review unfinished tasks/ongoing events, capture preflight snapshots, and execute Rollover to activate the new session.
-4. **Onboard Incoming Secretary & Optional Authority Transfer:** Verify the incoming custodian has signed in with a verified email, nominate them under **Members & Governance → Custody Succession** (only if institutional email/UID changes), and confirm they click **Verify & Accept Super Admin Custody**.
+4. **Onboard Incoming Office Bearers & Optional Custody Transfer:** Verify any incoming serving Secretary (`Authority: Secretary`) has an active account, and if transferring portal ownership, nominate any eligible, active, email-verified member under **Members & Governance → Custody Succession** regardless of designation so they can click **Verify & Accept Super Admin Custody**.
 5. **Audit the Institutional Asset Register:** Open **System & Recovery → Asset Register** and confirm every external custodian contact and renewal date is accurate (zero passwords stored).
 6. **Finalize Handover Record:** Complete the checklist in **Annual Handover Centre** and click **Finalize Handover Record**.
 

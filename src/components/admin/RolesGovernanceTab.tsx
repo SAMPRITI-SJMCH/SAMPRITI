@@ -43,16 +43,16 @@ export const RolesGovernanceTab: React.FC<RolesGovernanceTabProps> = ({
 
   const BUILTIN_TIER_SUMMARY: Record<UserRole, { summary: string; custodyNote: string }> = {
     super_admin: {
-      summary: 'Full governance authority across roles, workflow publishing, website publishing, backups, exports, and annual succession.',
-      custodyNote: 'Single primary custodian lock enforced by Firestore Rules; changes only via verified two-step succession.',
+      summary: 'System security authority for institutional custody, custom roles, workflow/website publishing, backups, exports, and verified succession.',
+      custodyNote: 'Designation-independent authority locked by Firestore Rules; transfers only via verified two-step nomination to any eligible member.',
     },
     secretary: {
-      summary: 'Operational coordination across member onboarding, tasks, submission reviews, events, announcements, and drafts within credit caps.',
-      custodyNote: 'Cannot publish live configuration changes, grant Super Admin roles, or override archived sessions.',
+      summary: 'Separate serving Secretary operational tier: onboarding, directory management, tasks, submission reviews, events, notices, and configurable credit caps.',
+      custodyNote: 'Independently configurable with Secretary limits or custom role grants; never overwrites or locks Super Admin custody.',
     },
     member: {
-      summary: 'Standard society contributor access: view events/directory, participate in tasks & competitions, and manage own profile.',
-      custodyNote: 'Cannot elevate privileges, view private phone records of peers, or review own/unassigned submissions unless delegated.',
+      summary: 'Standard society contributor authority: view events/directory, participate in tasks & competitions, and edit own profile display details.',
+      custodyNote: 'Cannot elevate privileges or read private peer contact records; may hold delegated custom roles or task-specific reviewer/leader scope.',
     },
   };
 
@@ -190,9 +190,9 @@ export const RolesGovernanceTab: React.FC<RolesGovernanceTabProps> = ({
             <table className="w-full text-left text-xs">
               <thead>
                 <tr className="border-b border-beige-200 uppercase tracking-wider text-slate-500">
-                  <th className="py-2.5 pr-4">Member</th>
-                  <th className="py-2.5 pr-4">Current Role</th>
-                  <th className="py-2.5 pr-4">Assign Role</th>
+                  <th className="py-2.5 pr-4">Member &amp; Designation</th>
+                  <th className="py-2.5 pr-4">System Authority</th>
+                  <th className="py-2.5 pr-4">Assign Authority</th>
                   <th className="py-2.5">Account Status</th>
                 </tr>
               </thead>
@@ -201,6 +201,9 @@ export const RolesGovernanceTab: React.FC<RolesGovernanceTabProps> = ({
                   <tr key={m.uid}>
                     <td className="py-3 pr-4">
                       <p className="font-semibold text-navy-900">{m.name}</p>
+                      <p className="text-[11px] text-navy-700">
+                        Designation: <span className="font-medium">{m.designation}</span>
+                      </p>
                       <p className="text-slate-500">{m.email}</p>
                     </td>
                     <td className="py-3 pr-4">
@@ -245,8 +248,10 @@ export const RolesGovernanceTab: React.FC<RolesGovernanceTabProps> = ({
                 Two-Step Super Admin Custody &amp; Succession
               </h2>
               <p className="mt-1 text-xs text-slate-600">
-                Rule-enforced handover: nominate an active successor below. Custody transfers only
-                after the incoming successor signs in with a verified email and clicks Accept.
+                Rule-enforced handover: nominate any eligible, active, email-verified member —
+                regardless of institutional designation (Secretary, Assistant Secretary, Core Member,
+                Editor, etc.). Custody transfers only after the nominee verifies their email and clicks
+                Accept.
               </p>
               {bootstrapInfo?.superAdminEmail && (
                 <p className="mt-2 rounded-lg border border-beige-300 bg-white px-3 py-2 text-xs text-navy-900">
@@ -324,7 +329,7 @@ export const RolesGovernanceTab: React.FC<RolesGovernanceTabProps> = ({
                       .filter((m) => m.status === 'active' && m.uid !== currentUid)
                       .map((m) => (
                         <option key={m.uid} value={m.uid}>
-                          {m.name} ({m.email})
+                          {m.name} — {m.designation} ({m.email})
                         </option>
                       ))}
                   </select>

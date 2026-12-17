@@ -380,14 +380,24 @@ export const MembersDirectoryPage: React.FC = () => {
                 <MemberAvatar name={m.name} avatarUrl={m.avatarUrl} size="lg" />
                 <div className="min-w-0">
                   <h2 className="font-serif text-xl font-bold text-navy-900 truncate">{m.name}</h2>
-                  <p className="text-xs font-medium text-slate-600 truncate">{m.designation}</p>
+                  <p className="text-xs font-medium text-slate-700 truncate">
+                    <span className="text-[10px] font-bold uppercase tracking-wider text-slate-500 mr-1">
+                      Designation:
+                    </span>
+                    {m.designation}
+                  </p>
                   {m.batchOrDepartment && (
                     <p className="text-[11px] text-slate-500 truncate">{m.batchOrDepartment}</p>
                   )}
                 </div>
               </div>
               <div className="flex flex-col items-end gap-1.5 shrink-0">
-                <RoleBadge role={m.role} />
+                <div className="flex flex-col items-end">
+                  <span className="text-[9px] font-bold uppercase tracking-wider text-slate-400 mb-0.5">
+                    Authority
+                  </span>
+                  <RoleBadge role={m.role} />
+                </div>
                 {m.customRoleName && (
                   <CustomRoleBadge name={m.customRoleName} color={m.customRoleBadgeColor} />
                 )}

@@ -123,7 +123,6 @@ function buildBaselinePublishedConfig({ uid, displayName, now }) {
       ],
       defaultVenues: ['SJMCH Auditorium, Puri', 'Central Lecture Theatre', 'Library Seminar Hall'],
       defaultDesignations: [
-        'Secretary / Super Admin',
         'Secretary',
         'Assistant Secretary',
         'Core Member',
@@ -137,18 +136,17 @@ function buildBaselinePublishedConfig({ uid, displayName, now }) {
         'General Society Member',
       ],
       designationItems: [
-        { id: 'secretary_super_admin', label: 'Secretary / Super Admin', description: 'Primary institutional executive display title for the active custodian.', status: 'active', sortOrder: 1 },
-        { id: 'secretary', label: 'Secretary', description: 'Coordinates society operations, records, events, and member administration.', status: 'active', sortOrder: 2 },
-        { id: 'assistant_secretary', label: 'Assistant Secretary', description: 'Supports secretarial coordination, attendance, and member communications.', status: 'active', sortOrder: 3 },
-        { id: 'core_member', label: 'Core Member', description: 'Core executive member supporting cross-committee activities without elevated admin rights.', status: 'active', sortOrder: 4 },
-        { id: 'team_leader', label: 'Team Leader', description: 'Coordinates deliverables, team briefs, and progress within assigned task teams.', status: 'active', sortOrder: 5 },
-        { id: 'editor', label: 'Editor', description: 'Edits, proofreads, and prepares journal articles and society publication copy.', status: 'active', sortOrder: 6 },
-        { id: 'reviewer', label: 'Reviewer', description: 'Evaluates assigned task submissions and manuscript review stages.', status: 'active', sortOrder: 7 },
-        { id: 'editorial_lead', label: 'Editorial Lead', description: 'Leads journal manuscript screening, proofreading, and editorial curation.', status: 'active', sortOrder: 8 },
-        { id: 'research_lead', label: 'Research Lead', description: 'Coordinates clinical & academic research initiatives and workshops.', status: 'active', sortOrder: 9 },
-        { id: 'event_lead', label: 'Event Lead', description: 'Organizes symposiums, literary competitions, and society logistics.', status: 'active', sortOrder: 10 },
-        { id: 'technical_lead', label: 'Technical Lead', description: 'Maintains digital layouts, portal settings, and CMS content presentation.', status: 'active', sortOrder: 11 },
-        { id: 'general_society_member', label: 'General Society Member', description: 'Active SAMPRITI member participating in tasks, events, and publications.', status: 'active', sortOrder: 12 },
+        { id: 'secretary', label: 'Secretary', description: 'Serving Society Secretary coordinating operations, records, events, and member administration.', status: 'active', sortOrder: 1 },
+        { id: 'assistant_secretary', label: 'Assistant Secretary', description: 'Assistant Secretary supporting institutional coordination, governance, and member workflows.', status: 'active', sortOrder: 2 },
+        { id: 'core_member', label: 'Core Member', description: 'Core executive member supporting cross-committee activities without elevated admin rights.', status: 'active', sortOrder: 3 },
+        { id: 'team_leader', label: 'Team Leader', description: 'Coordinates deliverables, team briefs, and progress within assigned task teams.', status: 'active', sortOrder: 4 },
+        { id: 'editor', label: 'Editor', description: 'Edits, proofreads, and prepares journal articles and society publication copy.', status: 'active', sortOrder: 5 },
+        { id: 'reviewer', label: 'Reviewer', description: 'Evaluates assigned task submissions and manuscript review stages.', status: 'active', sortOrder: 6 },
+        { id: 'editorial_lead', label: 'Editorial Lead', description: 'Leads journal manuscript screening, proofreading, and editorial curation.', status: 'active', sortOrder: 7 },
+        { id: 'research_lead', label: 'Research Lead', description: 'Coordinates clinical & academic research initiatives and workshops.', status: 'active', sortOrder: 8 },
+        { id: 'event_lead', label: 'Event Lead', description: 'Organizes symposiums, literary competitions, and society logistics.', status: 'active', sortOrder: 9 },
+        { id: 'technical_lead', label: 'Technical Lead', description: 'Maintains digital layouts, portal settings, and CMS content presentation.', status: 'active', sortOrder: 10 },
+        { id: 'general_society_member', label: 'General Society Member', description: 'Active SAMPRITI member participating in tasks, events, and publications.', status: 'active', sortOrder: 11 },
       ],
     },
     rolesAndPermissions: {
@@ -369,7 +367,7 @@ async function run() {
 
   const now = new Date().toISOString();
   const displayName = args.name || user.displayName || user.email.split('@')[0];
-  const designation = args.designation || 'Secretary / Super Admin';
+  const designation = args.designation || 'Assistant Secretary';
   const publishedConfig = buildBaselinePublishedConfig({ uid: user.uid, displayName, now });
 
   console.log('--- Atomic Bootstrap Preflight Verified ---');

@@ -2956,3 +2956,96 @@ describe('15. Phase 5B Task-Specific Reviewer Isolation & Team Leader Coordinati
     await assertSucceeds(getDoc(doc(admin1Db, 'tasks', 'task_scoped_5b')));
   });
 });
+
+describe('16. Phase 5B Governance Correction — Designation-Agnostic Super Admin Custody & Succession', () => {
+  it('supports Assistant Secretary Super Admin separate from serving Secretary and allows verified succession to any nominated designation', async () => {
+    const admin1Db = testEnv
+      .authenticatedContext('admin1', { email: 'official-society@example.org', email_verified: true })
+      .firestore();
+    const secDb = testEnv.authenticatedContext('sec1', { email: 'sec1@example.org', email_verified: true }).firestore();
+    const mem1Db = testEnv.authenticatedContext('mem1', { email: 'mem1@example.org', email_verified: true }).firestore();
+
+    // Update admin1 designation to Assistant Secretary and mem1 to Core Member while sec1 remains serving Secretary
+    await assertSucceeds(
+      updateDoc(doc(admin1Db, 'members', 'admin1'), {
+        designation: 'Assistant Secretary',
+        updatedAt: 't1',
+      }),
+    );
+    await assertSucceeds(
+      updateDoc(doc(secDb, 'members', 'sec1'), {
+        designation: 'Secretary',
+        updatedAt: 't1',
+      }),
+    );
+    await assertSucceeds(
+      updateDoc(doc(mem1Db, 'members', 'mem1'), {
+        designation: 'Core Member',
+        updatedAt: 't1',
+      }),
+    );
+
+    // Serving Secretary (role: secretary) cannot self-claim Super Admin authority or alter bootstrap custody
+    await assertFails(updateDoc(doc(secDb, 'members', 'sec1'), { role: 'super_admin', updatedAt: 't2' }));
+    await assertFails(updateDoc(doc(secDb, 'system_settings', 'bootstrap'), { claimedByUid: 'sec1' }));
+
+    // Assistant Secretary Super Admin nominates eligible active verified member mem1 (Core Member designation)
+    await assertSucceeds(
+      setDoc(doc(admin1Db, 'system_settings', 'succession'), {
+        outgoingUid: 'admin1',
+        incomingUid: 'mem1',
+        incomingEmail: 'mem1@example.org',
+        demoteOutgoingTo: 'member',
+        status: 'pending_acceptance',
+        expiresAtMs: Date.now() + 3_600_000,
+        createdAt: 't2',
+        updatedAt: 't2',
+      }),
+    );
+
+    // Verified nominee mem1 accepts atomically, gaining super_admin authority while retaining Core Member designation
+    const acceptBatch = writeBatch(mem1Db);
+    acceptBatch.update(doc(mem1Db, 'members', 'mem1'), {
+      role: 'super_admin',
+      status: 'active',
+      updatedAt: 't3',
+    });
+    acceptBatch.update(doc(mem1Db, 'system_settings', 'bootstrap'), {
+      superAdminEmail: 'mem1@example.org',
+      claimedByUid: 'mem1',
+      bootstrapLocked: true,
+      transferredFromUid: 'admin1',
+      claimedAt: 't3',
+      updatedAt: 't3',
+    });
+    acceptBatch.update(doc(mem1Db, 'members', 'admin1'), {
+      role: 'member',
+      roleRevokedAt: 't3',
+      updatedAt: 't3',
+    });
+    acceptBatch.update(doc(mem1Db, 'system_settings', 'succession'), {
+      status: 'completed',
+      acceptedByUid: 'mem1',
+      acceptedAt: 't3',
+      updatedAt: 't3',
+    });
+    acceptBatch.set(doc(mem1Db, 'audit_logs', 'succ_5b_core_member'), {
+      actorUid: 'mem1',
+      actorEmail: 'mem1@example.org',
+      actorRole: 'super_admin',
+      action: 'member.super_admin_succession_accepted',
+      targetType: 'member',
+      targetId: 'mem1',
+      details: { outgoingUid: 'admin1', incomingEmail: 'mem1@example.org', demoteOutgoingTo: 'member' },
+      createdAt: 't3',
+    });
+    await assertSucceeds(acceptBatch.commit());
+
+    const incomingAfter = await getDoc(doc(mem1Db, 'members', 'mem1'));
+    expect(incomingAfter.data()?.role).toBe('super_admin');
+    expect(incomingAfter.data()?.designation).toBe('Core Member');
+    const secAfter = await getDoc(doc(secDb, 'members', 'sec1'));
+    expect(secAfter.data()?.role).toBe('secretary');
+    expect(secAfter.data()?.designation).toBe('Secretary');
+  });
+});

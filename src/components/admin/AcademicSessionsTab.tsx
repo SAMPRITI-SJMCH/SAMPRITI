@@ -620,12 +620,12 @@ export const AcademicSessionsTab: React.FC<AcademicSessionsTabProps> = ({
               />
               <div>
                 <p className="font-semibold text-navy-900">
-                  2. Two-Step Incoming Secretary / Super Admin Handover
+                  2. Two-Step Super Admin Custody Handover
                 </p>
                 <p className="text-slate-600">
                   {successionCompletedRecently
-                    ? 'Latest custody succession completed atomically.'
-                    : 'Transfer Super Admin custody cleanly when changing chief custodians.'}
+                    ? 'Latest Super Admin custody handover completed atomically.'
+                    : 'Optionally nominate any eligible, active, verified successor when transferring Super Admin custody.'}
                 </p>
               </div>
             </div>

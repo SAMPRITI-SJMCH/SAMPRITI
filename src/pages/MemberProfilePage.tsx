@@ -166,9 +166,21 @@ export const MemberProfilePage: React.FC = () => {
                   <h1 className="font-serif text-2xl sm:text-3xl font-bold text-navy-900 break-words">
                     {member.name}
                   </h1>
-                  <RoleBadge role={member.role} />
                 </div>
-                <p className="mt-0.5 text-sm font-medium text-navy-700">{member.designation}</p>
+                <div className="mt-1.5 flex flex-wrap items-center gap-x-4 gap-y-1.5 text-xs sm:text-sm">
+                  <p className="font-medium text-navy-800">
+                    <span className="text-[11px] font-bold uppercase tracking-wider text-slate-500 mr-1.5">
+                      Designation:
+                    </span>
+                    {member.designation}
+                  </p>
+                  <div className="inline-flex items-center gap-1.5">
+                    <span className="text-[11px] font-bold uppercase tracking-wider text-slate-500">
+                      Authority:
+                    </span>
+                    <RoleBadge role={member.role} />
+                  </div>
+                </div>
                 <p className="text-xs text-slate-500 mt-1">
                   {member.batchOrDepartment || 'SJMCH, Puri'} • Joined{' '}
                   {new Date(member.joinedAt).toLocaleDateString('en-IN')}

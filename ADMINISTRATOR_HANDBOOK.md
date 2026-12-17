@@ -17,7 +17,7 @@
 12. **Central Media Library & Draft Isolation:** Separating `/cms_media/draft/*` from `/cms_media/public/*`, alt text & attribution, optional image compression, and referenced media deletion protection.
 13. **Website Publishing, Preview & 1-Click Rollback:** Reviewing `/website-preview` (Draft vs Published) and executing atomic releases or sequential rollbacks.
 14. **Backup & Non-Destructive Recovery:** Exporting SHA-256 verified JSON/CSV backups, validating backups against manipulation/unsupported schemas, and restoring drafts safely.
-15. **Annual Secretary Succession & Handover:** Coordinating checklists across Backup, Rollover, Two-Step Custody Succession, Website review, and Asset Register sign-off.
+15. **Annual Office-Bearer Handover & Super Admin Custody Succession:** Coordinating checklists across Backup, Rollover, designation-agnostic Two-Step Custody Succession, Website review, and Asset Register sign-off (keeping institutional Designations such as Secretary or Assistant Secretary independent from system Authority).
 16. **Troubleshooting Common Issues:** Checking Institutional Health Overview, verifying email verification tokens, deployed `firestore.rules`, and emulator-vs-production mode flags.
 17. **Institutional Maintenance & Asset Register:** Documenting domains, hosting, Firebase IDs, Git repo ownership, and renewals strictly without passwords or secrets.
 

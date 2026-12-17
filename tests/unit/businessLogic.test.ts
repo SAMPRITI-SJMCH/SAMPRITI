@@ -777,7 +777,6 @@ describe('Stage 2.5 Website CMS Permissions, Validation & Safe Projections', () 
 
   it('supports all Phase 5B institutional designations independently from security authority and hydrates legacy lists', () => {
     const expected = [
-      'Secretary / Super Admin',
       'Secretary',
       'Assistant Secretary',
       'Core Member',
@@ -794,6 +793,7 @@ describe('Stage 2.5 Website CMS Permissions, Validation & Safe Projections', () 
       expect(DEFAULT_PUBLISHED_CONFIG.taxonomy.defaultDesignations).toContain(label);
     }
     expect(DEFAULT_PUBLISHED_CONFIG.taxonomy.defaultDesignations).not.toContain('Faculty Advisor / Super Admin');
+    expect(DEFAULT_PUBLISHED_CONFIG.taxonomy.defaultDesignations).not.toContain('Secretary / Super Admin');
 
     const hydratedLegacy = hydratePublishedConfig({
       taxonomy: {

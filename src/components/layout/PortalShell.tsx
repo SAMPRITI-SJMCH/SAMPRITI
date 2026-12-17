@@ -193,15 +193,18 @@ export const PortalShell: React.FC<{ children: React.ReactNode }> = ({ children 
             <p className="truncate text-sm font-semibold text-white">{profile?.name}</p>
             <p
               title={`Institutional Designation (display title): ${profile?.designation || 'Unassigned'}`}
-              className="truncate text-xs text-navy-200"
+              className="truncate text-[11px] text-navy-200"
             >
-              {profile?.designation}
+              <span className="text-beige-300/75">Designation:</span>{' '}
+              {profile?.designation || 'Unassigned'}
             </p>
           </div>
         </div>
         <div className="mt-3 flex items-center justify-between gap-2">
           <div className="flex items-center gap-1.5 min-w-0">
-            <span className="text-[10px] uppercase tracking-wider text-beige-300/80 shrink-0">Access</span>
+            <span className="text-[10px] uppercase tracking-wider text-beige-300/80 shrink-0">
+              Authority:
+            </span>
             <RoleBadge role={effectiveRole} />
           </div>
           <button
