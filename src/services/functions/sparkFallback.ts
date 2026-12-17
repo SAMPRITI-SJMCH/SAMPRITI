@@ -1173,11 +1173,27 @@ export const sparkBackendApi = {
     const user = getCallerIdentity();
     const { db } = getFirebaseClient();
     const callerCtx = await getCallerAuthContextSpark(user.uid);
-    if (!callerCtx.permissions['tasks.manage'] && !callerCtx.permissions['member_directory.manage']) {
-      throw new Error('Task management or directory management permission required to save teams.');
+    const hasGlobalTeamPerm = Boolean(
+      callerCtx.permissions['tasks.manage'] || callerCtx.permissions['member_directory.manage'],
+    );
+    const ref = payload.teamId
+      ? doc(db, COLLECTIONS.TEAMS, payload.teamId)
+      : doc(collection(db, COLLECTIONS.TEAMS));
+    const existing = payload.teamId ? await getDoc(ref) : null;
+    const isAppointedTeamLeader = Boolean(
+      payload.teamId &&
+        existing?.exists() &&
+        existing.data().leaderUid === user.uid,
+    );
+
+    if (!hasGlobalTeamPerm && !isAppointedTeamLeader) {
+      throw new Error('Task management permission or designated Team Leader authority is required.');
     }
     const callerRole = callerCtx.role;
-    const leaderUid = payload.leaderUid?.trim() || '';
+    const leaderUid =
+      !hasGlobalTeamPerm && existing?.exists()
+        ? String(existing.data().leaderUid)
+        : payload.leaderUid?.trim() || '';
     const memberUids = Array.from(
       new Set([...(leaderUid ? [leaderUid] : []), ...payload.memberUids.filter(Boolean)]),
     );
@@ -1185,31 +1201,35 @@ export const sparkBackendApi = {
       throw new Error('Select a team leader or at least one team member.');
     }
     const effectiveLeader = leaderUid || memberUids[0];
-
-    const ref = payload.teamId
-      ? doc(db, COLLECTIONS.TEAMS, payload.teamId)
-      : doc(collection(db, COLLECTIONS.TEAMS));
-    const existing = payload.teamId ? await getDoc(ref) : null;
     const now = new Date().toISOString();
 
-    await setDoc(
-      ref,
-      {
+    if (!hasGlobalTeamPerm && isAppointedTeamLeader) {
+      await updateDoc(ref, {
         name: payload.name.trim(),
         description: payload.description?.trim() || '',
-        leaderUid: effectiveLeader,
         memberUids,
         updatedAt: now,
-        createdByUid: existing?.exists() ? existing.data().createdByUid : user.uid,
-        createdAt: existing?.exists() ? existing.data().createdAt : now,
-      },
-    );
+      });
+    } else {
+      await setDoc(
+        ref,
+        {
+          name: payload.name.trim(),
+          description: payload.description?.trim() || '',
+          leaderUid: effectiveLeader,
+          memberUids,
+          updatedAt: now,
+          createdByUid: existing?.exists() ? existing.data().createdByUid : user.uid,
+          createdAt: existing?.exists() ? existing.data().createdAt : now,
+        },
+      );
+    }
 
     await writeAudit({
       actorUid: user.uid,
       actorEmail: user.email,
       actorRole: callerRole,
-      action: payload.teamId ? 'team.updated' : 'team.created',
+      action: !hasGlobalTeamPerm ? 'team.leader_updated' : payload.teamId ? 'team.updated' : 'team.created',
       targetType: 'task',
       targetId: ref.id,
       details: { name: payload.name, leaderUid: effectiveLeader, memberCount: memberUids.length },
@@ -1244,6 +1264,7 @@ export const sparkBackendApi = {
     teamId?: string;
     teamName?: string;
     leaderUid?: string;
+    reviewerUids?: string[];
     assignedTo: string[];
     priority: TaskPriority;
     deadline: string;
@@ -1284,6 +1305,16 @@ export const sparkBackendApi = {
     const teamName = payload.teamName?.trim() || '';
 
     const existingData = existing && existing.exists() ? existing.data() : null;
+    const reviewerUids = Array.from(
+      new Set(
+        (payload.reviewerUids !== undefined
+          ? payload.reviewerUids
+          : Array.isArray(existingData?.reviewerUids)
+            ? (existingData!.reviewerUids as string[])
+            : []
+        ).filter(Boolean),
+      ),
+    );
     if (existingData?.sessionId) {
       const sesSnap = await getDoc(doc(db, COLLECTIONS.ACADEMIC_SESSIONS, String(existingData.sessionId)));
       if (sesSnap.exists() && sesSnap.data().status === 'archived') {
@@ -1369,6 +1400,7 @@ export const sparkBackendApi = {
       teamId: payload.teamId || '',
       teamName,
       leaderUid,
+      ...(reviewerUids.length > 0 ? { reviewerUids } : {}),
       assignedTo,
       priority: payload.priority,
       deadline: new Date(payload.deadline).toISOString(),
@@ -1504,6 +1536,51 @@ export const sparkBackendApi = {
     return { success: true };
   },
 
+  async coordinateTaskAsLeader(payload: {
+    taskId: string;
+    instructions: string;
+    teamName?: string;
+  }) {
+    const user = getCallerIdentity();
+    const { db } = getFirebaseClient();
+    const [callerSnap, taskSnap] = await Promise.all([
+      getDoc(doc(db, COLLECTIONS.MEMBERS, user.uid)),
+      getDoc(doc(db, COLLECTIONS.TASKS, payload.taskId)),
+    ]);
+    if (!callerSnap.exists() || callerSnap.data().status !== 'active') {
+      throw new Error('Active society membership is required.');
+    }
+    if (!taskSnap.exists()) {
+      throw new Error('Task not found.');
+    }
+    const taskData = taskSnap.data();
+    if (taskData.leaderUid !== user.uid) {
+      throw new Error('Only the appointed Team Leader for this task may update coordination notes.');
+    }
+    if (taskData.sessionId) {
+      const sesSnap = await getDoc(doc(db, COLLECTIONS.ACADEMIC_SESSIONS, String(taskData.sessionId)));
+      if (sesSnap.exists() && sesSnap.data().status === 'archived') {
+        throw new Error('Tasks belonging to an archived session cannot be modified.');
+      }
+    }
+    const now = new Date().toISOString();
+    await updateDoc(doc(db, COLLECTIONS.TASKS, payload.taskId), {
+      instructions: payload.instructions.trim(),
+      teamName: (payload.teamName !== undefined ? payload.teamName : String(taskData.teamName || '')).trim(),
+      updatedAt: now,
+    });
+    await writeAudit({
+      actorUid: user.uid,
+      actorEmail: user.email,
+      actorRole: (callerSnap.data().role as UserRole) || 'member',
+      action: 'task.leader_coordinated',
+      targetType: 'task',
+      targetId: payload.taskId,
+      details: { teamName: payload.teamName ?? taskData.teamName ?? '' },
+    });
+    return { success: true };
+  },
+
   async submitTaskWork(payload: {
     taskId: string;
     summary: string;
@@ -1569,6 +1646,8 @@ export const sparkBackendApi = {
         memberName,
         teamName: taskData.teamName ? String(taskData.teamName) : '',
         isTeamLeaderSubmission: taskData.leaderUid === user.uid,
+        taskLeaderUid: taskData.leaderUid ? String(taskData.leaderUid) : '',
+        taskReviewerUids: Array.isArray(taskData.reviewerUids) ? (taskData.reviewerUids as string[]) : [],
         status: 'submitted',
         summary: payload.summary.trim(),
         externalLinks: payload.externalLinks || [],
@@ -1630,11 +1709,14 @@ export const sparkBackendApi = {
     const user = getCallerIdentity();
     const { db } = getFirebaseClient();
     const [callerCtx, reviewerSnap, creditPolicy, activeContext] = await Promise.all([
-      assertCallerPermissionSpark(user.uid, 'submissions.review', 'Submission review permission is required.'),
+      getCallerAuthContextSpark(user.uid),
       getDoc(doc(db, COLLECTIONS.MEMBERS, user.uid)),
       getCreditPolicySpark(),
       getActiveSessionContextSpark(),
     ]);
+    if (!reviewerSnap.exists() || reviewerSnap.data().status !== 'active') {
+      throw new Error('Active membership is required to review submissions.');
+    }
     const callerRole = callerCtx.role;
     const reviewerName = reviewerSnap.exists() ? String(reviewerSnap.data().name) : user.email || 'Reviewer';
     const submissionRef = doc(db, COLLECTIONS.TASK_SUBMISSIONS, payload.submissionId);
@@ -1663,6 +1745,9 @@ export const sparkBackendApi = {
       if (!state) throw new Error('Assignee state missing.');
 
       const wfSnapshot = taskData.workflowSnapshot as WorkflowTemplateDefinition | undefined;
+      const taskReviewerUids = Array.isArray(taskData.reviewerUids)
+        ? (taskData.reviewerUids as string[])
+        : [];
       const reviewStage = resolveStageForTaskProgress(wfSnapshot, payload.decision);
       const reviewGate = canUserReviewStage({
         stage: reviewStage || undefined,
@@ -1671,6 +1756,7 @@ export const sparkBackendApi = {
         canReviewPermission: callerCtx.permissions['submissions.review'],
         callerUid: user.uid,
         targetMemberUid: memberUid,
+        taskReviewerUids,
       });
       if (!reviewGate.allowed) {
         throw new Error(reviewGate.reason || 'You are not authorized to perform this review transition.');
@@ -1840,7 +1926,7 @@ export const sparkBackendApi = {
           ? `Approved by ${reviewerName}. +${txResult.creditsAwarded} verified credits.`
           : payload.reviewNotes || 'Review status updated.',
       actionRoute: '/tasks',
-    });
+    }).catch(() => {});
     await writeAudit({
       actorUid: user.uid,
       actorEmail: user.email,

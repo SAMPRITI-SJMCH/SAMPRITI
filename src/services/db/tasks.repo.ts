@@ -48,6 +48,7 @@ function mapTaskDoc(id: string, data: Record<string, unknown>): SocietyTask {
     teamId: data.teamId ? String(data.teamId) : undefined,
     teamName: data.teamName ? String(data.teamName) : undefined,
     leaderUid: data.leaderUid ? String(data.leaderUid) : undefined,
+    reviewerUids: Array.isArray(data.reviewerUids) ? (data.reviewerUids as string[]) : undefined,
     assignedTo: Array.isArray(data.assignedTo) ? (data.assignedTo as string[]) : [],
     createdByUid: String(data.createdByUid || ''),
     priority: (data.priority as SocietyTask['priority']) || 'medium',
@@ -94,6 +95,10 @@ function mapSubmissionDoc(id: string, data: Record<string, unknown>): TaskSubmis
     memberName: String(data.memberName || ''),
     teamName: data.teamName ? String(data.teamName) : undefined,
     isTeamLeaderSubmission: Boolean(data.isTeamLeaderSubmission),
+    taskLeaderUid: data.taskLeaderUid ? String(data.taskLeaderUid) : undefined,
+    taskReviewerUids: Array.isArray(data.taskReviewerUids)
+      ? (data.taskReviewerUids as string[])
+      : undefined,
     status: (data.status as TaskSubmission['status']) || 'submitted',
     summary: String(data.summary || ''),
     externalLinks: Array.isArray(data.externalLinks) ? (data.externalLinks as string[]) : [],
@@ -129,17 +134,48 @@ export function subscribeTasks(
 ): Unsubscribe {
   const { db } = getFirebaseClient();
   const baseRef = collection(db, COLLECTIONS.TASKS);
-  const q = !canReadAllTasks
-    ? query(baseRef, where('assignedTo', 'array-contains', uid), orderBy('deadline', 'asc'))
-    : query(baseRef, orderBy('deadline', 'asc'));
+  if (canReadAllTasks) {
+    const q = query(baseRef, orderBy('deadline', 'asc'));
+    return onSnapshot(
+      q,
+      (snapshot) => {
+        onData(snapshot.docs.map((d) => mapTaskDoc(d.id, d.data() as Record<string, unknown>)));
+      },
+      (err) => onError?.(err),
+    );
+  }
 
-  return onSnapshot(
-    q,
-    (snapshot) => {
-      onData(snapshot.docs.map((d) => mapTaskDoc(d.id, d.data() as Record<string, unknown>)));
-    },
-    (err) => onError?.(err),
-  );
+  const buckets = new Map<string, SocietyTask[]>();
+  const emit = () => {
+    const merged = new Map<string, SocietyTask>();
+    for (const list of buckets.values()) {
+      for (const t of list) merged.set(t.id, t);
+    }
+    const sorted = Array.from(merged.values()).sort(
+      (a, b) => new Date(a.deadline).getTime() - new Date(b.deadline).getTime(),
+    );
+    onData(sorted);
+  };
+
+  const watch = (key: string, q: ReturnType<typeof query>) =>
+    onSnapshot(
+      q,
+      (snapshot) => {
+        buckets.set(
+          key,
+          snapshot.docs.map((d) => mapTaskDoc(d.id, d.data() as Record<string, unknown>)),
+        );
+        emit();
+      },
+      (err) => onError?.(err),
+    );
+
+  const unsubs = [
+    watch('assigned', query(baseRef, where('assignedTo', 'array-contains', uid))),
+    watch('leader', query(baseRef, where('leaderUid', '==', uid))),
+    watch('reviewer', query(baseRef, where('reviewerUids', 'array-contains', uid))),
+  ];
+  return () => unsubs.forEach((u) => u());
 }
 
 export function subscribeTaskSubmissions(
@@ -150,17 +186,48 @@ export function subscribeTaskSubmissions(
 ): Unsubscribe {
   const { db } = getFirebaseClient();
   const baseRef = collection(db, COLLECTIONS.TASK_SUBMISSIONS);
-  const q = !canReadAllSubmissions
-    ? query(baseRef, where('memberUid', '==', uid), orderBy('submittedAt', 'desc'))
-    : query(baseRef, orderBy('submittedAt', 'desc'));
+  if (canReadAllSubmissions) {
+    const q = query(baseRef, orderBy('submittedAt', 'desc'));
+    return onSnapshot(
+      q,
+      (snapshot) => {
+        onData(snapshot.docs.map((d) => mapSubmissionDoc(d.id, d.data() as Record<string, unknown>)));
+      },
+      (err) => onError?.(err),
+    );
+  }
 
-  return onSnapshot(
-    q,
-    (snapshot) => {
-      onData(snapshot.docs.map((d) => mapSubmissionDoc(d.id, d.data() as Record<string, unknown>)));
-    },
-    (err) => onError?.(err),
-  );
+  const buckets = new Map<string, TaskSubmission[]>();
+  const emit = () => {
+    const merged = new Map<string, TaskSubmission>();
+    for (const list of buckets.values()) {
+      for (const s of list) merged.set(s.id, s);
+    }
+    const sorted = Array.from(merged.values()).sort(
+      (a, b) => new Date(b.submittedAt).getTime() - new Date(a.submittedAt).getTime(),
+    );
+    onData(sorted);
+  };
+
+  const watch = (key: string, q: ReturnType<typeof query>) =>
+    onSnapshot(
+      q,
+      (snapshot) => {
+        buckets.set(
+          key,
+          snapshot.docs.map((d) => mapSubmissionDoc(d.id, d.data() as Record<string, unknown>)),
+        );
+        emit();
+      },
+      (err) => onError?.(err),
+    );
+
+  const unsubs = [
+    watch('mine', query(baseRef, where('memberUid', '==', uid))),
+    watch('leader', query(baseRef, where('taskLeaderUid', '==', uid))),
+    watch('reviewer', query(baseRef, where('taskReviewerUids', 'array-contains', uid))),
+  ];
+  return () => unsubs.forEach((u) => u());
 }
 
 export function subscribeTeams(

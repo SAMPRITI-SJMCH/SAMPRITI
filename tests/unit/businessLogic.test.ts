@@ -780,11 +780,14 @@ describe('Stage 2.5 Website CMS Permissions, Validation & Safe Projections', () 
       'Secretary / Super Admin',
       'Secretary',
       'Assistant Secretary',
+      'Core Member',
+      'Team Leader',
+      'Editor',
+      'Reviewer',
       'Editorial Lead',
       'Research Lead',
       'Event Lead',
       'Technical Lead',
-      'Reviewer',
       'General Society Member',
     ];
     for (const label of expected) {
@@ -797,23 +800,65 @@ describe('Stage 2.5 Website CMS Permissions, Validation & Safe Projections', () 
         eventCategories: [],
         announcementCategories: [],
         defaultVenues: [],
-        defaultDesignations: ['Editorial Lead', 'Reviewer'],
+        defaultDesignations: ['Core Member', 'Team Leader', 'Editor', 'Reviewer'],
       },
     });
-    expect(hydratedLegacy.taxonomy.designationItems?.map((d) => d.label)).toEqual(['Editorial Lead', 'Reviewer']);
+    expect(hydratedLegacy.taxonomy.designationItems?.map((d) => d.label)).toEqual([
+      'Core Member',
+      'Team Leader',
+      'Editor',
+      'Reviewer',
+    ]);
 
     const hydratedWithArchived = hydratePublishedConfig({
       taxonomy: {
         eventCategories: [],
         announcementCategories: [],
         defaultVenues: [],
-        defaultDesignations: ['Archived Old Title', 'Editorial Lead'],
+        defaultDesignations: ['Archived Old Title', 'Team Leader', 'Editor'],
         designationItems: [
           { id: 'old', label: 'Archived Old Title', status: 'archived', sortOrder: 1 },
-          { id: 'ed', label: 'Editorial Lead', status: 'active', sortOrder: 2 },
+          { id: 'tl', label: 'Team Leader', status: 'active', sortOrder: 2 },
+          { id: 'ed', label: 'Editor', status: 'active', sortOrder: 3 },
         ],
       },
     });
-    expect(hydratedWithArchived.taxonomy.defaultDesignations).toEqual(['Editorial Lead']);
+    expect(hydratedWithArchived.taxonomy.defaultDesignations).toEqual(['Team Leader', 'Editor']);
+  });
+
+  it('enforces task-specific reviewer scoping while blocking self-approval and unassigned reviewers', () => {
+    const reviewStage = BUILTIN_WORKFLOW_TEMPLATES[0].definition.stages.find((s) => s.kind === 'approved');
+    expect(
+      canUserReviewStage({
+        stage: reviewStage,
+        callerRole: 'member',
+        canReviewPermission: false,
+        callerUid: 'task_rev_1',
+        targetMemberUid: 'author_1',
+        taskReviewerUids: ['task_rev_1'],
+      }).allowed,
+    ).toBe(true);
+
+    expect(
+      canUserReviewStage({
+        stage: reviewStage,
+        callerRole: 'secretary',
+        canReviewPermission: true,
+        callerUid: 'sec_other',
+        targetMemberUid: 'author_1',
+        taskReviewerUids: ['task_rev_1'],
+      }).allowed,
+    ).toBe(false);
+
+    expect(
+      canUserReviewStage({
+        stage: reviewStage,
+        callerRole: 'member',
+        canReviewPermission: true,
+        callerUid: 'author_1',
+        targetMemberUid: 'author_1',
+        taskReviewerUids: ['author_1'],
+      }).allowed,
+    ).toBe(false);
   });
 });

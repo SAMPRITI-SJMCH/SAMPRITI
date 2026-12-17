@@ -150,6 +150,7 @@ const cloudFunctionsApi = {
     teamId?: string;
     teamName?: string;
     leaderUid?: string;
+    reviewerUids?: string[];
     assignedTo: string[];
     priority: TaskPriority;
     deadline: string;
@@ -166,6 +167,12 @@ const cloudFunctionsApi = {
     status: Extract<TaskWorkflowStatus, 'assigned' | 'in_progress'>;
     note?: string;
   }) => callBackend<typeof payload, { success: boolean }>('updateOwnTaskStatus', payload),
+
+  coordinateTaskAsLeader: (payload: {
+    taskId: string;
+    instructions: string;
+    teamName?: string;
+  }) => sparkBackendApi.coordinateTaskAsLeader(payload),
 
   submitTaskWork: (payload: {
     taskId: string;

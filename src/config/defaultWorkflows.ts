@@ -294,6 +294,7 @@ export function canUserReviewStage(params: {
   canReviewPermission: boolean;
   callerUid: string;
   targetMemberUid: string;
+  taskReviewerUids?: string[];
 }): { allowed: boolean; reason?: string } {
   const {
     stage,
@@ -302,15 +303,27 @@ export function canUserReviewStage(params: {
     canReviewPermission,
     callerUid,
     targetMemberUid,
+    taskReviewerUids,
   } = params;
 
-  if (!canReviewPermission && callerRole !== 'super_admin') {
-    return { allowed: false, reason: 'Your role lacks the Review Submissions permission.' };
+  const hasScopedReviewers = Array.isArray(taskReviewerUids) && taskReviewerUids.length > 0;
+  const isAssignedTaskReviewer = hasScopedReviewers && taskReviewerUids!.includes(callerUid);
+
+  if (callerRole !== 'super_admin') {
+    if (hasScopedReviewers && !isAssignedTaskReviewer) {
+      return {
+        allowed: false,
+        reason: 'Review of this task is restricted to its appointed task-specific reviewers.',
+      };
+    }
+    if (!hasScopedReviewers && !canReviewPermission) {
+      return { allowed: false, reason: 'Your role lacks the Review Submissions permission.' };
+    }
   }
   if (!stage?.allowSelfApproval && callerUid === targetMemberUid) {
     return { allowed: false, reason: 'Self-approval is disabled for this workflow.' };
   }
-  if (callerRole === 'super_admin') {
+  if (callerRole === 'super_admin' || isAssignedTaskReviewer) {
     return { allowed: true };
   }
   if (!stage) {

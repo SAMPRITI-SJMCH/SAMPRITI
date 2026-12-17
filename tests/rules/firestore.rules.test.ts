@@ -2752,3 +2752,207 @@ describe('14. Emergency Security Lockdown Ruleset Verification', () => {
     }
   });
 });
+
+describe('15. Phase 5B Task-Specific Reviewer Isolation & Team Leader Coordination Rules', () => {
+  it('enforces scoped task reviewer isolation, atomic task rewards, team leader brief updates, and blocks credit/self escalation', async () => {
+    const admin1Db = testEnv
+      .authenticatedContext('admin1', { email: 'official-society@example.org', email_verified: true })
+      .firestore();
+    const secDb = testEnv.authenticatedContext('sec1', { email: 'sec1@example.org', email_verified: true }).firestore();
+    const mem1Db = testEnv.authenticatedContext('mem1', { email: 'mem1@example.org', email_verified: true }).firestore();
+    const mem2Db = testEnv.authenticatedContext('mem2', { email: 'mem2@example.org', email_verified: true }).firestore();
+
+    // Seed saved team led by mem1 and scoped task + unrelated task
+    await testEnv.withSecurityRulesDisabled(async (ctx) => {
+      const db = ctx.firestore();
+      await setDoc(doc(db, 'teams', 'team_ed_1'), {
+        id: 'team_ed_1',
+        name: 'Editorial Task Force',
+        description: 'Manuscript copy team',
+        leaderUid: 'mem1',
+        memberUids: ['mem1', 'sec1'],
+        createdByUid: 'admin1',
+        updatedAt: 't0',
+      });
+      await setDoc(doc(db, 'tasks', 'task_scoped_5b'), {
+        title: 'Proofread Issue 4',
+        description: 'Scoped reviewer & team leader validation',
+        instructions: 'Initial instructions',
+        teamName: 'Editorial Task Force',
+        leaderUid: 'mem1',
+        reviewerUids: ['mem2'],
+        assignedTo: ['sec1', 'mem1'],
+        creditValue: 25,
+        assigneeStates: {
+          sec1: { uid: 'sec1', status: 'assigned', creditsAwarded: 0, history: [] },
+          mem1: { uid: 'mem1', status: 'assigned', creditsAwarded: 0, history: [] },
+        },
+        createdByUid: 'admin1',
+      });
+      await setDoc(doc(db, 'tasks', 'task_other_5b'), {
+        title: 'Unrelated Task',
+        description: 'Other group',
+        instructions: 'Private instructions',
+        leaderUid: 'sec1',
+        assignedTo: ['sec1'],
+        creditValue: 20,
+        assigneeStates: {
+          sec1: { uid: 'sec1', status: 'assigned', creditsAwarded: 0, history: [] },
+        },
+        createdByUid: 'admin1',
+      });
+    });
+
+    // Team Leader (mem1, member tier) can read scoped task and update ONLY instructions/teamName/updatedAt on task_scoped_5b
+    await assertSucceeds(getDoc(doc(mem1Db, 'tasks', 'task_scoped_5b')));
+    await assertSucceeds(
+      updateDoc(doc(mem1Db, 'tasks', 'task_scoped_5b'), {
+        instructions: 'Updated peer checklist by Team Leader',
+        teamName: 'Editorial Proofing Pod',
+        updatedAt: 't1',
+      }),
+    );
+
+    // Team Leader can update their led saved team roster without changing leaderUid or deleting the team
+    await assertSucceeds(
+      updateDoc(doc(mem1Db, 'teams', 'team_ed_1'), {
+        memberUids: ['mem1', 'sec1', 'mem2'],
+        updatedAt: 't1',
+      }),
+    );
+    await assertFails(
+      updateDoc(doc(mem1Db, 'teams', 'team_ed_1'), {
+        leaderUid: 'sec1',
+        updatedAt: 't2',
+      }),
+    );
+    await assertFails(deleteDoc(doc(mem1Db, 'teams', 'team_ed_1')));
+
+    // Team Leader CANNOT alter creditValue, reviewerUids, assigneeStates, or edit an unrelated task
+    await assertFails(updateDoc(doc(mem1Db, 'tasks', 'task_scoped_5b'), { creditValue: 100, updatedAt: 't2' }));
+    await assertFails(updateDoc(doc(mem1Db, 'tasks', 'task_scoped_5b'), { reviewerUids: ['mem1'], updatedAt: 't2' }));
+    await assertFails(updateDoc(doc(mem1Db, 'tasks', 'task_other_5b'), { instructions: 'Hijacked', updatedAt: 't2' }));
+
+    // Assigned assignee (sec1) submits work with matched task scope
+    const submitBatch = writeBatch(secDb);
+    submitBatch.set(doc(secDb, 'task_submissions', 'sub_scoped_sec1'), {
+      taskId: 'task_scoped_5b',
+      memberUid: 'sec1',
+      taskLeaderUid: 'mem1',
+      taskReviewerUids: ['mem2'],
+      status: 'submitted',
+      summary: 'Formatted manuscript proofs completed cleanly.',
+    });
+    submitBatch.update(doc(secDb, 'tasks', 'task_scoped_5b'), {
+      'assigneeStates.sec1.status': 'submitted',
+      'assigneeStates.sec1.latestSubmissionId': 'sub_scoped_sec1',
+      updatedAt: 't2',
+    });
+    await assertSucceeds(submitBatch.commit());
+
+    // Spoofing taskReviewerUids during submission creation FAILS
+    await assertFails(
+      setDoc(doc(secDb, 'task_submissions', 'sub_spoof'), {
+        taskId: 'task_scoped_5b',
+        memberUid: 'sec1',
+        taskLeaderUid: 'sec1',
+        taskReviewerUids: ['sec1'],
+        status: 'submitted',
+        summary: 'Spoof attempt',
+      }),
+    );
+
+    // Team Leader (mem1) can read sec1 submission on their led task, CANNOT approve it or award credits
+    await assertSucceeds(getDoc(doc(mem1Db, 'task_submissions', 'sub_scoped_sec1')));
+    await assertFails(
+      updateDoc(doc(mem1Db, 'task_submissions', 'sub_scoped_sec1'), {
+        status: 'approved',
+        reviewedByUid: 'mem1',
+      }),
+    );
+
+    // Task-Specific Reviewer (mem2, plain member without global submissions.review) can read task & submission and atomically approve sec1
+    await assertSucceeds(getDoc(doc(mem2Db, 'tasks', 'task_scoped_5b')));
+    await assertSucceeds(getDoc(doc(mem2Db, 'task_submissions', 'sub_scoped_sec1')));
+
+    // Even a Secretary NOT listed in task.reviewerUids is blocked from reviewing a reviewer-scoped task
+    await testEnv.withSecurityRulesDisabled(async (ctx) => {
+      await setDoc(doc(ctx.firestore(), 'role_definitions', 'global_rev_only'), {
+        id: 'global_rev_only',
+        name: 'Global Reviewer',
+        status: 'active',
+        permissions: { 'submissions.review': true },
+      });
+      await setDoc(doc(ctx.firestore(), 'members', 'rev_global'), {
+        uid: 'rev_global',
+        email: 'revglobal@example.org',
+        role: 'member',
+        customRoleId: 'global_rev_only',
+        status: 'active',
+        stats: { totalCredits: 0, completedTasks: 0, pendingTasks: 0, overdueTasks: 0, completionRate: 0, eventsParticipated: 0 },
+      });
+    });
+    const revGlobalDb = testEnv.authenticatedContext('rev_global', { email: 'revglobal@example.org', email_verified: true }).firestore();
+    await assertFails(
+      updateDoc(doc(revGlobalDb, 'task_submissions', 'sub_scoped_sec1'), {
+        status: 'under_review',
+        reviewedByUid: 'rev_global',
+        reviewNotes: 'Unassigned global reviewer attempt',
+      }),
+    );
+
+    // Appointed task-specific reviewer mem2 atomically approves + awards 25 credits
+    const revApproveBatch = writeBatch(mem2Db);
+    revApproveBatch.update(doc(mem2Db, 'task_submissions', 'sub_scoped_sec1'), {
+      status: 'approved',
+      reviewedByUid: 'mem2',
+      creditsAwarded: 25,
+      creditTransactionId: 'task_task_scoped_5b_sec1',
+      updatedAt: 't3',
+    });
+    revApproveBatch.update(doc(mem2Db, 'tasks', 'task_scoped_5b'), {
+      'assigneeStates.sec1.status': 'approved',
+      'assigneeStates.sec1.creditsAwarded': 25,
+      'assigneeStates.sec1.creditAwardedTxId': 'task_task_scoped_5b_sec1',
+      updatedAt: 't3',
+    });
+    revApproveBatch.set(doc(mem2Db, 'credit_transactions', 'task_task_scoped_5b_sec1'), {
+      memberUid: 'sec1',
+      type: 'task_reward',
+      taskId: 'task_scoped_5b',
+      submissionId: 'sub_scoped_sec1',
+      amount: 25,
+      issuedByUid: 'mem2',
+      issuedByRole: 'member',
+    });
+    revApproveBatch.update(doc(mem2Db, 'members', 'sec1'), {
+      stats: {
+        totalCredits: 25,
+        completedTasks: 1,
+        pendingTasks: 0,
+        overdueTasks: 0,
+        completionRate: 100,
+        eventsParticipated: 0,
+        lastCreditTxId: 'task_task_scoped_5b_sec1',
+      },
+      achievements: [],
+      updatedAt: 't3',
+    });
+    await assertSucceeds(revApproveBatch.commit());
+
+    // Appointed task-specific reviewer mem2 CANNOT approve or read unrelated task_other_5b nor mint admin_bonus credits
+    await assertFails(getDoc(doc(mem2Db, 'tasks', 'task_other_5b')));
+    await assertFails(
+      setDoc(doc(mem2Db, 'credit_transactions', 'rogue_bonus_5b'), {
+        memberUid: 'sec1',
+        type: 'admin_bonus',
+        amount: 20,
+        issuedByUid: 'mem2',
+        issuedByRole: 'member',
+      }),
+    );
+
+    // Super Admin retains oversight access
+    await assertSucceeds(getDoc(doc(admin1Db, 'tasks', 'task_scoped_5b')));
+  });
+});

@@ -172,6 +172,18 @@ export function formatAuditLogEntry(log: AuditLogEntry): FormattedAuditEntry {
         description: `${actor} saved task "${str(details.title, log.targetId)}".`,
         tone: 'navy',
       };
+    case 'task.leader_coordinated':
+      return {
+        headline: 'Team Leader updated task brief',
+        description: `${actor} coordinated team brief & instructions for task ${log.targetId}.`,
+        tone: 'navy',
+      };
+    case 'team.leader_updated':
+      return {
+        headline: 'Team Leader coordinated saved team',
+        description: `${actor} updated team "${str(details.name, log.targetId)}" roster (${String(details.memberCount ?? 0)} members).`,
+        tone: 'navy',
+      };
     case 'announcement.published':
       return {
         headline: 'Published society announcement',

@@ -64,6 +64,22 @@ const QUICK_START_ROLE_PRESETS: Array<{
     perms: ['member_directory.manage', 'membership.approve', 'events.manage', 'announcements.manage'],
   },
   {
+    id: 'team_leader',
+    name: 'Team Leader',
+    description: 'Assigns committee tasks, organizes teams, and reviews peer deliverables within credit limits.',
+    badgeColor: 'emerald',
+    defaultDesignation: 'Team Leader',
+    perms: ['tasks.manage', 'submissions.review'],
+  },
+  {
+    id: 'editor',
+    name: 'Editor',
+    description: 'Reviews submissions and curates journal publications and editorial drafts.',
+    badgeColor: 'indigo',
+    defaultDesignation: 'Editor',
+    perms: ['submissions.review', 'cms.publications.manage', 'cms.content.edit'],
+  },
+  {
     id: 'editorial_lead',
     name: 'Editorial Lead',
     description: 'Leads manuscript assignment, submission reviews, publications, and editorial board curation.',

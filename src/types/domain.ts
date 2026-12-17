@@ -386,6 +386,7 @@ export interface SocietyTask {
   teamId?: string;
   teamName?: string;
   leaderUid?: string;
+  reviewerUids?: string[];
   assignedTo: string[];
   createdByUid: string;
   priority: TaskPriority;
@@ -428,6 +429,8 @@ export interface TaskSubmission {
   memberName: string;
   teamName?: string;
   isTeamLeaderSubmission?: boolean;
+  taskLeaderUid?: string;
+  taskReviewerUids?: string[];
   status: SubmissionReviewStatus;
   summary: string;
   externalLinks?: string[];

@@ -221,12 +221,24 @@ service cloud.firestore {
             'member.auto_matched_role',
             'task.status_updated',
             'task.work_submitted',
+            'task.leader_coordinated',
+            'team.leader_updated',
             'event.registered',
             'event.withdrawn',
             'form.submitted',
             'judge.score_submitted',
             'judge.score_corrected'
           ]
+          || (
+            request.resource.data.action in ['submission.approved', 'submission.revision_required', 'submission.rejected', 'submission.under_review']
+            && ('targetType' in request.resource.data)
+            && request.resource.data.targetType == 'submission'
+            && ('targetId' in request.resource.data)
+            && request.resource.data.targetId is string
+            && exists(/databases/$(database)/documents/task_submissions/$(request.resource.data.targetId))
+            && exists(/databases/$(database)/documents/tasks/$(get(/databases/$(database)/documents/task_submissions/$(request.resource.data.targetId)).data.taskId))
+            && isTaskAssignedReviewer(get(/databases/$(database)/documents/tasks/$(get(/databases/$(database)/documents/task_submissions/$(request.resource.data.targetId)).data.taskId)).data)
+          )
           || (
             mData.role == 'member'
             && ('customRoleId' in mData)
@@ -350,15 +362,44 @@ service cloud.firestore {
         );
     }
 
+    function taskHasScopedReviewers(tData) {
+      return ('reviewerUids' in tData)
+        && tData.reviewerUids is list
+        && tData.reviewerUids.size() > 0;
+    }
+
+    function isTaskAssignedReviewer(tData) {
+      return taskHasScopedReviewers(tData)
+        && (request.auth.uid in tData.reviewerUids);
+    }
+
+    function isTaskLeader(tData) {
+      return ('leaderUid' in tData)
+        && tData.leaderUid is string
+        && tData.leaderUid == request.auth.uid;
+    }
+
+    function submissionScopeMatchesTask(tData, subData) {
+      return (
+        !('taskLeaderUid' in subData)
+        || subData.taskLeaderUid == (('leaderUid' in tData && tData.leaderUid is string) ? tData.leaderUid : '')
+      ) && (
+        !('taskReviewerUids' in subData)
+        || subData.taskReviewerUids == (('reviewerUids' in tData && tData.reviewerUids is list) ? tData.reviewerUids : [])
+      );
+    }
+
     function canSubmitToTask(tData) {
       return (request.auth.uid in tData.assignedTo)
         && (!('sessionId' in tData) || sessionNotArchived(tData.sessionId))
         && submissionMeetsRequirements(tData)
+        && submissionScopeMatchesTask(tData, request.resource.data)
         && getAfter(/databases/$(database)/documents/tasks/$(request.resource.data.taskId)).data.assigneeStates[request.auth.uid].status == 'submitted';
     }
 
-    function reviewerRoleMatchesIndex(mData, rIndex, newSt) {
+    function reviewerRoleMatchesIndex(mData, tData, rIndex, newSt) {
       return mData.role == 'super_admin'
+        || isTaskAssignedReviewer(tData)
         || (
           mData.role == 'secretary'
           && (newSt in rIndex.secretaryAllowedDecisions)
@@ -380,7 +421,7 @@ service cloud.firestore {
         || (
           ((oldSt + '->' + newSt) in tData.workflowSnapshot.ruleIndex.allowedTransitions)
           && (tData.workflowSnapshot.ruleIndex.allowedTransitions[oldSt + '->' + newSt] in ['reviewer', 'staff'])
-          && reviewerRoleMatchesIndex(mData, tData.workflowSnapshot.ruleIndex, newSt)
+          && reviewerRoleMatchesIndex(mData, tData, tData.workflowSnapshot.ruleIndex, newSt)
           && (
             !(newSt in tData.workflowSnapshot.ruleIndex.requireNotesDecisions
               && tData.workflowSnapshot.ruleIndex.requireNotesDecisions[newSt] == true)
@@ -422,7 +463,13 @@ service cloud.firestore {
     }
 
     function canReviewSubmission(mData, tData, submissionId) {
-      return memberHasPerm(mData, 'submissions.review')
+      return mData.status == 'active'
+        && (
+          taskHasScopedReviewers(tData)
+            ? (mData.role == 'super_admin' || isTaskAssignedReviewer(tData))
+            : memberHasPerm(mData, 'submissions.review')
+        )
+        && !request.resource.data.diff(resource.data).affectedKeys().hasAny(['taskLeaderUid', 'taskReviewerUids'])
         && resource.data.memberUid != request.auth.uid
         && resource.data.status in ['submitted', 'under_review', 'revision_required']
         && request.resource.data.status in ['under_review', 'approved', 'revision_required', 'rejected']
@@ -487,9 +534,17 @@ service cloud.firestore {
               || newTask.assigneeStates[request.auth.uid].status != 'approved'
             )
           ) || (
-            memberHasPerm(callerData, 'submissions.review')
+            (
+              (!taskHasScopedReviewers(oldTask) && memberHasPerm(callerData, 'submissions.review'))
+              || (taskHasScopedReviewers(oldTask) && isTaskAssignedReviewer(oldTask))
+            )
             && newTask.diff(oldTask).affectedKeys().hasOnly(['assigneeStates', 'updatedAt'])
             && !newTask.assigneeStates.diff(oldTask.assigneeStates).affectedKeys().hasAny([request.auth.uid])
+          ) || (
+            isTaskLeader(oldTask)
+            && newTask.diff(oldTask).affectedKeys().hasOnly(['instructions', 'teamName', 'updatedAt'])
+            && (!('instructions' in newTask) || newTask.instructions is string)
+            && (!('teamName' in newTask) || newTask.teamName is string)
           ) || (
             callerData.role in ['super_admin', 'secretary', 'member']
             && memberCanAdvanceOwnTask(oldTask, newTask)
@@ -559,7 +614,15 @@ service cloud.firestore {
                   )
                 )
               ) || (
-                memberHasPerm(callerData, 'submissions.review')
+                (
+                  memberHasPerm(callerData, 'submissions.review')
+                  || (
+                    ('taskId' in txData)
+                    && txData.taskId is string
+                    && exists(/databases/$(database)/documents/tasks/$(txData.taskId))
+                    && isTaskAssignedReviewer(get(/databases/$(database)/documents/tasks/$(txData.taskId)).data)
+                  )
+                )
                 && txData.type == 'task_reward'
                 && taskRewardLedgerConsistent(txId, txData)
               )
@@ -912,8 +975,20 @@ service cloud.firestore {
           )
         )
       ) || (
-        hasAnyPerm2('submissions.review', 'credits.award')
+        isActiveMember()
         && validMemberStatsUpdate(resource.data, request.resource.data, uid)
+        && (
+          hasAnyPerm2('submissions.review', 'credits.award')
+          || (
+            ('lastCreditTxId' in request.resource.data.stats)
+            && request.resource.data.stats.lastCreditTxId is string
+            && existsAfter(/databases/$(database)/documents/credit_transactions/$(request.resource.data.stats.lastCreditTxId))
+            && getAfter(/databases/$(database)/documents/credit_transactions/$(request.resource.data.stats.lastCreditTxId)).data.type == 'task_reward'
+            && ('taskId' in getAfter(/databases/$(database)/documents/credit_transactions/$(request.resource.data.stats.lastCreditTxId)).data)
+            && exists(/databases/$(database)/documents/tasks/$(getAfter(/databases/$(database)/documents/credit_transactions/$(request.resource.data.stats.lastCreditTxId)).data.taskId))
+            && isTaskAssignedReviewer(get(/databases/$(database)/documents/tasks/$(getAfter(/databases/$(database)/documents/credit_transactions/$(request.resource.data.stats.lastCreditTxId)).data.taskId)).data)
+          )
+        )
       );
 
       allow delete: if false;
@@ -1098,10 +1173,20 @@ service cloud.firestore {
       allow update, delete: if false;
     }
 
-    // Society teams for task assignments
+    // Society teams for task assignments — team leaders can coordinate their own team roster without escalating privileges
     match /teams/{teamId} {
       allow read: if isActiveMember();
-      allow create, update, delete: if hasAnyPerm2('tasks.manage', 'member_directory.manage');
+      allow create, delete: if hasAnyPerm2('tasks.manage', 'member_directory.manage');
+      allow update: if hasAnyPerm2('tasks.manage', 'member_directory.manage')
+        || (
+          isActiveMember()
+          && ('leaderUid' in resource.data)
+          && resource.data.leaderUid == request.auth.uid
+          && request.resource.data.leaderUid == resource.data.leaderUid
+          && request.resource.data.createdByUid == resource.data.createdByUid
+          && request.resource.data.diff(resource.data).affectedKeys().hasOnly(['name', 'description', 'memberUids', 'updatedAt'])
+          && (request.auth.uid in request.resource.data.memberUids)
+        );
     }
 
     // Society events & competitions — internal operational docs readable ONLY by active members;
@@ -1374,7 +1459,11 @@ service cloud.firestore {
     // Tasks — permission-enforced creation, immutable workflow binding, archived-session protection
     match /tasks/{taskId} {
       allow read: if hasAnyPerm2('tasks.manage', 'submissions.review')
-        || (isActiveMember() && request.auth.uid in resource.data.assignedTo);
+        || (isActiveMember() && (
+          request.auth.uid in resource.data.assignedTo
+          || isTaskLeader(resource.data)
+          || isTaskAssignedReviewer(resource.data)
+        ));
 
       allow create: if (
         isSuperAdmin() || (
@@ -1414,7 +1503,11 @@ service cloud.firestore {
     // Task submissions — must belong to an active-session assigned task, satisfy workflow submission rules & move atomically with task/ledger
     match /task_submissions/{submissionId} {
       allow read: if hasAnyPerm2('submissions.review', 'tasks.manage')
-        || (isActiveMember() && resource.data.memberUid == request.auth.uid);
+        || (isActiveMember() && (
+          resource.data.memberUid == request.auth.uid
+          || (('taskLeaderUid' in resource.data) && resource.data.taskLeaderUid == request.auth.uid)
+          || (('taskReviewerUids' in resource.data) && (request.auth.uid in resource.data.taskReviewerUids))
+        ));
 
       allow create: if isActiveMember()
         && request.resource.data.memberUid == request.auth.uid

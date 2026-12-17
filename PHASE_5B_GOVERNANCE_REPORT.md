@@ -1,25 +1,30 @@
 # Phase 5B Governance & Member Management Refinement Report
 
-**Verification Date:** 2026-12-11  
-**Preserved Baseline Checkpoint:** `932dd02` *(Production Hosting release `1796922124734000`, `union-management-system-e455e` Firestore custody, `billingEnabled: false`, DNS, IAM, and `sampriti.live` remain completely untouched)*  
-**Target Scope:** Local governance, designation taxonomy, role/permission UX refinements, isolated emulator lifecycle verification, and safe non-custodial production designation correction runbook.
+**Verification Date:** 2026-12-17  
+**Preserved Production Baseline:** Checkpoint `932dd02` / `d81d65f` *(Production Hosting release `1796922124734000`, `union-management-system-e455e` Firestore custody, `billingEnabled: false`, DNS, IAM, and `sampriti.live` remain completely untouched)*  
+**Target Scope:** Member & governance audit, independent customizable designations, online role/permission designer & presets, task-specific reviewer and team leader enforcement, isolated emulator lifecycle verification, and safe non-custodial production designation correction runbook.
 
 ---
 
-## 1. Refinements Implemented Across Existing Governance Architecture
+## 1. Governance, Designations & Task-Scoped Authority Implemented
 
-1. **Independently Customizable Institutional Designations (`src/config/defaultPortalConfig.ts`, `src/types/domain.ts`):**
-   - Added `InstitutionalDesignationConfig` and `taxonomy.designationItems` alongside backwards-compatible `taxonomy.defaultDesignations` syncing inside `hydratePublishedConfig()` so legacy `config_published` documents hydrate cleanly without migration breakage.
-   - Pre-configured all requested institutional designations in `DEFAULT_DESIGNATION_ITEMS`:
-     - **Secretary / Super Admin**, **Secretary**, **Assistant Secretary**, **Editorial Lead**, **Research Lead**, **Event Lead**, **Technical Lead**, **Reviewer**, and **General Society Member**.
-   - Created [InstitutionalDesignationsPanel.tsx](file:///d:/union/src/components/admin/InstitutionalDesignationsPanel.tsx) allowing Super Admins to **create**, **rename/describe**, **archive**, and **restore** institutional designations inside **Admin Studio → Members & Governance → Institutional Designations** (reused inside [TaxonomyConfigTab.tsx](file:///d:/union/src/components/admin/TaxonomyConfigTab.tsx)). Renaming or archiving a designation hides it from future dropdown selections without altering historical member profiles or security permissions.
+1. **Independently Customizable Institutional Designations ([defaultPortalConfig.ts](file:///d:/union/src/config/defaultPortalConfig.ts), [domain.ts](file:///d:/union/src/types/domain.ts)):**
+   - Added `InstitutionalDesignationConfig` and `taxonomy.designationItems` synced cleanly with `taxonomy.defaultDesignations` inside `hydratePublishedConfig()` for full backwards compatibility.
+   - Pre-configured customizable designations requested for society administration:
+     - **Secretary / Super Admin**, **Secretary**, **Assistant Secretary**, **Core Member**, **Team Leader**, **Editor**, **Reviewer**, **Editorial Lead**, **Research Lead**, **Event Lead**, **Technical Lead**, and **General Society Member**.
+   - Created [InstitutionalDesignationsPanel.tsx](file:///d:/union/src/components/admin/InstitutionalDesignationsPanel.tsx) inside **Admin Studio → Members & Governance → Institutional Designations** (reused inside [TaxonomyConfigTab.tsx](file:///d:/union/src/components/admin/TaxonomyConfigTab.tsx)) so Super Admins can **create**, **rename/describe**, **archive**, and **restore** institutional designations online without altering security rules or member access authority.
 
-2. **Role Templates, Tier Descriptions & Permission Previews ([RolePermissionDesigner.tsx](file:///d:/union/src/components/admin/RolePermissionDesigner.tsx), [RolesGovernanceTab.tsx](file:///d:/union/src/components/admin/RolesGovernanceTab.tsx)):**
-   - Added **Quick-Start Society Role Templates** (`Assistant Secretary`, `Editorial Lead`, `Research Lead`, `Event Lead`, `Technical Lead`, `Reviewer`) with least-privilege permission presets ready to customize, create, duplicate, or archive via existing Firestore-enforced custom roles.
-   - Added **Built-In Security Tier Descriptions & Effective Permissions Preview** (`Super Admin`, `Secretary`, `Member`) in `RolesGovernanceTab` using `getBuiltinTierPermissions()` and `PERMISSION_CATALOG`, reinforcing that display titles never grant security authority.
+2. **Custom Role Presets, Descriptions & Permission Previews ([RolePermissionDesigner.tsx](file:///d:/union/src/components/admin/RolePermissionDesigner.tsx), [RolesGovernanceTab.tsx](file:///d:/union/src/components/admin/RolesGovernanceTab.tsx)):**
+   - Added **Quick-Start Society Role Templates** (`Assistant Secretary`, `Team Leader`, `Editor`, `Editorial Lead`, `Research Lead`, `Event Lead`, `Technical Lead`, `Reviewer`) using least-privilege permission presets editable before saving.
+   - Added **Built-In Security Tier Descriptions & Effective Permissions Preview** (`Super Admin`, `Secretary`, `Member`) using `getBuiltinTierPermissions()` and `PERMISSION_CATALOG`, reinforcing that institutional designations never escalate security permissions.
 
-3. **Member Directory Filters ([MembersDirectoryPage.tsx](file:///d:/union/src/pages/MembersDirectoryPage.tsx)):**
-   - Expanded directory filtering to include **Security Tier** (`all | super_admin | secretary | member`), **Custom Role** (`All Custom Roles | Any Custom Role | No Custom Role | per-role`), **Institutional Designation** (`All Designations | ...`), **Account Status** (`Active | Suspended` for directory managers), matching counts, `Reset Filters`, and visible `Suspended` card badges.
+3. **Task-Specific Reviewer Isolation & Team Leader Coordination ([firestore.rules](file:///d:/union/firestore.rules), [defaultWorkflows.ts](file:///d:/union/src/config/defaultWorkflows.ts), [TasksPage.tsx](file:///d:/union/src/pages/TasksPage.tsx), [sparkFallback.ts](file:///d:/union/src/services/functions/sparkFallback.ts)):**
+   - **Task-Specific Reviewers (`task.reviewerUids`):** When optional `reviewerUids` are appointed on a task, `firestore.rules` (`canReviewSubmission`, `canCreateCreditTx`, `validMemberStatsUpdate`) and `canUserReviewStage()` grant review/approval authority strictly for that task to its appointed reviewers (plus Super Admin oversight), isolate unassigned global reviewers from reviewing that task, preserve workflow stage rules & `secretaryCreditCap()`, and enforce anti-self-approval (`memberUid != request.auth.uid`).
+   - **Task-Specific Team Leaders (`task.leaderUid`, `team.leaderUid`):** Appointed Team Leaders can coordinate team instructions & team labels (`instructions`, `teamName`) on their assigned task (`coordinateTaskAsLeader`), manage their led saved team's member roster (`teams/{teamId}` without changing `leaderUid`), and view teammate submissions on their led task (`taskLeaderUid`), while database rules block modifying `creditValue`, `reviewerUids`, `workflowSnapshot`, unrelated tasks, or self/peer approvals without separate reviewer authority.
+   - Added scoped `task.leader_coordinated` & `team.leader_updated` entries in [auditFormatter.ts](file:///d:/union/src/utils/auditFormatter.ts) and query-safe subscriptions in [tasks.repo.ts](file:///d:/union/src/services/db/tasks.repo.ts).
+
+4. **Member Directory Filters ([MembersDirectoryPage.tsx](file:///d:/union/src/pages/MembersDirectoryPage.tsx)):**
+   - Added **Security Tier**, **Custom Role**, **Institutional Designation**, and **Account Status** (`Active | Suspended`) filters, active match count, `Reset Filters`, and visible `Suspended` card badges.
 
 ---
 
@@ -53,10 +58,10 @@ Verified end-to-end against Firebase Auth + Firestore Emulators (`PHASE_5B_EMULA
 
 ### B. Automated Builds & Security Rules Tests (Run After Final Edits)
 - `npm run typecheck`: **Passed** (`0` errors)
-- `npm run test:unit`: **38/38 passed** ([businessLogic.test.ts](file:///d:/union/tests/unit/businessLogic.test.ts): 28 covering all 8+1 Phase 5B designations & legacy hydration; [stage26Continuity.test.ts](file:///d:/union/tests/unit/stage26Continuity.test.ts): 6; [authSync.test.ts](file:///d:/union/tests/unit/authSync.test.ts): 4)
+- `npm run test:unit`: **39/39 passed** ([businessLogic.test.ts](file:///d:/union/tests/unit/businessLogic.test.ts): 29 covering all 12 Phase 5B designations, legacy/archived hydration, and task-specific reviewer scoping; [stage26Continuity.test.ts](file:///d:/union/tests/unit/stage26Continuity.test.ts): 6; [authSync.test.ts](file:///d:/union/tests/unit/authSync.test.ts): 4)
 - `npm run build`: **Passed** (`2,127` modules bundled cleanly)
 - `npm --prefix functions run build`: **Passed** (`0` errors)
-- `npx firebase emulators:exec --only firestore,storage --project demo-sampriti-rules-test "npm run test:rules"`: **34/34 passed** ([firestore.rules.test.ts](file:///d:/union/tests/rules/firestore.rules.test.ts): 24 covering custom roles, reviewer assignment/self-approval block, workflow immutability, suspension, succession; [storage.rules.test.ts](file:///d:/union/tests/rules/storage.rules.test.ts): 10)
+- `npx firebase emulators:exec --only firestore,storage --project demo-sampriti-rules-test "npm run test:rules"`: **35/35 passed** ([firestore.rules.test.ts](file:///d:/union/tests/rules/firestore.rules.test.ts): 25 including new test #15 for task-specific reviewer isolation, atomic task rewards, team leader brief updates & saved-team coordination; [storage.rules.test.ts](file:///d:/union/tests/rules/storage.rules.test.ts): 10)
 
 ---
 

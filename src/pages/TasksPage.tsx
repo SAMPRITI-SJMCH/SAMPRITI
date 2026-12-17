@@ -85,8 +85,12 @@ export const TasksPage: React.FC = () => {
   const [selectedTeamId, setSelectedTeamId] = useState('');
   const [teamName, setTeamName] = useState('');
   const [leaderUid, setLeaderUid] = useState('');
+  const [reviewerUids, setReviewerUids] = useState<string[]>([]);
   const [assignedTo, setAssignedTo] = useState<string[]>([]);
   const [briefAttachments, setBriefAttachments] = useState<AttachmentRef[]>([]);
+  const [coordTask, setCoordTask] = useState<SocietyTask | null>(null);
+  const [coordInstructions, setCoordInstructions] = useState('');
+  const [coordTeamName, setCoordTeamName] = useState('');
 
   // Reusable Team creation/edit state (separate Leader & Member selection)
   const [editingTeamId, setEditingTeamId] = useState<string | undefined>(undefined);
@@ -118,6 +122,37 @@ export const TasksPage: React.FC = () => {
     [members],
   );
 
+  const hasScopedReviewTasks = useMemo(
+    () => Boolean(uid) && tasks.some((t) => Array.isArray(t.reviewerUids) && t.reviewerUids.includes(uid)),
+    [tasks, uid],
+  );
+  const hasLedTasks = useMemo(
+    () => Boolean(uid) && tasks.some((t) => t.leaderUid === uid),
+    [tasks, uid],
+  );
+  const hasLedTeams = useMemo(
+    () => Boolean(uid) && teams.some((t) => t.leaderUid === uid),
+    [teams, uid],
+  );
+  const visibleTeams = useMemo(
+    () => (canManageTasks ? teams : teams.filter((t) => t.leaderUid === uid)),
+    [canManageTasks, teams, uid],
+  );
+  const canReviewAnySubmission = canReviewSubmissions || hasScopedReviewTasks;
+  const canAccessTeamsTab = canManageTasks || hasLedTeams;
+  const canAccessReviewOrTeamQueue = canReviewAnySubmission || hasLedTasks;
+
+  const canCallerReviewSubmission = (sub: TaskSubmission) => {
+    if (sub.status === 'approved' || sub.memberUid === uid || isViewingHistoricalSession) {
+      return false;
+    }
+    const parentTask = tasks.find((t) => t.id === sub.taskId);
+    if (parentTask?.reviewerUids && parentTask.reviewerUids.length > 0) {
+      return effectiveRole === 'super_admin' || parentTask.reviewerUids.includes(uid);
+    }
+    return canReviewSubmissions;
+  };
+
   const handlePriorityChange = (p: TaskPriority) => {
     setPriority(p);
     const defaults: Record<TaskPriority, number> = {
@@ -145,6 +180,12 @@ export const TasksPage: React.FC = () => {
     );
   };
 
+  const toggleTaskReviewer = (memberUid: string) => {
+    setReviewerUids((prev) =>
+      prev.includes(memberUid) ? prev.filter((id) => id !== memberUid) : [...prev, memberUid],
+    );
+  };
+
   const toggleTeamFormMember = (memberUid: string) => {
     setTeamFormMembers((prev) =>
       prev.includes(memberUid) ? prev.filter((id) => id !== memberUid) : [...prev, memberUid],
@@ -162,6 +203,7 @@ export const TasksPage: React.FC = () => {
     setDeadline('');
     setCreditValue(creditPolicy.defaultMediumPriorityCredits);
     setSelectedWorkflowVersionId(publishedWorkflows[0]?.latestPublishedVersionId || '');
+    setReviewerUids([]);
     setBriefAttachments([]);
     if (presetTeam) {
       setSelectedTeamId(presetTeam.id);
@@ -191,6 +233,7 @@ export const TasksPage: React.FC = () => {
     setSelectedTeamId(task.teamId || '');
     setTeamName(task.teamName || '');
     setLeaderUid(task.leaderUid || '');
+    setReviewerUids(Array.isArray(task.reviewerUids) ? task.reviewerUids : []);
     setAssignedTo(task.assignedTo.filter((id) => id !== task.leaderUid));
     setBriefAttachments(task.attachments);
     setShowCreateModal(true);
@@ -283,6 +326,7 @@ export const TasksPage: React.FC = () => {
         teamId: selectedTeamId || undefined,
         teamName: teamName.trim() || undefined,
         leaderUid: leaderUid || undefined,
+        reviewerUids,
         assignedTo,
         priority,
         deadline: new Date(deadline).toISOString(),
@@ -294,6 +338,25 @@ export const TasksPage: React.FC = () => {
       setEditingTaskId(undefined);
     } catch (err) {
       setError(err instanceof Error ? err.message : 'Unable to save task.');
+    } finally {
+      setBusy(false);
+    }
+  };
+
+  const handleCoordinateTaskAsLeader = async (e: React.FormEvent) => {
+    e.preventDefault();
+    if (!coordTask) return;
+    setError(null);
+    setBusy(true);
+    try {
+      await backendApi.coordinateTaskAsLeader({
+        taskId: coordTask.id,
+        instructions: coordInstructions,
+        teamName: coordTeamName,
+      });
+      setCoordTask(null);
+    } catch (err) {
+      setError(err instanceof Error ? err.message : 'Unable to save team coordination notes.');
     } finally {
       setBusy(false);
     }
@@ -413,7 +476,7 @@ export const TasksPage: React.FC = () => {
         </div>
 
         <div className="flex flex-wrap items-center gap-3">
-          {isStaff && (
+          {(isStaff || canAccessTeamsTab || canAccessReviewOrTeamQueue) && (
             <>
               <div className="inline-flex rounded-xl border border-beige-300 bg-white p-1">
                 <button
@@ -425,7 +488,7 @@ export const TasksPage: React.FC = () => {
                 >
                   All Tasks ({tasks.length})
                 </button>
-                {canManageTasks && (
+                {canAccessTeamsTab && (
                   <button
                     type="button"
                     onClick={() => setViewMode('teams')}
@@ -433,10 +496,10 @@ export const TasksPage: React.FC = () => {
                       viewMode === 'teams' ? 'bg-navy-800 text-white' : 'text-navy-700'
                     }`}
                   >
-                    Teams ({teams.length})
+                    Teams ({visibleTeams.length})
                   </button>
                 )}
-                {canReviewSubmissions && (
+                {canAccessReviewOrTeamQueue && (
                   <button
                     type="button"
                     onClick={() => setViewMode('reviews')}
@@ -444,7 +507,9 @@ export const TasksPage: React.FC = () => {
                       viewMode === 'reviews' ? 'bg-navy-800 text-white' : 'text-navy-700'
                     }`}
                   >
-                    Review Queue ({pendingSubmissions.length})
+                    {canReviewAnySubmission
+                      ? `Review Queue (${pendingSubmissions.length})`
+                      : `Team Submissions (${submissions.length})`}
                   </button>
                 )}
               </div>
@@ -481,11 +546,12 @@ export const TasksPage: React.FC = () => {
         </div>
       )}
 
-      {/* Teams Management View (Staff) */}
-      {viewMode === 'teams' && isStaff && (
+      {/* Teams Management View (Staff & Team Leaders) */}
+      {viewMode === 'teams' && canAccessTeamsTab && (
         <div className="grid grid-cols-1 md:grid-cols-2 gap-5">
-          {teams.map((team) => {
+          {visibleTeams.map((team) => {
             const leader = members.find((m) => m.uid === team.leaderUid);
+            const canEditThisTeam = canManageTasks || team.leaderUid === uid;
             return (
               <div key={team.id} className="portal-card p-6 flex flex-col justify-between gap-4">
                 <div>
@@ -500,23 +566,27 @@ export const TasksPage: React.FC = () => {
                       </h2>
                     </div>
                     <div className="flex items-center gap-1">
-                      <button
-                        type="button"
-                        onClick={() => openTeamEditor(team)}
-                        className="inline-flex items-center gap-1 rounded-lg border border-beige-200 px-2.5 py-1.5 text-xs font-semibold text-navy-800 hover:bg-beige-100"
-                        title="Edit Team & Members"
-                      >
-                        <Edit3 className="h-3.5 w-3.5" />
-                        Edit
-                      </button>
-                      <button
-                        type="button"
-                        onClick={() => void handleDeleteTeam(team.id)}
-                        className="rounded-lg p-1.5 text-slate-400 hover:bg-rose-50 hover:text-rose-700"
-                        title="Delete Team"
-                      >
-                        <Trash2 className="h-4 w-4" />
-                      </button>
+                      {canEditThisTeam && (
+                        <button
+                          type="button"
+                          onClick={() => openTeamEditor(team)}
+                          className="inline-flex items-center gap-1 rounded-lg border border-beige-200 px-2.5 py-1.5 text-xs font-semibold text-navy-800 hover:bg-beige-100"
+                          title="Edit Team & Members"
+                        >
+                          <Edit3 className="h-3.5 w-3.5" />
+                          Edit
+                        </button>
+                      )}
+                      {canManageTasks && (
+                        <button
+                          type="button"
+                          onClick={() => void handleDeleteTeam(team.id)}
+                          className="rounded-lg p-1.5 text-slate-400 hover:bg-rose-50 hover:text-rose-700"
+                          title="Delete Team"
+                        >
+                          <Trash2 className="h-4 w-4" />
+                        </button>
+                      )}
                     </div>
                   </div>
 
@@ -589,14 +659,16 @@ export const TasksPage: React.FC = () => {
                   >
                     + Add / Modify Members
                   </button>
-                  <button
-                    type="button"
-                    onClick={() => openCreateTaskModal(team)}
-                    className="btn-secondary py-1.5 px-3 text-xs"
-                  >
-                    <Plus className="h-3.5 w-3.5" />
-                    Assign Task to Team
-                  </button>
+                  {canManageTasks && (
+                    <button
+                      type="button"
+                      onClick={() => openCreateTaskModal(team)}
+                      className="btn-secondary py-1.5 px-3 text-xs"
+                    >
+                      <Plus className="h-3.5 w-3.5" />
+                      Assign Task to Team
+                    </button>
+                  )}
                 </div>
               </div>
             );
@@ -648,6 +720,13 @@ export const TasksPage: React.FC = () => {
                           <Crown className="h-3 w-3" />
                           Lead: {leader.name}
                           {amILeader ? ' (You)' : ''}
+                        </span>
+                      )}
+                      {Array.isArray(task.reviewerUids) && task.reviewerUids.length > 0 && (
+                        <span className="inline-flex items-center gap-1 rounded-full border border-indigo-200 bg-indigo-50 px-2.5 py-0.5 text-xs font-semibold text-indigo-800">
+                          <ClipboardCheck className="h-3 w-3" />
+                          Task Reviewers: {task.reviewerUids.length}
+                          {task.reviewerUids.includes(uid) ? ' (Includes You)' : ''}
                         </span>
                       )}
                       <span className="inline-flex items-center gap-1 text-xs text-slate-500">
@@ -729,6 +808,21 @@ export const TasksPage: React.FC = () => {
                           Edit Task / Team
                         </button>
                       )}
+                      {!canManageTasks && amILeader && !isViewingHistoricalSession && (
+                        <button
+                          type="button"
+                          onClick={() => {
+                            setError(null);
+                            setCoordInstructions(task.instructions || '');
+                            setCoordTeamName(task.teamName || '');
+                            setCoordTask(task);
+                          }}
+                          className="inline-flex items-center gap-1 text-xs font-semibold text-amber-800 hover:underline"
+                        >
+                          <Crown className="h-3.5 w-3.5" />
+                          Coordinate Team Brief
+                        </button>
+                      )}
                       {effectiveRole === 'super_admin' && (
                         <button
                           type="button"
@@ -799,8 +893,8 @@ export const TasksPage: React.FC = () => {
         </div>
       )}
 
-      {/* Submissions Review Queue */}
-      {viewMode === 'reviews' && canReviewSubmissions && (
+      {/* Submissions Review & Team Leader Queue */}
+      {viewMode === 'reviews' && canAccessReviewOrTeamQueue && (
         <div className="space-y-4">
           {submissions.map((sub) => (
             <div key={sub.id} className="portal-card p-6">
@@ -852,7 +946,7 @@ export const TasksPage: React.FC = () => {
                   )}
                 </div>
 
-                {sub.status !== 'approved' && sub.memberUid !== uid && (
+                {canCallerReviewSubmission(sub) && (
                   <button
                     type="button"
                     onClick={() => {
@@ -865,6 +959,15 @@ export const TasksPage: React.FC = () => {
                     Inspect &amp; Review
                   </button>
                 )}
+
+                {!canCallerReviewSubmission(sub) &&
+                  sub.status !== 'approved' &&
+                  sub.taskLeaderUid === uid &&
+                  sub.memberUid !== uid && (
+                    <span className="rounded-xl border border-amber-200 bg-amber-50 px-3 py-1.5 text-[11px] font-medium text-amber-900 shrink-0">
+                      Team Leader View (Approval requires appointed Reviewer)
+                    </span>
+                  )}
 
                 {sub.status === 'approved' && (
                   <div className="inline-flex items-center gap-1.5 rounded-xl bg-emerald-50 border border-emerald-200 px-3 py-1.5 text-xs font-semibold text-emerald-800">
@@ -929,9 +1032,10 @@ export const TasksPage: React.FC = () => {
               </label>
               <select
                 required
+                disabled={Boolean(editingTeamId && !canManageTasks)}
                 value={teamFormLeader}
                 onChange={(e) => setTeamFormLeader(e.target.value)}
-                className="input-field mt-1.5"
+                className="input-field mt-1.5 disabled:opacity-70"
               >
                 <option value="">Choose a Team Leader...</option>
                 {activeMembers.map((m) => (
@@ -1220,6 +1324,31 @@ export const TasksPage: React.FC = () => {
               </div>
             </div>
 
+            {/* Option 3: Task-Specific Reviewers (Optional Isolation) */}
+            <div className="rounded-xl border border-indigo-200 bg-indigo-50/40 p-3.5">
+              <label className="text-xs font-bold uppercase text-indigo-900 flex items-center gap-1.5">
+                <ClipboardCheck className="h-3.5 w-3.5 text-indigo-700" />
+                Appoint Task-Specific Reviewers ({reviewerUids.length} selected — Optional)
+              </label>
+              <p className="text-[11px] text-slate-600 mt-0.5 mb-2">
+                Leave unselected to allow any Secretary or custom Reviewer role. Selecting specific reviewers isolates review &amp; approval strictly to them (plus Super Admin, excluding self-review).
+              </p>
+              <div className="max-h-32 overflow-y-auto rounded-lg border border-indigo-100 bg-white p-2 grid grid-cols-1 sm:grid-cols-2 gap-1.5">
+                {activeMembers.map((m) => (
+                  <label key={m.uid} className="flex items-center gap-2 text-xs p-1 rounded hover:bg-indigo-50/50">
+                    <input
+                      type="checkbox"
+                      checked={reviewerUids.includes(m.uid)}
+                      onChange={() => toggleTaskReviewer(m.uid)}
+                    />
+                    <span className="truncate font-medium">
+                      {m.name} — {m.designation}
+                    </span>
+                  </label>
+                ))}
+              </div>
+            </div>
+
             <div className="flex items-center justify-between gap-3">
               <label
                 className={`btn-secondary text-xs ${
@@ -1476,6 +1605,61 @@ export const TasksPage: React.FC = () => {
               </button>
             </div>
           </div>
+        </div>
+      )}
+
+      {/* Team Leader Brief Coordination Modal */}
+      {coordTask && (
+        <div className="fixed inset-0 z-50 flex items-center justify-center bg-navy-950/60 p-4">
+          <form
+            onSubmit={handleCoordinateTaskAsLeader}
+            className="portal-card max-w-lg w-full max-h-[90vh] overflow-y-auto p-6 sm:p-8 shadow-2xl space-y-4"
+          >
+            <div className="flex items-center justify-between">
+              <h2 className="font-serif text-2xl font-bold text-navy-900 flex items-center gap-2">
+                <Crown className="h-5 w-5 text-amber-700" />
+                Coordinate Team Brief
+              </h2>
+              <button
+                type="button"
+                onClick={() => setCoordTask(null)}
+                className="rounded-lg p-1.5 text-slate-500 hover:bg-beige-100"
+              >
+                <X className="h-5 w-5" />
+              </button>
+            </div>
+            <p className="text-xs text-slate-600">
+              As appointed Team Leader for <strong>{coordTask.title}</strong>, you can update execution instructions and team label. Credit limits, workflows, and approvals remain locked by database rules.
+            </p>
+            <div>
+              <label className="text-xs font-semibold uppercase text-navy-800">Team Name</label>
+              <input
+                value={coordTeamName}
+                onChange={(e) => setCoordTeamName(e.target.value)}
+                className="input-field mt-1"
+                placeholder="Optional team label"
+              />
+            </div>
+            <div>
+              <label className="text-xs font-semibold uppercase text-navy-800">Team Coordination Instructions</label>
+              <textarea
+                rows={4}
+                required
+                value={coordInstructions}
+                onChange={(e) => setCoordInstructions(e.target.value)}
+                className="input-field mt-1"
+                placeholder="Share section allocation, milestones, or formatting checklist for team members..."
+              />
+            </div>
+            <div className="flex justify-end gap-2 pt-2">
+              <button type="button" onClick={() => setCoordTask(null)} className="btn-ghost">
+                Cancel
+              </button>
+              <button type="submit" disabled={busy} className="btn-primary">
+                {busy ? 'Saving...' : 'Save Team Brief'}
+              </button>
+            </div>
+          </form>
         </div>
       )}
 
