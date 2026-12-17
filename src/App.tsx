@@ -16,6 +16,8 @@ import { LoginPage } from '@/components/auth/LoginPage';
 import { PortalShell } from '@/components/layout/PortalShell';
 import { DashboardOverviewPage } from '@/pages/DashboardOverviewPage';
 import { EventsPage } from '@/pages/EventsPage';
+import { ProjectWorkspacePage } from '@/pages/ProjectWorkspacePage';
+import { ProjectsPage } from '@/pages/ProjectsPage';
 import { TasksPage } from '@/pages/TasksPage';
 import { MembersDirectoryPage } from '@/pages/MembersDirectoryPage';
 import { MemberProfilePage } from '@/pages/MemberProfilePage';
@@ -104,6 +106,8 @@ const ProtectedPortalRoutes: React.FC = () => {
           <Route path="/" element={<DashboardOverviewPage />} />
           <Route path="/events" element={<EventsPage />} />
           <Route path="/tasks" element={<TasksPage />} />
+          <Route path="/projects" element={<ProjectsPage />} />
+          <Route path="/projects/:projectId" element={<ProjectWorkspacePage />} />
           <Route path="/members" element={<MembersDirectoryPage />} />
           <Route path="/members/:uid" element={<MemberProfilePage />} />
           <Route path="/credits" element={<PerformanceCreditsPage />} />

@@ -21,6 +21,8 @@ function mapTransactionDoc(id: string, data: Record<string, unknown>): CreditTra
     taskId: data.taskId ? String(data.taskId) : undefined,
     submissionId: data.submissionId ? String(data.submissionId) : undefined,
     eventId: data.eventId ? String(data.eventId) : undefined,
+    projectId: data.projectId ? String(data.projectId) : undefined,
+    milestoneId: data.milestoneId ? String(data.milestoneId) : undefined,
     reason: String(data.reason || ''),
     issuedByUid: String(data.issuedByUid || ''),
     issuedByRole: (data.issuedByRole as CreditTransaction['issuedByRole']) || 'secretary',

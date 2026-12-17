@@ -1,0 +1,485 @@
+import {
+  collection,
+  onSnapshot,
+  orderBy,
+  query,
+  where,
+  type Unsubscribe,
+} from 'firebase/firestore';
+import { getFirebaseClient } from '@/services/firebase/client';
+import { COLLECTIONS, toIsoString } from '@/services/db/collections';
+import type {
+  CreditTransaction,
+  ProjectMilestone,
+  ProjectTemplate,
+  ProjectUpdate,
+  SocietyProject,
+  SocietyTask,
+} from '@/types/domain';
+
+function mapProjectDoc(id: string, data: Record<string, unknown>): SocietyProject {
+  return {
+    id,
+    title: String(data.title || ''),
+    description: String(data.description || ''),
+    objectives: Array.isArray(data.objectives) ? (data.objectives as string[]) : [],
+    category: String(data.category || 'Operations'),
+    status: (data.status as SocietyProject['status']) || 'draft',
+    startDate: toIsoString(data.startDate),
+    deadline: toIsoString(data.deadline),
+    coordinatorUids: Array.isArray(data.coordinatorUids) ? (data.coordinatorUids as string[]) : [],
+    teams: Array.isArray(data.teams) ? (data.teams as SocietyProject['teams']) : [],
+    leaderUids: Array.isArray(data.leaderUids) ? (data.leaderUids as string[]) : [],
+    participantMemberUids: Array.isArray(data.participantMemberUids)
+      ? (data.participantMemberUids as string[])
+      : [],
+    linkedEventId: data.linkedEventId ? String(data.linkedEventId) : undefined,
+    linkedPublicationId: data.linkedPublicationId ? String(data.linkedPublicationId) : undefined,
+    templateId: data.templateId ? String(data.templateId) : undefined,
+    duplicatedFromProjectId: data.duplicatedFromProjectId
+      ? String(data.duplicatedFromProjectId)
+      : undefined,
+    sessionId: data.sessionId ? String(data.sessionId) : undefined,
+    sessionLabel: data.sessionLabel ? String(data.sessionLabel) : undefined,
+    configVersionId: data.configVersionId ? String(data.configVersionId) : undefined,
+    configVersionNumber:
+      typeof data.configVersionNumber === 'number' ? data.configVersionNumber : undefined,
+    finalApproval:
+      data.finalApproval && typeof data.finalApproval === 'object'
+        ? (data.finalApproval as SocietyProject['finalApproval'])
+        : undefined,
+    completedAt: data.completedAt ? toIsoString(data.completedAt) : undefined,
+    archivedAt: data.archivedAt ? toIsoString(data.archivedAt) : undefined,
+    archivedByUid: data.archivedByUid ? String(data.archivedByUid) : undefined,
+    createdByUid: String(data.createdByUid || ''),
+    createdAt: toIsoString(data.createdAt),
+    updatedAt: toIsoString(data.updatedAt),
+  };
+}
+
+function mapMilestoneDoc(id: string, data: Record<string, unknown>): ProjectMilestone {
+  return {
+    id,
+    projectId: String(data.projectId || ''),
+    title: String(data.title || ''),
+    description: data.description ? String(data.description) : undefined,
+    sortOrder: Number(data.sortOrder || 0),
+    startDate: data.startDate ? toIsoString(data.startDate) : undefined,
+    dueDate: toIsoString(data.dueDate),
+    status: (data.status as ProjectMilestone['status']) || 'planned',
+    teamIds: Array.isArray(data.teamIds) ? (data.teamIds as string[]) : [],
+    dependsOnMilestoneIds: Array.isArray(data.dependsOnMilestoneIds)
+      ? (data.dependsOnMilestoneIds as string[])
+      : [],
+    sessionId: data.sessionId ? String(data.sessionId) : undefined,
+    createdAt: toIsoString(data.createdAt),
+    updatedAt: toIsoString(data.updatedAt),
+  };
+}
+
+function mapUpdateDoc(id: string, data: Record<string, unknown>): ProjectUpdate {
+  return {
+    id,
+    projectId: String(data.projectId || ''),
+    kind: (data.kind as ProjectUpdate['kind']) || 'update',
+    visibility: (data.visibility as ProjectUpdate['visibility']) || 'all_participants',
+    teamId: data.teamId ? String(data.teamId) : undefined,
+    teamName: data.teamName ? String(data.teamName) : undefined,
+    title: data.title ? String(data.title) : undefined,
+    body: String(data.body || ''),
+    authorUid: String(data.authorUid || ''),
+    authorName: String(data.authorName || ''),
+    authorDesignation: data.authorDesignation ? String(data.authorDesignation) : undefined,
+    createdAt: toIsoString(data.createdAt),
+  };
+}
+
+function mapTemplateDoc(id: string, data: Record<string, unknown>): ProjectTemplate {
+  return {
+    id,
+    name: String(data.name || ''),
+    description: String(data.description || ''),
+    category: String(data.category || 'Operations'),
+    objectives: Array.isArray(data.objectives) ? (data.objectives as string[]) : [],
+    status: (data.status as ProjectTemplate['status']) || 'draft',
+    teamBlueprints: Array.isArray(data.teamBlueprints)
+      ? (data.teamBlueprints as ProjectTemplate['teamBlueprints'])
+      : [],
+    milestoneBlueprints: Array.isArray(data.milestoneBlueprints)
+      ? (data.milestoneBlueprints as ProjectTemplate['milestoneBlueprints'])
+      : [],
+    taskBlueprints: Array.isArray(data.taskBlueprints)
+      ? (data.taskBlueprints as ProjectTemplate['taskBlueprints'])
+      : [],
+    createdByUid: String(data.createdByUid || ''),
+    createdAt: toIsoString(data.createdAt),
+    updatedAt: toIsoString(data.updatedAt),
+  };
+}
+
+/**
+ * Queries ONLY projects authorized to the caller (`projects.manage` / `tasks.manage` global view
+ * vs scoped participant/coordinator membership queries). Never installs unrestricted listeners.
+ */
+export function subscribeProjects(
+  canReadAllProjects: boolean,
+  uid: string,
+  onData: (projects: SocietyProject[]) => void,
+  onError?: (err: Error) => void,
+): Unsubscribe {
+  const { db } = getFirebaseClient();
+  const baseRef = collection(db, COLLECTIONS.PROJECTS);
+
+  if (canReadAllProjects) {
+    const q = query(baseRef, orderBy('deadline', 'asc'));
+    return onSnapshot(
+      q,
+      (snapshot) => {
+        onData(snapshot.docs.map((d) => mapProjectDoc(d.id, d.data() as Record<string, unknown>)));
+      },
+      (err) => onError?.(err),
+    );
+  }
+
+  const buckets = new Map<string, SocietyProject[]>();
+  const emit = () => {
+    const merged = new Map<string, SocietyProject>();
+    for (const list of buckets.values()) {
+      for (const p of list) merged.set(p.id, p);
+    }
+    const sorted = Array.from(merged.values()).sort(
+      (a, b) => new Date(a.deadline).getTime() - new Date(b.deadline).getTime(),
+    );
+    onData(sorted);
+  };
+
+  const watch = (key: string, q: ReturnType<typeof query>) =>
+    onSnapshot(
+      q,
+      (snapshot) => {
+        buckets.set(
+          key,
+          snapshot.docs.map((d) => mapProjectDoc(d.id, d.data() as Record<string, unknown>)),
+        );
+        emit();
+      },
+      (err) => onError?.(err),
+    );
+
+  const unsubs = [
+    watch('participant', query(baseRef, where('participantMemberUids', 'array-contains', uid))),
+    watch('coordinator', query(baseRef, where('coordinatorUids', 'array-contains', uid))),
+  ];
+  return () => unsubs.forEach((u) => u());
+}
+
+export function subscribeProjectMilestonesForProject(
+  projectId: string,
+  onData: (milestones: ProjectMilestone[]) => void,
+  onError?: (err: Error) => void,
+): Unsubscribe {
+  const { db } = getFirebaseClient();
+  const q = query(collection(db, COLLECTIONS.PROJECT_MILESTONES), where('projectId', '==', projectId));
+  return onSnapshot(
+    q,
+    (snapshot) => {
+      const list = snapshot.docs
+        .map((d) => mapMilestoneDoc(d.id, d.data() as Record<string, unknown>))
+        .sort((a, b) => a.sortOrder - b.sortOrder);
+      onData(list);
+    },
+    (err) => onError?.(err),
+  );
+}
+
+export function subscribeProjectUpdatesForProject(
+  projectId: string,
+  canReadRestrictedUpdates: boolean,
+  onData: (updates: ProjectUpdate[]) => void,
+  onError?: (err: Error) => void,
+): Unsubscribe {
+  const { db } = getFirebaseClient();
+  const baseRef = collection(db, COLLECTIONS.PROJECT_UPDATES);
+  const q = canReadRestrictedUpdates
+    ? query(baseRef, where('projectId', '==', projectId))
+    : query(baseRef, where('projectId', '==', projectId), where('visibility', '==', 'all_participants'));
+
+  return onSnapshot(
+    q,
+    (snapshot) => {
+      const list = snapshot.docs
+        .map((d) => mapUpdateDoc(d.id, d.data() as Record<string, unknown>))
+        .sort((a, b) => new Date(b.createdAt).getTime() - new Date(a.createdAt).getTime());
+      onData(list);
+    },
+    (err) => onError?.(err),
+  );
+}
+
+export function subscribeProjectTemplates(
+  canReadAllTemplates: boolean,
+  onData: (templates: ProjectTemplate[]) => void,
+  onError?: (err: Error) => void,
+): Unsubscribe {
+  const { db } = getFirebaseClient();
+  const baseRef = collection(db, COLLECTIONS.PROJECT_TEMPLATES);
+  const q = canReadAllTemplates
+    ? query(baseRef, orderBy('name', 'asc'))
+    : query(baseRef, where('status', '==', 'published'));
+
+  return onSnapshot(
+    q,
+    (snapshot) => {
+      const list = snapshot.docs
+        .map((d) => mapTemplateDoc(d.id, d.data() as Record<string, unknown>))
+        .sort((a, b) => a.name.localeCompare(b.name));
+      onData(list);
+    },
+    (err) => onError?.(err),
+  );
+}
+
+// =========================================================
+// Documented Deterministic Progress & Dependency Calculators
+// =========================================================
+
+export function isTaskFullyApproved(task: Pick<SocietyTask, 'assigneeStates' | 'assignedTo' | 'taskCompleted'>): boolean {
+  if (task.taskCompleted === true) return true;
+  const assignees = task.assignedTo || Object.keys(task.assigneeStates || {});
+  if (assignees.length === 0) return false;
+  return assignees.every((uid) => task.assigneeStates?.[uid]?.status === 'approved');
+}
+
+/**
+ * Prevents self-dependencies and cyclic dependency graphs (A -> B -> A) across tasks in a project.
+ */
+export function validateTaskDependencies(
+  taskId: string | undefined,
+  candidateDependsOnIds: string[],
+  siblingTasks: SocietyTask[],
+): void {
+  const clean = Array.from(new Set(candidateDependsOnIds.filter(Boolean)));
+  if (taskId && clean.includes(taskId)) {
+    throw new Error('A task cannot depend on itself.');
+  }
+  const byId = new Map(siblingTasks.map((t) => [t.id, t]));
+  for (const depId of clean) {
+    if (!byId.has(depId)) {
+      throw new Error(`Referenced prerequisite task "${depId}" was not found in this project.`);
+    }
+  }
+  if (!taskId) return;
+
+  // Detect cycle: check if any prerequisite path can reach `taskId`.
+  const visited = new Set<string>();
+  const stack = [...clean];
+  while (stack.length > 0) {
+    const curId = stack.pop()!;
+    if (curId === taskId) {
+      throw new Error('Circular task dependency detected. Choose prerequisites that form an acyclic order.');
+    }
+    if (visited.has(curId)) continue;
+    visited.add(curId);
+    const curTask = byId.get(curId);
+    for (const nextDep of curTask?.dependsOnTaskIds || []) {
+      stack.push(nextDep);
+    }
+  }
+}
+
+export function isTaskDependencyBlocked(
+  task: Pick<SocietyTask, 'dependsOnTaskIds'>,
+  siblingTasks: SocietyTask[],
+): { blocked: boolean; unmetPrerequisites: SocietyTask[] } {
+  const deps = task.dependsOnTaskIds || [];
+  if (deps.length === 0) {
+    return { blocked: false, unmetPrerequisites: [] };
+  }
+  const byId = new Map(siblingTasks.map((t) => [t.id, t]));
+  const unmetPrerequisites: SocietyTask[] = [];
+  for (const depId of deps) {
+    const prereq = byId.get(depId);
+    if (!prereq || !isTaskFullyApproved(prereq)) {
+      if (prereq) unmetPrerequisites.push(prereq);
+    }
+  }
+  return {
+    blocked: unmetPrerequisites.length > 0,
+    unmetPrerequisites,
+  };
+}
+
+export function isTaskOverdueOverall(task: SocietyTask, nowMs = Date.now()): boolean {
+  if (isTaskFullyApproved(task)) return false;
+  const dl = new Date(task.deadline).getTime();
+  return !Number.isNaN(dl) && nowMs > dl;
+}
+
+export interface ProjectTeamProgressSummary {
+  teamId: string;
+  teamName: string;
+  leaderUid: string;
+  memberCount: number;
+  totalTasks: number;
+  requiredTasks: number;
+  completedRequiredTasks: number;
+  blockedTasks: number;
+  overdueTasks: number;
+  percent: number;
+}
+
+export interface ProjectMilestoneProgressSummary {
+  milestone: ProjectMilestone;
+  totalTasks: number;
+  requiredTasks: number;
+  completedRequiredTasks: number;
+  percent: number;
+  blockedByMilestone: boolean;
+}
+
+export interface ProjectMemberContributionSummary {
+  uid: string;
+  tasksAssigned: number;
+  tasksCompleted: number;
+  tasksSubmittedOrReview: number;
+  tasksOverdue: number;
+  creditsEarnedInProject: number;
+}
+
+export interface ProjectProgressReport {
+  totalTasks: number;
+  requiredTasks: SocietyTask[];
+  completedRequiredTasks: SocietyTask[];
+  optionalTasks: SocietyTask[];
+  blockedTasks: SocietyTask[];
+  overdueTasks: SocietyTask[];
+  overallPercent: number;
+  teamProgress: ProjectTeamProgressSummary[];
+  milestoneProgress: ProjectMilestoneProgressSummary[];
+  memberContributions: ProjectMemberContributionSummary[];
+}
+
+/**
+ * Documented Progress Calculation Rule:
+ * - Only required project tasks (`isRequiredForCompletion !== false`) count toward `overallPercent`.
+ * - A required task is complete when EVERY assigned member's status reaches `'approved'` (or `taskCompleted === true`).
+ * - Empty required-task projects default cleanly to 0%.
+ */
+export function computeProjectProgress(
+  project: SocietyProject,
+  projectTasks: SocietyTask[],
+  milestones: ProjectMilestone[],
+  projectCredits: CreditTransaction[] = [],
+  nowMs = Date.now(),
+): ProjectProgressReport {
+  const requiredTasks = projectTasks.filter((t) => t.isRequiredForCompletion !== false);
+  const completedRequiredTasks = requiredTasks.filter((t) => isTaskFullyApproved(t));
+  const optionalTasks = projectTasks.filter((t) => t.isRequiredForCompletion === false);
+  const blockedTasks = projectTasks.filter(
+    (t) => isTaskDependencyBlocked(t, projectTasks).blocked && !isTaskFullyApproved(t),
+  );
+  const overdueTasks = projectTasks.filter((t) => isTaskOverdueOverall(t, nowMs));
+
+  const overallPercent =
+    requiredTasks.length > 0
+      ? Math.round((completedRequiredTasks.length / requiredTasks.length) * 100)
+      : 0;
+
+  const teamProgress: ProjectTeamProgressSummary[] = project.teams.map((team) => {
+    const tTasks = projectTasks.filter(
+      (t) => t.teamId === team.teamId || (!t.teamId && t.teamName === team.teamName),
+    );
+    const req = tTasks.filter((t) => t.isRequiredForCompletion !== false);
+    const done = req.filter((t) => isTaskFullyApproved(t));
+    const blk = tTasks.filter((t) => isTaskDependencyBlocked(t, projectTasks).blocked && !isTaskFullyApproved(t));
+    const ovd = tTasks.filter((t) => isTaskOverdueOverall(t, nowMs));
+    return {
+      teamId: team.teamId,
+      teamName: team.teamName,
+      leaderUid: team.leaderUid,
+      memberCount: team.memberUids.length,
+      totalTasks: tTasks.length,
+      requiredTasks: req.length,
+      completedRequiredTasks: done.length,
+      blockedTasks: blk.length,
+      overdueTasks: ovd.length,
+      percent: req.length > 0 ? Math.round((done.length / req.length) * 100) : 0,
+    };
+  });
+
+  const milestoneStatusMap = new Map(milestones.map((m) => [m.id, m.status]));
+  const milestoneProgress: ProjectMilestoneProgressSummary[] = milestones
+    .slice()
+    .sort((a, b) => a.sortOrder - b.sortOrder)
+    .map((m) => {
+      const mTasks = projectTasks.filter((t) => t.milestoneId === m.id);
+      const req = mTasks.filter((t) => t.isRequiredForCompletion !== false);
+      const done = req.filter((t) => isTaskFullyApproved(t));
+      const blockedByMilestone = (m.dependsOnMilestoneIds || []).some(
+        (depId) => milestoneStatusMap.get(depId) !== 'completed',
+      );
+      return {
+        milestone: m,
+        totalTasks: mTasks.length,
+        requiredTasks: req.length,
+        completedRequiredTasks: done.length,
+        percent: req.length > 0 ? Math.round((done.length / req.length) * 100) : m.status === 'completed' ? 100 : 0,
+        blockedByMilestone,
+      };
+    });
+
+  const participantSet = new Set<string>([
+    ...project.coordinatorUids,
+    ...project.participantMemberUids,
+    ...projectTasks.flatMap((t) => t.assignedTo || []),
+  ]);
+  const memberContributions: ProjectMemberContributionSummary[] = Array.from(participantSet)
+    .filter(Boolean)
+    .map((uid) => {
+      let tasksAssigned = 0;
+      let tasksCompleted = 0;
+      let tasksSubmittedOrReview = 0;
+      let tasksOverdue = 0;
+      for (const task of projectTasks) {
+        const st = task.assigneeStates?.[uid];
+        if (!st) continue;
+        tasksAssigned += 1;
+        if (st.status === 'approved') {
+          tasksCompleted += 1;
+        } else {
+          if (st.status === 'submitted' || st.status === 'under_review') {
+            tasksSubmittedOrReview += 1;
+          }
+          const dl = new Date(task.deadline).getTime();
+          if (!Number.isNaN(dl) && nowMs > dl) {
+            tasksOverdue += 1;
+          }
+        }
+      }
+      const creditsEarnedInProject = projectCredits
+        .filter((tx) => tx.memberUid === uid && tx.projectId === project.id)
+        .reduce((acc, tx) => acc + Number(tx.amount || 0), 0);
+      return {
+        uid,
+        tasksAssigned,
+        tasksCompleted,
+        tasksSubmittedOrReview,
+        tasksOverdue,
+        creditsEarnedInProject,
+      };
+    })
+    .sort((a, b) => b.creditsEarnedInProject - a.creditsEarnedInProject || b.tasksCompleted - a.tasksCompleted);
+
+  return {
+    totalTasks: projectTasks.length,
+    requiredTasks,
+    completedRequiredTasks,
+    optionalTasks,
+    blockedTasks,
+    overdueTasks,
+    overallPercent,
+    teamProgress,
+    milestoneProgress,
+    memberContributions,
+  };
+}

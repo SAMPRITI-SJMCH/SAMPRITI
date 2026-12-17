@@ -5,6 +5,7 @@ import { sparkBackendApi } from '@/services/functions/sparkFallback';
 import { stage24Api } from '@/services/functions/stage24Api';
 import { stage25Api } from '@/services/functions/stage25Api';
 import { stage26Api } from '@/services/functions/stage26Api';
+import { stage5cProjectsApi } from '@/services/functions/stage5cProjectsApi';
 import type {
   AttachmentRef,
   CreditPolicySettings,
@@ -147,6 +148,18 @@ const cloudFunctionsApi = {
     description: string;
     instructions?: string;
     eventId?: string;
+    projectId?: string;
+    milestoneId?: string;
+    dependsOnTaskIds?: string[];
+    isRequiredForCompletion?: boolean;
+    subtasks?: Array<{
+      id: string;
+      title: string;
+      assignedUid?: string;
+      completed: boolean;
+      completedByUid?: string;
+      completedAt?: string;
+    }>;
     teamId?: string;
     teamName?: string;
     leaderUid?: string;
@@ -323,6 +336,7 @@ const cloudFunctionsApi = {
   ...stage24Api,
   ...stage25Api,
   ...stage26Api,
+  ...stage5cProjectsApi,
 };
 
 const combinedSparkApi = {
@@ -330,6 +344,7 @@ const combinedSparkApi = {
   ...stage24Api,
   ...stage25Api,
   ...stage26Api,
+  ...stage5cProjectsApi,
 };
 
 export const backendApi = USE_CLOUD_FUNCTIONS ? cloudFunctionsApi : combinedSparkApi;

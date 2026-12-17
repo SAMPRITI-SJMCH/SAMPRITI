@@ -187,5 +187,35 @@
 - Under **Asset Register**, verify seeded assets (`sampriti.live`, `demo-sampriti-local-test`) distinguish Portal Super Admin from Firebase IAM / Git / Registrar ownership, and confirm entering an API key pattern (`AIza...`) or secret is rejected cleanly.
 - Click **Handbook Guide** in the top Studio header from any section and confirm the 17-topic searchable **Admin Handbook** opens to the relevant topic with accurate system limitation callouts.
 
+---
+
+## Phase 5C Verification — Multi-Team Projects Workspace & Winter Edition Newsletter (`/projects`)
+
+### 1. Project Directory, Blueprint Launch & Synthetic Winter Edition Newsletter
+- Sign in to the isolated emulator as Assistant Secretary (`Super Admin`, designation `Assistant Secretary`, authority `Super Admin`) or Secretary (`secretary`) and click **Projects** (`/projects`) in the main portal sidebar.
+- Confirm the seeded **Winter Edition Newsletter 2026** (`proj_winter_newsletter_2026`, `Active`) appears with four configured teams: **Submission Collection**, **Editorial**, **Newsletter Design**, and **Photography and Media**.
+- Test launching a new project from the **Newsletter Edition Blueprint** (`newsletter_edition`) and creating a standalone custom project, confirming coordinators, multi-team allocations, milestones, and parallel/sequential linked tasks initialize cleanly without modifying standalone tasks (`/tasks`).
+
+### 2. Nine-Tab Project Workspace & Progress Calculations
+- Open **Winter Edition Newsletter 2026** (`/projects/proj_winter_newsletter_2026`) and verify all 9 tabs render cleanly on desktop and mobile widths:
+  1. **Overview** (overall progress bar computed from completed required tasks, team-wise breakdown, upcoming/overdue milestones, pending review counts).
+  2. **Teams & Members** (coordinator list, 4 team rosters, team leader designations, member counts).
+  3. **Tasks & Subtasks** (expandable subtask checklist toggling, assignee-scoped completion, optional vs required task indicator).
+  4. **Kanban Board** (accessible move-stage controls wired to the task's immutable workflow template transitions rather than bypassing stage guards).
+  5. **Timeline & Milestones** (chronological milestones, due-date indicators, milestone status updates).
+  6. **Submissions & Reviews** (pending approval queue, submission review & revision actions scoped to authorized coordinators/reviewers/leaders).
+  7. **Discussions & Updates** (updates feed with explicit visibility selector: `All project participants` vs `Coordinators & team leaders only`).
+  8. **Contributions & Credits** (member contribution ledger linked to project credit awards without duplicate payouts).
+  9. **Project Settings** (lifecycle status changes across `Draft`, `Planned`, `Active`, `On Hold`, `Under Final Review`, `Completed`, `Archived`, duplication, template saving, and final approval/archival).
+
+### 3. Dependencies, Scoped Authorization, Visibility Isolation & Archival
+- Attempt to submit or advance the sequential compilation task (`task_winter_compile`) while prerequisite tasks (`task_winter_proofing`, `task_winter_template`, `task_winter_photos`) remain incomplete; verify the prerequisite lock blocks submission both in the UI and for primary prerequisite `#0` in Firestore Security Rules.
+- Attempt to add a self-dependency or circular dependency (`A -> B -> A`) and verify `validateTaskDependencies` rejects it with a clear explanation.
+- Post a coordinator-and-leader-only update (`coordinators_and_leaders`) and verify an ordinary team member cannot read that update either in the UI or via direct Firestore query (`where('visibility', '==', 'all_participants')` enforcement).
+- Verify an ordinary member or unrelated team leader cannot move another team's task, approve submissions without reviewer/coordinator scope, or finalize/archive the project.
+- Duplicate **Winter Edition Newsletter 2026** and confirm structure/teams/tasks copy cleanly with zero copied historical submissions, participant identities, or awarded credits.
+- Archive a test project (`Archived`) and confirm subsequent task updates, subtask edits, milestone edits, and submissions are rejected cleanly without rewriting historical credit transactions.
+
+
 
 

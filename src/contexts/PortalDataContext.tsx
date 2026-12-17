@@ -7,6 +7,7 @@ import {
   subscribeMemberInvites,
 } from '@/services/db/members.repo';
 import { subscribeEvents } from '@/services/db/events.repo';
+import { subscribeProjectTemplates, subscribeProjects } from '@/services/db/projects.repo';
 import { subscribeTasks, subscribeTaskSubmissions, subscribeTeams } from '@/services/db/tasks.repo';
 import { subscribeCreditTransactions } from '@/services/db/credits.repo';
 import { subscribeAnnouncements } from '@/services/db/announcements.repo';
@@ -149,8 +150,11 @@ interface PortalDataContextValue {
   legacyBaselineSessionId: string;
   events: SocietyEvent[];
   tasks: SocietyTask[];
+  projects: import('@/types/domain').SocietyProject[];
+  projectTemplates: import('@/types/domain').ProjectTemplate[];
   scopedEvents: SocietyEvent[];
   scopedTasks: SocietyTask[];
+  scopedProjects: import('@/types/domain').SocietyProject[];
   teams: SocietyTeam[];
   submissions: TaskSubmission[];
   creditTransactions: CreditTransaction[];
@@ -212,6 +216,8 @@ export const PortalDataProvider: React.FC<{ children: React.ReactNode }> = ({ ch
   const [selectedSessionIdState, setSelectedSessionIdState] = useState<string>('');
   const [events, setEvents] = useState<SocietyEvent[]>([]);
   const [tasks, setTasks] = useState<SocietyTask[]>([]);
+  const [projects, setProjects] = useState<import('@/types/domain').SocietyProject[]>([]);
+  const [projectTemplates, setProjectTemplates] = useState<import('@/types/domain').ProjectTemplate[]>([]);
   const [teams, setTeams] = useState<SocietyTeam[]>([]);
   const [submissions, setSubmissions] = useState<TaskSubmission[]>([]);
   const [creditTransactions, setCreditTransactions] = useState<CreditTransaction[]>([]);
@@ -310,10 +316,12 @@ export const PortalDataProvider: React.FC<{ children: React.ReactNode }> = ({ ch
     [myPermissions],
   );
 
-  const canReadAllTasks = Boolean(myPermissions['tasks.manage'] || myPermissions['submissions.review']);
+  const canReadAllTasks = Boolean(myPermissions['tasks.manage'] || myPermissions['submissions.review'] || myPermissions['projects.manage']);
   const canReadAllSubmissions = Boolean(
-    myPermissions['submissions.review'] || myPermissions['tasks.manage'],
+    myPermissions['submissions.review'] || myPermissions['tasks.manage'] || myPermissions['projects.manage'],
   );
+  const canManageProjects = Boolean(myPermissions['projects.manage']);
+  const canReadAllProjects = Boolean(myPermissions['projects.manage'] || myPermissions['tasks.manage']);
   const canReadAllCredits = Boolean(
     myPermissions['credits.award'] || myPermissions['submissions.review'],
   );
@@ -329,6 +337,8 @@ export const PortalDataProvider: React.FC<{ children: React.ReactNode }> = ({ ch
   useEffect(() => {
     if (gateState !== 'authenticated' || !identity) {
       setTasks([]);
+      setProjects([]);
+      setProjectTemplates([]);
       setSubmissions([]);
       setCreditTransactions([]);
       setMemberInvites([]);
@@ -366,6 +376,8 @@ export const PortalDataProvider: React.FC<{ children: React.ReactNode }> = ({ ch
 
     const unsubs: Array<() => void> = [];
     unsubs.push(subscribeTasks(canReadAllTasks, identity.uid, setTasks, pushError('tasks')));
+    unsubs.push(subscribeProjects(canReadAllProjects, identity.uid, setProjects, () => setProjects([])));
+    unsubs.push(subscribeProjectTemplates(canManageProjects, setProjectTemplates, () => setProjectTemplates([])));
     unsubs.push(
       subscribeTaskSubmissions(canReadAllSubmissions, identity.uid, setSubmissions, pushError('task_submissions')),
     );
@@ -475,6 +487,8 @@ export const PortalDataProvider: React.FC<{ children: React.ReactNode }> = ({ ch
     effectiveRole,
     canReadAllTasks,
     canReadAllSubmissions,
+    canManageProjects,
+    canReadAllProjects,
     canReadAllCredits,
     canReadDirectoryAdmin,
     canManageEvents,
@@ -526,6 +540,14 @@ export const PortalDataProvider: React.FC<{ children: React.ReactNode }> = ({ ch
         doesRecordBelongToSession(t.sessionId, selectedSessionId, legacyBaselineSessionId),
       ),
     [tasks, selectedSessionId, legacyBaselineSessionId],
+  );
+
+  const scopedProjects = useMemo(
+    () =>
+      projects.filter((p) =>
+        doesRecordBelongToSession(p.sessionId, selectedSessionId, legacyBaselineSessionId),
+      ),
+    [projects, selectedSessionId, legacyBaselineSessionId],
   );
 
   const scopedCreditTransactions = useMemo(
@@ -592,8 +614,11 @@ export const PortalDataProvider: React.FC<{ children: React.ReactNode }> = ({ ch
         legacyBaselineSessionId,
         events,
         tasks,
+        projects,
+        projectTemplates,
         scopedEvents,
         scopedTasks,
+        scopedProjects,
         teams,
         submissions,
         creditTransactions,

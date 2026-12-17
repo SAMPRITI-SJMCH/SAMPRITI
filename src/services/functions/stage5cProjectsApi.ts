@@ -1,0 +1,902 @@
+import {
+  collection,
+  doc,
+  getDoc,
+  getDocs,
+  query,
+  updateDoc,
+  where,
+  writeBatch,
+} from 'firebase/firestore';
+import { getFirebaseClient } from '@/services/firebase/client';
+import { COLLECTIONS } from '@/services/db/collections';
+import {
+  BUILTIN_PROJECT_TEMPLATES,
+} from '@/config/defaultProjectTemplates';
+import { getInitialStage } from '@/config/defaultWorkflows';
+import {
+  computeProjectProgress,
+  validateTaskDependencies,
+} from '@/services/db/projects.repo';
+import {
+  assertCallerPermissionSpark,
+  getActiveSessionContextSpark,
+  getCallerAuthContextSpark,
+  getCallerIdentity,
+  sparkBackendApi,
+  writeAudit,
+} from '@/services/functions/sparkFallback';
+import type {
+  ProjectLifecycleStatus,
+  ProjectMilestone,
+  ProjectMilestoneStatus,
+  ProjectTeamAllocation,
+  ProjectTemplate,
+  ProjectUpdateKind,
+  ProjectUpdateVisibility,
+  SocietyProject,
+  SocietyTask,
+  TaskSubtaskItem,
+  TaskWorkflowStatus,
+  WorkflowTemplate,
+  WorkflowTemplateDefinition,
+} from '@/types/domain';
+
+function deriveProjectParticipantLists(
+  coordinatorUids: string[],
+  teams: ProjectTeamAllocation[],
+) {
+  const leaderUids = Array.from(
+    new Set(teams.map((t) => t.leaderUid).filter(Boolean)),
+  );
+  const participantMemberUids = Array.from(
+    new Set([
+      ...coordinatorUids.filter(Boolean),
+      ...leaderUids,
+      ...teams.flatMap((t) => t.memberUids.filter(Boolean)),
+    ]),
+  );
+  return { leaderUids, participantMemberUids };
+}
+
+export const stage5cProjectsApi = {
+  async initializeDefaultProjectTemplates() {
+    const user = getCallerIdentity();
+    const { db } = getFirebaseClient();
+    const callerCtx = await assertCallerPermissionSpark(
+      user.uid,
+      'projects.manage',
+      'Project management permission required to initialize templates.',
+    );
+    const now = new Date().toISOString();
+    const batch = writeBatch(db);
+    for (const tpl of BUILTIN_PROJECT_TEMPLATES) {
+      batch.set(doc(db, COLLECTIONS.PROJECT_TEMPLATES, tpl.id), {
+        ...tpl,
+        createdByUid: user.uid,
+        createdAt: now,
+        updatedAt: now,
+      });
+    }
+    await batch.commit();
+    await writeAudit({
+      actorUid: user.uid,
+      actorEmail: user.email,
+      actorRole: callerCtx.role,
+      action: 'project.template_saved',
+      targetType: 'project',
+      targetId: BUILTIN_PROJECT_TEMPLATES.map((t) => t.id).join(','),
+      details: { initializedCount: BUILTIN_PROJECT_TEMPLATES.length },
+    });
+    return { count: BUILTIN_PROJECT_TEMPLATES.length };
+  },
+
+  async saveProjectTemplate(payload: ProjectTemplate) {
+    const user = getCallerIdentity();
+    const { db } = getFirebaseClient();
+    const callerCtx = await assertCallerPermissionSpark(
+      user.uid,
+      'projects.manage',
+      'Project management permission required to save templates.',
+    );
+    const id = (payload.id || `ptpl_${Date.now()}`).trim();
+    const now = new Date().toISOString();
+    await writeBatch(db)
+      .set(doc(db, COLLECTIONS.PROJECT_TEMPLATES, id), {
+        ...payload,
+        id,
+        name: payload.name.trim(),
+        description: payload.description.trim(),
+        createdByUid: payload.createdByUid || user.uid,
+        createdAt: payload.createdAt || now,
+        updatedAt: now,
+      })
+      .commit();
+    await writeAudit({
+      actorUid: user.uid,
+      actorEmail: user.email,
+      actorRole: callerCtx.role,
+      action: 'project.template_saved',
+      targetType: 'project',
+      targetId: id,
+      details: { name: payload.name, status: payload.status },
+    });
+    return { templateId: id };
+  },
+
+  async createOrUpdateProject(payload: {
+    projectId?: string;
+    title: string;
+    description: string;
+    objectives: string[];
+    category: string;
+    status: ProjectLifecycleStatus;
+    startDate: string;
+    deadline: string;
+    coordinatorUids: string[];
+    teams: ProjectTeamAllocation[];
+    linkedEventId?: string;
+    linkedPublicationId?: string;
+  }) {
+    const user = getCallerIdentity();
+    const { db } = getFirebaseClient();
+    const [callerCtx, activeCtx] = await Promise.all([
+      getCallerAuthContextSpark(user.uid),
+      getActiveSessionContextSpark(),
+    ]);
+    const ref = payload.projectId
+      ? doc(db, COLLECTIONS.PROJECTS, payload.projectId)
+      : doc(collection(db, COLLECTIONS.PROJECTS));
+    const existing = payload.projectId ? await getDoc(ref) : null;
+    const existingData = existing?.exists() ? existing.data() : null;
+    if (existingData?.status === 'archived') {
+      throw new Error('Archived projects are permanently frozen and cannot be modified.');
+    }
+    const isAssignedCoordinator = Boolean(
+      existingData &&
+        Array.isArray(existingData.coordinatorUids) &&
+        (existingData.coordinatorUids as string[]).includes(user.uid),
+    );
+    const hasGlobalManage = Boolean(callerCtx.permissions['projects.manage']);
+    if (!hasGlobalManage && (!existingData || !isAssignedCoordinator)) {
+      throw new Error('Project management permission or assigned Coordinator access is required.');
+    }
+    if (!payload.title.trim()) {
+      throw new Error('Project title is required.');
+    }
+    if (!hasGlobalManage && existingData) {
+      if (payload.status === 'completed' || payload.status === 'archived') {
+        throw new Error('Final completion approval and project archival require projects.manage permission.');
+      }
+    }
+
+    const effectiveCoordinatorUids = hasGlobalManage
+      ? Array.from(new Set((payload.coordinatorUids || [user.uid]).filter(Boolean)))
+      : (existingData!.coordinatorUids as string[]);
+    const cleanTeams: ProjectTeamAllocation[] = (payload.teams || []).map((t) => {
+      const leaderUid = t.leaderUid?.trim() || t.memberUids[0] || user.uid;
+      return {
+        teamId: t.teamId || `pteam_${Math.random().toString(36).slice(2, 8)}`,
+        teamName: t.teamName.trim(),
+        roleDescription: t.roleDescription?.trim() || '',
+        leaderUid,
+        memberUids: Array.from(new Set([leaderUid, ...(t.memberUids || []).filter(Boolean)])),
+      };
+    });
+    const { leaderUids, participantMemberUids } = deriveProjectParticipantLists(
+      effectiveCoordinatorUids,
+      cleanTeams,
+    );
+    const now = new Date().toISOString();
+
+    const batch = writeBatch(db);
+    if (!existingData) {
+      batch.set(ref, {
+        id: ref.id,
+        title: payload.title.trim(),
+        description: payload.description.trim(),
+        objectives: payload.objectives.map((o) => o.trim()).filter(Boolean),
+        category: payload.category.trim() || 'Operations',
+        status: payload.status || 'draft',
+        startDate: new Date(payload.startDate).toISOString(),
+        deadline: new Date(payload.deadline).toISOString(),
+        coordinatorUids: effectiveCoordinatorUids,
+        teams: cleanTeams,
+        leaderUids,
+        participantMemberUids,
+        ...(payload.linkedEventId ? { linkedEventId: payload.linkedEventId } : {}),
+        ...(payload.linkedPublicationId ? { linkedPublicationId: payload.linkedPublicationId } : {}),
+        ...(activeCtx.sessionId ? { sessionId: activeCtx.sessionId } : {}),
+        ...(activeCtx.sessionLabel ? { sessionLabel: activeCtx.sessionLabel } : {}),
+        ...(activeCtx.configVersionId ? { configVersionId: activeCtx.configVersionId } : {}),
+        ...(activeCtx.configVersionNumber ? { configVersionNumber: activeCtx.configVersionNumber } : {}),
+        createdByUid: user.uid,
+        createdAt: now,
+        updatedAt: now,
+      });
+    } else {
+      const updateFields: Record<string, unknown> = {
+        title: payload.title.trim(),
+        description: payload.description.trim(),
+        objectives: payload.objectives.map((o) => o.trim()).filter(Boolean),
+        category: payload.category.trim() || 'Operations',
+        status: payload.status,
+        startDate: new Date(payload.startDate).toISOString(),
+        deadline: new Date(payload.deadline).toISOString(),
+        teams: cleanTeams,
+        leaderUids,
+        participantMemberUids,
+        linkedEventId: payload.linkedEventId || '',
+        linkedPublicationId: payload.linkedPublicationId || '',
+        updatedAt: now,
+      };
+      if (hasGlobalManage) {
+        updateFields.coordinatorUids = effectiveCoordinatorUids;
+      }
+      batch.update(ref, updateFields);
+    }
+    await batch.commit();
+
+    await writeAudit({
+      actorUid: user.uid,
+      actorEmail: user.email,
+      actorRole: callerCtx.role,
+      action: !existingData
+        ? 'project.created'
+        : hasGlobalManage
+          ? 'project.updated'
+          : 'project.coordinator_updated',
+      targetType: 'project',
+      targetId: ref.id,
+      details: { title: payload.title, status: payload.status, teamCount: cleanTeams.length },
+    });
+    return { projectId: ref.id };
+  },
+
+  async launchProjectFromTemplate(payload: {
+    templateId: string;
+    title: string;
+    description?: string;
+    startDate: string;
+    deadline: string;
+    coordinatorUids: string[];
+    teamAssignments: Array<{
+      blueprintKey: string;
+      teamName: string;
+      leaderUid: string;
+      memberUids: string[];
+      existingTeamId?: string;
+    }>;
+  }) {
+    const user = getCallerIdentity();
+    const { db } = getFirebaseClient();
+    const [callerCtx, activeCtx, tplSnap, wfSnap] = await Promise.all([
+      assertCallerPermissionSpark(user.uid, 'projects.manage', 'Project management permission required.'),
+      getActiveSessionContextSpark(),
+      getDoc(doc(db, COLLECTIONS.PROJECT_TEMPLATES, payload.templateId)).catch(() => null),
+      getDocs(collection(db, COLLECTIONS.WORKFLOW_TEMPLATES)).catch(() => null),
+    ]);
+
+    const tpl =
+      (tplSnap && tplSnap.exists() ? (tplSnap.data() as ProjectTemplate) : null) ||
+      BUILTIN_PROJECT_TEMPLATES.find((t) => t.id === payload.templateId);
+    if (!tpl) {
+      throw new Error('Selected project template was not found.');
+    }
+
+    const wfById = new Map<string, WorkflowTemplate>();
+    wfSnap?.docs.forEach((d) => wfById.set(d.id, { id: d.id, ...(d.data() as Omit<WorkflowTemplate, 'id'>) }));
+
+    const now = new Date().toISOString();
+    const startMs = new Date(payload.startDate).getTime() || Date.now();
+    const projectRef = doc(collection(db, COLLECTIONS.PROJECTS));
+    const coordinatorUids = Array.from(new Set((payload.coordinatorUids || [user.uid]).filter(Boolean)));
+
+    const teamKeyToAlloc = new Map<string, ProjectTeamAllocation>();
+    const teams: ProjectTeamAllocation[] = tpl.teamBlueprints.map((tb) => {
+      const provided = payload.teamAssignments.find((a) => a.blueprintKey === tb.key);
+      const leaderUid = provided?.leaderUid || coordinatorUids[0] || user.uid;
+      const alloc: ProjectTeamAllocation = {
+        teamId: provided?.existingTeamId || `pteam_${tb.key}`,
+        teamName: provided?.teamName || tb.name,
+        roleDescription: tb.roleDescription,
+        leaderUid,
+        memberUids: Array.from(new Set([leaderUid, ...(provided?.memberUids || [])].filter(Boolean))),
+      };
+      teamKeyToAlloc.set(tb.key, alloc);
+      return alloc;
+    });
+    const { leaderUids, participantMemberUids } = deriveProjectParticipantLists(coordinatorUids, teams);
+
+    const batch = writeBatch(db);
+    batch.set(projectRef, {
+      id: projectRef.id,
+      title: payload.title.trim(),
+      description: (payload.description || tpl.description).trim(),
+      objectives: tpl.objectives,
+      category: tpl.category,
+      status: 'active' as ProjectLifecycleStatus,
+      startDate: new Date(startMs).toISOString(),
+      deadline: new Date(payload.deadline).toISOString(),
+      coordinatorUids,
+      teams,
+      leaderUids,
+      participantMemberUids,
+      templateId: tpl.id,
+      ...(activeCtx.sessionId ? { sessionId: activeCtx.sessionId } : {}),
+      ...(activeCtx.sessionLabel ? { sessionLabel: activeCtx.sessionLabel } : {}),
+      ...(activeCtx.configVersionId ? { configVersionId: activeCtx.configVersionId } : {}),
+      ...(activeCtx.configVersionNumber ? { configVersionNumber: activeCtx.configVersionNumber } : {}),
+      createdByUid: user.uid,
+      createdAt: now,
+      updatedAt: now,
+    });
+
+    const milestoneKeyToId = new Map<string, string>();
+    for (const mb of tpl.milestoneBlueprints) {
+      milestoneKeyToId.set(mb.key, doc(collection(db, COLLECTIONS.PROJECT_MILESTONES)).id);
+    }
+    for (const mb of tpl.milestoneBlueprints) {
+      const mId = milestoneKeyToId.get(mb.key)!;
+      batch.set(doc(db, COLLECTIONS.PROJECT_MILESTONES, mId), {
+        id: mId,
+        projectId: projectRef.id,
+        title: mb.title,
+        description: mb.description || '',
+        sortOrder: mb.sortOrder,
+        startDate: new Date(startMs + mb.offsetStartDays * 86_400_000).toISOString(),
+        dueDate: new Date(startMs + mb.offsetDueDays * 86_400_000).toISOString(),
+        status: mb.dependsOnMilestoneKeys.length === 0 ? 'in_progress' : 'planned',
+        teamIds: mb.teamKeys.map((k) => teamKeyToAlloc.get(k)?.teamId || k),
+        dependsOnMilestoneIds: mb.dependsOnMilestoneKeys.map((k) => milestoneKeyToId.get(k)!).filter(Boolean),
+        ...(activeCtx.sessionId ? { sessionId: activeCtx.sessionId } : {}),
+        createdAt: now,
+        updatedAt: now,
+      });
+    }
+
+    const taskKeyToId = new Map<string, string>();
+    for (const tb of tpl.taskBlueprints) {
+      taskKeyToId.set(tb.key, doc(collection(db, COLLECTIONS.TASKS)).id);
+    }
+    for (const tb of tpl.taskBlueprints) {
+      const tId = taskKeyToId.get(tb.key)!;
+      const alloc = teamKeyToAlloc.get(tb.teamKey);
+      const assignedTo = alloc ? alloc.memberUids : [user.uid];
+      const leaderUid = alloc ? alloc.leaderUid : user.uid;
+      const wfTpl = tb.workflowTemplateId ? wfById.get(tb.workflowTemplateId) : undefined;
+      const wfVerId = wfTpl?.latestPublishedVersionId;
+      const wfSnapshot: WorkflowTemplateDefinition | undefined = wfTpl?.latestPublishedDefinition;
+      const initStage = wfSnapshot ? getInitialStage(wfSnapshot) : null;
+
+      const assigneeStates: Record<string, unknown> = {};
+      for (const aUid of assignedTo) {
+        assigneeStates[aUid] = {
+          uid: aUid,
+          status: 'assigned',
+          ...(initStage ? { currentStageId: initStage.id, currentStageLabel: initStage.label } : {}),
+          updatedAt: now,
+          creditsAwarded: 0,
+          history: [
+            {
+              status: 'assigned',
+              actorUid: user.uid,
+              note: `Initialized via template "${tpl.name}"`,
+              timestamp: now,
+            },
+          ],
+        };
+      }
+
+      batch.set(doc(db, COLLECTIONS.TASKS, tId), {
+        title: tb.title,
+        description: tb.description,
+        instructions: tb.instructions || '',
+        eventId: '',
+        projectId: projectRef.id,
+        projectCoordinatorUids: coordinatorUids,
+        milestoneId: milestoneKeyToId.get(tb.milestoneKey) || '',
+        dependsOnTaskIds: tb.dependsOnTaskKeys.map((k) => taskKeyToId.get(k)!).filter(Boolean),
+        isRequiredForCompletion: tb.isRequiredForCompletion,
+        subtasks: tb.subtasks.slice(0, 25).map((label, idx) => ({
+          id: `sub_${idx + 1}`,
+          title: label,
+          completed: false,
+        })),
+        teamId: alloc?.teamId || '',
+        teamName: alloc?.teamName || '',
+        leaderUid,
+        assignedTo,
+        priority: tb.priority,
+        deadline: new Date(startMs + tb.offsetDueDays * 86_400_000).toISOString(),
+        creditValue: tb.defaultCredits,
+        attachments: [],
+        assigneeStates,
+        ...(wfVerId && wfSnapshot
+          ? {
+            workflowTemplateId: wfTpl!.id,
+            workflowTemplateName: wfTpl!.name,
+            workflowVersionId: wfVerId,
+            workflowVersionNumber: wfTpl!.latestVersionNumber,
+            workflowSnapshot: wfSnapshot,
+          }
+          : {}),
+        ...(activeCtx.sessionId ? { sessionId: activeCtx.sessionId } : {}),
+        ...(activeCtx.sessionLabel ? { sessionLabel: activeCtx.sessionLabel } : {}),
+        createdByUid: user.uid,
+        createdAt: now,
+        updatedAt: now,
+      });
+    }
+
+    await batch.commit();
+    await writeAudit({
+      actorUid: user.uid,
+      actorEmail: user.email,
+      actorRole: callerCtx.role,
+      action: 'project.created',
+      targetType: 'project',
+      targetId: projectRef.id,
+      details: { title: payload.title, templateId: tpl.id, taskCount: tpl.taskBlueprints.length },
+    });
+    return { projectId: projectRef.id };
+  },
+
+  async saveProjectMilestone(payload: {
+    milestoneId?: string;
+    projectId: string;
+    title: string;
+    description?: string;
+    sortOrder: number;
+    startDate?: string;
+    dueDate: string;
+    status: ProjectMilestoneStatus;
+    teamIds: string[];
+    dependsOnMilestoneIds: string[];
+  }) {
+    const user = getCallerIdentity();
+    const { db } = getFirebaseClient();
+    const [callerCtx, pSnap] = await Promise.all([
+      getCallerAuthContextSpark(user.uid),
+      getDoc(doc(db, COLLECTIONS.PROJECTS, payload.projectId)),
+    ]);
+    if (!pSnap.exists()) throw new Error('Project not found.');
+    const pData = pSnap.data();
+    if (pData.status === 'archived') throw new Error('Archived projects cannot be modified.');
+    const isCoord =
+      Array.isArray(pData.coordinatorUids) && (pData.coordinatorUids as string[]).includes(user.uid);
+    if (!callerCtx.permissions['projects.manage'] && !isCoord) {
+      throw new Error('Only Project Coordinators or authorized managers can save milestones.');
+    }
+
+    const ref = payload.milestoneId
+      ? doc(db, COLLECTIONS.PROJECT_MILESTONES, payload.milestoneId)
+      : doc(collection(db, COLLECTIONS.PROJECT_MILESTONES));
+    if (payload.dependsOnMilestoneIds.includes(ref.id)) {
+      throw new Error('A milestone cannot depend on itself.');
+    }
+    const existing = payload.milestoneId ? await getDoc(ref) : null;
+    const now = new Date().toISOString();
+    const batch = writeBatch(db);
+    batch.set(ref, {
+      id: ref.id,
+      projectId: payload.projectId,
+      title: payload.title.trim(),
+      description: payload.description?.trim() || '',
+      sortOrder: Number(payload.sortOrder || 1),
+      ...(payload.startDate ? { startDate: new Date(payload.startDate).toISOString() } : {}),
+      dueDate: new Date(payload.dueDate).toISOString(),
+      status: payload.status,
+      teamIds: Array.from(new Set(payload.teamIds.filter(Boolean))),
+      dependsOnMilestoneIds: Array.from(new Set(payload.dependsOnMilestoneIds.filter(Boolean))),
+      ...(pData.sessionId ? { sessionId: String(pData.sessionId) } : {}),
+      createdAt: existing?.exists() ? existing.data().createdAt : now,
+      updatedAt: now,
+    });
+    await batch.commit();
+
+    await writeAudit({
+      actorUid: user.uid,
+      actorEmail: user.email,
+      actorRole: callerCtx.role,
+      action: 'project.milestone_updated',
+      targetType: 'project',
+      targetId: payload.projectId,
+      details: { milestoneId: ref.id, title: payload.title, status: payload.status },
+    });
+    return { milestoneId: ref.id };
+  },
+
+  async postProjectUpdate(payload: {
+    projectId: string;
+    kind: ProjectUpdateKind;
+    visibility: ProjectUpdateVisibility;
+    teamId?: string;
+    teamName?: string;
+    title?: string;
+    body: string;
+  }) {
+    const user = getCallerIdentity();
+    const { db } = getFirebaseClient();
+    const [callerCtx, memberSnap, pSnap] = await Promise.all([
+      getCallerAuthContextSpark(user.uid),
+      getDoc(doc(db, COLLECTIONS.MEMBERS, user.uid)),
+      getDoc(doc(db, COLLECTIONS.PROJECTS, payload.projectId)),
+    ]);
+    if (!pSnap.exists()) throw new Error('Project not found.');
+    const pData = pSnap.data();
+    if (pData.status === 'archived') throw new Error('Archived project discussions are locked read-only.');
+    if (!payload.body.trim()) throw new Error('Update message body is required.');
+
+    const ref = doc(collection(db, COLLECTIONS.PROJECT_UPDATES));
+    const now = new Date().toISOString();
+    const mData = memberSnap.exists() ? memberSnap.data() : {};
+    const batch = writeBatch(db);
+    batch.set(ref, {
+      id: ref.id,
+      projectId: payload.projectId,
+      kind: payload.kind,
+      visibility: payload.visibility,
+      ...(payload.teamId ? { teamId: payload.teamId } : {}),
+      ...(payload.teamName ? { teamName: payload.teamName } : {}),
+      ...(payload.title?.trim() ? { title: payload.title.trim() } : {}),
+      body: payload.body.trim(),
+      authorUid: user.uid,
+      authorName: String(mData.name || user.email || 'Member'),
+      ...(mData.designation ? { authorDesignation: String(mData.designation) } : {}),
+      createdAt: now,
+    });
+    await batch.commit();
+
+    await writeAudit({
+      actorUid: user.uid,
+      actorEmail: user.email,
+      actorRole: callerCtx.role,
+      action: 'project.update_posted',
+      targetType: 'project',
+      targetId: payload.projectId,
+      details: { kind: payload.kind, visibility: payload.visibility },
+    }).catch(() => {});
+    return { updateId: ref.id };
+  },
+
+  async toggleTaskSubtask(payload: { taskId: string; subtaskId: string }) {
+    const user = getCallerIdentity();
+    const { db } = getFirebaseClient();
+    const taskRef = doc(db, COLLECTIONS.TASKS, payload.taskId);
+    const snap = await getDoc(taskRef);
+    if (!snap.exists()) throw new Error('Task not found.');
+    const data = snap.data();
+    const current: TaskSubtaskItem[] = Array.isArray(data.subtasks) ? (data.subtasks as TaskSubtaskItem[]) : [];
+    const now = new Date().toISOString();
+    const next = current.map((s) =>
+      s.id === payload.subtaskId
+        ? {
+          ...s,
+          completed: !s.completed,
+          completedByUid: !s.completed ? user.uid : undefined,
+          completedAt: !s.completed ? now : undefined,
+        }
+        : s,
+    );
+    const clean = next.map((item) => {
+      const copy: Record<string, unknown> = {
+        id: item.id,
+        title: item.title,
+        completed: item.completed,
+      };
+      if (item.assignedUid) copy.assignedUid = item.assignedUid;
+      if (item.completedByUid) copy.completedByUid = item.completedByUid;
+      if (item.completedAt) copy.completedAt = item.completedAt;
+      return copy;
+    });
+    await updateDoc(taskRef, { subtasks: clean, updatedAt: now });
+    return { success: true };
+  },
+
+  async moveProjectTaskKanbanStage(payload: {
+    task: SocietyTask;
+    siblingTasks: SocietyTask[];
+    targetStatus: TaskWorkflowStatus;
+    callerUid: string;
+    note?: string;
+    submissionId?: string;
+  }) {
+    const { task, siblingTasks, targetStatus, callerUid, note } = payload;
+    // Dependency safety guard before advancing into work or submission
+    if (targetStatus === 'in_progress' || targetStatus === 'submitted') {
+      const deps = task.dependsOnTaskIds || [];
+      if (deps.length > 0) {
+        const byId = new Map(siblingTasks.map((t) => [t.id, t]));
+        const unmet = deps.filter((id) => {
+          const p = byId.get(id);
+          return p && p.taskCompleted !== true && !Object.values(p.assigneeStates || {}).every((s) => s.status === 'approved');
+        });
+        if (unmet.length > 0) {
+          throw new Error('Cannot advance blocked task until prerequisite tasks are approved.');
+        }
+      }
+    }
+
+    if (targetStatus === 'assigned' || targetStatus === 'in_progress') {
+      if (!task.assignedTo.includes(callerUid)) {
+        throw new Error('Only an assigned member may move their task to In Progress or Assigned.');
+      }
+      return sparkBackendApi.updateOwnTaskStatus({
+        taskId: task.id,
+        status: targetStatus,
+        note: note || `Kanban move to ${targetStatus}`,
+      });
+    }
+
+    if (
+      targetStatus === 'under_review' ||
+      targetStatus === 'revision_required' ||
+      targetStatus === 'rejected' ||
+      targetStatus === 'approved'
+    ) {
+      if (!payload.submissionId) {
+        throw new Error('Select a member submission in Submissions & Reviews to complete reviewer transitions cleanly.');
+      }
+      return sparkBackendApi.reviewTaskSubmission({
+        submissionId: payload.submissionId,
+        decision: targetStatus,
+        reviewNotes: note || `Moved via Kanban to ${targetStatus.replace('_', ' ')}`,
+      });
+    }
+
+    throw new Error('Use Submit Completed Work to submit deliverable evidence against workflow requirements.');
+  },
+
+  async approveAndCompleteProject(payload: {
+    projectId: string;
+    notes: string;
+    allowPartialOverride?: boolean;
+  }) {
+    const user = getCallerIdentity();
+    const { db } = getFirebaseClient();
+    const [callerCtx, memberSnap, pSnap, tasksSnap] = await Promise.all([
+      assertCallerPermissionSpark(user.uid, 'projects.manage', 'Only authorized managers may approve project completion.'),
+      getDoc(doc(db, COLLECTIONS.MEMBERS, user.uid)),
+      getDoc(doc(db, COLLECTIONS.PROJECTS, payload.projectId)),
+      getDocs(query(collection(db, COLLECTIONS.TASKS), where('projectId', '==', payload.projectId))),
+    ]);
+    if (!pSnap.exists()) throw new Error('Project not found.');
+    const project = { id: pSnap.id, ...(pSnap.data() as Omit<SocietyProject, 'id'>) };
+    if (project.status === 'archived') throw new Error('Project is already archived.');
+
+    const tasks = tasksSnap.docs.map((d) => ({ id: d.id, ...(d.data() as Omit<SocietyTask, 'id'>) }));
+    const report = computeProjectProgress(project, tasks, []);
+    if (
+      report.requiredTasks.length > 0 &&
+      report.overallPercent < 100 &&
+      !(payload.allowPartialOverride && callerCtx.role === 'super_admin')
+    ) {
+      throw new Error(
+        `Project completion requires 100% of required tasks to be approved (${report.completedRequiredTasks.length}/${report.requiredTasks.length} completed).`,
+      );
+    }
+
+    const now = new Date().toISOString();
+    const approverName = memberSnap.exists() ? String(memberSnap.data().name) : user.email || 'Approver';
+    await updateDoc(doc(db, COLLECTIONS.PROJECTS, payload.projectId), {
+      status: 'completed',
+      finalApproval: {
+        approvedByUid: user.uid,
+        approvedByName: approverName,
+        approvedAt: now,
+        notes: payload.notes.trim() || 'Final deliverables reviewed and approved.',
+      },
+      completedAt: now,
+      updatedAt: now,
+    });
+    await writeAudit({
+      actorUid: user.uid,
+      actorEmail: user.email,
+      actorRole: callerCtx.role,
+      action: 'project.completed',
+      targetType: 'project',
+      targetId: payload.projectId,
+      details: {
+        title: project.title,
+        overallPercent: report.overallPercent,
+      },
+    });
+    return { success: true };
+  },
+
+  async archiveProject(payload: { projectId: string }) {
+    const user = getCallerIdentity();
+    const { db } = getFirebaseClient();
+    const callerCtx = await assertCallerPermissionSpark(
+      user.uid,
+      'projects.manage',
+      'Only authorized managers may archive projects.',
+    );
+    const pRef = doc(db, COLLECTIONS.PROJECTS, payload.projectId);
+    const snap = await getDoc(pRef);
+    if (!snap.exists()) throw new Error('Project not found.');
+    if (snap.data().status === 'archived') throw new Error('Project is already archived.');
+
+    const now = new Date().toISOString();
+    await updateDoc(pRef, {
+      status: 'archived',
+      archivedAt: now,
+      archivedByUid: user.uid,
+      updatedAt: now,
+    });
+    await writeAudit({
+      actorUid: user.uid,
+      actorEmail: user.email,
+      actorRole: callerCtx.role,
+      action: 'project.archived',
+      targetType: 'project',
+      targetId: payload.projectId,
+      details: { title: String(snap.data().title || payload.projectId) },
+    });
+    return { success: true };
+  },
+
+  /**
+   * Duplicates a project cleanly WITHOUT copying historical submissions, member achievement states,
+   * final approval signatures, or awarded credits.
+   */
+  async duplicateProject(payload: {
+    sourceProjectId: string;
+    newTitle: string;
+    startDate: string;
+    deadline: string;
+    preserveTeamRosters?: boolean;
+  }) {
+    const user = getCallerIdentity();
+    const { db } = getFirebaseClient();
+    const [callerCtx, activeCtx, srcSnap, mSnap, tSnap] = await Promise.all([
+      assertCallerPermissionSpark(user.uid, 'projects.manage', 'Project management permission required to duplicate projects.'),
+      getActiveSessionContextSpark(),
+      getDoc(doc(db, COLLECTIONS.PROJECTS, payload.sourceProjectId)),
+      getDocs(query(collection(db, COLLECTIONS.PROJECT_MILESTONES), where('projectId', '==', payload.sourceProjectId))),
+      getDocs(query(collection(db, COLLECTIONS.TASKS), where('projectId', '==', payload.sourceProjectId))),
+    ]);
+    if (!srcSnap.exists()) throw new Error('Source project not found.');
+    const src = srcSnap.data() as SocietyProject;
+    const now = new Date().toISOString();
+    const newProjRef = doc(collection(db, COLLECTIONS.PROJECTS));
+    const coordinatorUids = Array.from(new Set([...(src.coordinatorUids || []), user.uid]));
+    const teams: ProjectTeamAllocation[] = (src.teams || []).map((t) => ({
+      teamId: t.teamId,
+      teamName: t.teamName,
+      roleDescription: t.roleDescription || '',
+      leaderUid: payload.preserveTeamRosters ? t.leaderUid : user.uid,
+      memberUids: payload.preserveTeamRosters ? t.memberUids : [user.uid],
+    }));
+    const { leaderUids, participantMemberUids } = deriveProjectParticipantLists(coordinatorUids, teams);
+
+    const batch = writeBatch(db);
+    batch.set(newProjRef, {
+      id: newProjRef.id,
+      title: payload.newTitle.trim() || `${src.title} (Copy)`,
+      description: src.description,
+      objectives: src.objectives || [],
+      category: src.category,
+      status: 'draft' as ProjectLifecycleStatus,
+      startDate: new Date(payload.startDate).toISOString(),
+      deadline: new Date(payload.deadline).toISOString(),
+      coordinatorUids,
+      teams,
+      leaderUids,
+      participantMemberUids,
+      duplicatedFromProjectId: payload.sourceProjectId,
+      ...(src.templateId ? { templateId: src.templateId } : {}),
+      ...(activeCtx.sessionId ? { sessionId: activeCtx.sessionId } : {}),
+      ...(activeCtx.sessionLabel ? { sessionLabel: activeCtx.sessionLabel } : {}),
+      createdByUid: user.uid,
+      createdAt: now,
+      updatedAt: now,
+    });
+
+    const oldMilestoneToNew = new Map<string, string>();
+    const oldMilestones = mSnap.docs.map((d) => ({ id: d.id, ...(d.data() as Omit<ProjectMilestone, 'id'>) }));
+    for (const om of oldMilestones) {
+      oldMilestoneToNew.set(om.id, doc(collection(db, COLLECTIONS.PROJECT_MILESTONES)).id);
+    }
+    for (const om of oldMilestones) {
+      const nId = oldMilestoneToNew.get(om.id)!;
+      batch.set(doc(db, COLLECTIONS.PROJECT_MILESTONES, nId), {
+        id: nId,
+        projectId: newProjRef.id,
+        title: om.title,
+        description: om.description || '',
+        sortOrder: om.sortOrder,
+        dueDate: new Date(payload.deadline).toISOString(),
+        status: 'planned',
+        teamIds: om.teamIds || [],
+        dependsOnMilestoneIds: (om.dependsOnMilestoneIds || [])
+          .map((d) => oldMilestoneToNew.get(d)!)
+          .filter(Boolean),
+        ...(activeCtx.sessionId ? { sessionId: activeCtx.sessionId } : {}),
+        createdAt: now,
+        updatedAt: now,
+      });
+    }
+
+    const oldTaskToNew = new Map<string, string>();
+    const oldTasks = tSnap.docs.map((d) => ({ id: d.id, ...(d.data() as Omit<SocietyTask, 'id'>) }));
+    for (const ot of oldTasks) {
+      oldTaskToNew.set(ot.id, doc(collection(db, COLLECTIONS.TASKS)).id);
+    }
+    for (const ot of oldTasks) {
+      const nId = oldTaskToNew.get(ot.id)!;
+      const freshAssigned = payload.preserveTeamRosters ? ot.assignedTo : [user.uid];
+      const freshLeader = payload.preserveTeamRosters ? ot.leaderUid || freshAssigned[0] : user.uid;
+      const freshStates: Record<string, unknown> = {};
+      for (const aUid of freshAssigned) {
+        freshStates[aUid] = {
+          uid: aUid,
+          status: 'assigned',
+          updatedAt: now,
+          creditsAwarded: 0,
+          history: [
+            {
+              status: 'assigned',
+              actorUid: user.uid,
+              note: `Duplicated cleanly from project "${src.title}"`,
+              timestamp: now,
+            },
+          ],
+        };
+      }
+      validateTaskDependencies(nId, [], []);
+      batch.set(doc(db, COLLECTIONS.TASKS, nId), {
+        title: ot.title,
+        description: ot.description,
+        instructions: ot.instructions || '',
+        eventId: '',
+        projectId: newProjRef.id,
+        projectCoordinatorUids: coordinatorUids,
+        milestoneId: ot.milestoneId ? oldMilestoneToNew.get(ot.milestoneId) || '' : '',
+        dependsOnTaskIds: (ot.dependsOnTaskIds || []).map((d) => oldTaskToNew.get(d)!).filter(Boolean),
+        isRequiredForCompletion: ot.isRequiredForCompletion !== false,
+        subtasks: (ot.subtasks || []).map((s) => ({
+          id: s.id,
+          title: s.title,
+          completed: false,
+        })),
+        teamId: ot.teamId || '',
+        teamName: ot.teamName || '',
+        leaderUid: freshLeader,
+        assignedTo: freshAssigned,
+        priority: ot.priority,
+        deadline: new Date(payload.deadline).toISOString(),
+        creditValue: ot.creditValue,
+        attachments: [],
+        assigneeStates: freshStates,
+        ...(ot.workflowVersionId
+          ? {
+            workflowTemplateId: ot.workflowTemplateId || '',
+            workflowTemplateName: ot.workflowTemplateName || '',
+            workflowVersionId: ot.workflowVersionId,
+            workflowVersionNumber: ot.workflowVersionNumber || 1,
+            workflowSnapshot: ot.workflowSnapshot,
+          }
+          : {}),
+        ...(activeCtx.sessionId ? { sessionId: activeCtx.sessionId } : {}),
+        ...(activeCtx.sessionLabel ? { sessionLabel: activeCtx.sessionLabel } : {}),
+        createdByUid: user.uid,
+        createdAt: now,
+        updatedAt: now,
+      });
+    }
+
+    await batch.commit();
+    await writeAudit({
+      actorUid: user.uid,
+      actorEmail: user.email,
+      actorRole: callerCtx.role,
+      action: 'project.duplicated',
+      targetType: 'project',
+      targetId: newProjRef.id,
+      details: { sourceProjectId: payload.sourceProjectId, title: payload.newTitle, resetCreditsAndSubmissions: true },
+    });
+    return { projectId: newProjRef.id };
+  },
+};

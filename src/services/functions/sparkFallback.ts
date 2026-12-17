@@ -39,6 +39,7 @@ import {
   resolveStageForTaskProgress,
   withWorkflowRuleIndex,
 } from '@/config/defaultWorkflows';
+import { isTaskFullyApproved, validateTaskDependencies } from '@/services/db/projects.repo';
 import { assertRoleStatusChangeAllowed } from '@/services/functions/governanceGuards';
 import type {
   AcademicSession,
@@ -234,7 +235,8 @@ export async function writeAudit(params: {
   | 'backup'
   | 'recovery'
   | 'handover'
-  | 'asset';
+  | 'asset'
+  | 'project';
   targetId: string;
   details: Record<string, unknown>;
 }) {
@@ -1261,6 +1263,18 @@ export const sparkBackendApi = {
     description: string;
     instructions?: string;
     eventId?: string;
+    projectId?: string;
+    milestoneId?: string;
+    dependsOnTaskIds?: string[];
+    isRequiredForCompletion?: boolean;
+    subtasks?: Array<{
+      id: string;
+      title: string;
+      assignedUid?: string;
+      completed: boolean;
+      completedByUid?: string;
+      completedAt?: string;
+    }>;
     teamId?: string;
     teamName?: string;
     leaderUid?: string;
@@ -1275,10 +1289,29 @@ export const sparkBackendApi = {
     const user = getCallerIdentity();
     const { db } = getFirebaseClient();
     const [callerCtx, activeContext, policy] = await Promise.all([
-      assertCallerPermissionSpark(user.uid, 'tasks.manage', 'Task management permission required.'),
+      getCallerAuthContextSpark(user.uid),
       getActiveSessionContextSpark(),
       getCreditPolicySpark(),
     ]);
+    let projectCoordinatorUids: string[] = [];
+    const projectIdTrimmed = payload.projectId?.trim() || '';
+    if (projectIdTrimmed) {
+      const pSnap = await getDoc(doc(db, COLLECTIONS.PROJECTS, projectIdTrimmed));
+      if (!pSnap.exists()) {
+        throw new Error('Selected parent project does not exist.');
+      }
+      const pData = pSnap.data();
+      if (pData.status === 'archived') {
+        throw new Error('Tasks cannot be added or modified in an archived project.');
+      }
+      projectCoordinatorUids = Array.isArray(pData.coordinatorUids)
+        ? (pData.coordinatorUids as string[])
+        : [];
+    }
+    const isScopedCoordinator = Boolean(projectIdTrimmed && projectCoordinatorUids.includes(user.uid));
+    if (!callerCtx.permissions['tasks.manage'] && !isScopedCoordinator) {
+      throw new Error('Task management permission or assigned Project Coordinator authority is required.');
+    }
     const callerRole = callerCtx.role;
     if (!Number.isFinite(payload.creditValue) || payload.creditValue < 0 || payload.creditValue > 1000) {
       throw new Error('Credit value must be between 0 and 1000.');
@@ -1321,6 +1354,41 @@ export const sparkBackendApi = {
         throw new Error('Tasks belonging to an archived academic session cannot be edited.');
       }
     }
+
+    const effectiveProjectId = projectIdTrimmed || (existingData?.projectId ? String(existingData.projectId) : '');
+    const dependsOnTaskIds = Array.from(
+      new Set(
+        (payload.dependsOnTaskIds !== undefined
+          ? payload.dependsOnTaskIds
+          : Array.isArray(existingData?.dependsOnTaskIds)
+            ? (existingData!.dependsOnTaskIds as string[])
+            : []
+        ).filter(Boolean),
+      ),
+    );
+    if (dependsOnTaskIds.length > 0 && effectiveProjectId) {
+      const siblingSnap = await getDocs(
+        query(collection(db, COLLECTIONS.TASKS), where('projectId', '==', effectiveProjectId)),
+      );
+      const siblingTasks = siblingSnap.docs.map((d) => ({
+        id: d.id,
+        ...(d.data() as Record<string, unknown>),
+      })) as SocietyTask[];
+      validateTaskDependencies(payload.taskId, dependsOnTaskIds, siblingTasks);
+    } else if (payload.taskId && dependsOnTaskIds.includes(payload.taskId)) {
+      throw new Error('A task cannot depend on itself.');
+    }
+
+    const subtasks =
+      payload.subtasks !== undefined
+        ? payload.subtasks.slice(0, 25)
+        : Array.isArray(existingData?.subtasks)
+          ? existingData!.subtasks
+          : undefined;
+    const isRequiredForCompletion =
+      payload.isRequiredForCompletion !== undefined
+        ? Boolean(payload.isRequiredForCompletion)
+        : existingData?.isRequiredForCompletion !== false;
 
     let workflowBinding: {
       workflowTemplateId?: string;
@@ -1397,6 +1465,16 @@ export const sparkBackendApi = {
       description: payload.description.trim(),
       instructions: payload.instructions?.trim() || '',
       eventId: payload.eventId || '',
+      ...(effectiveProjectId ? { projectId: effectiveProjectId, projectCoordinatorUids } : {}),
+      ...(payload.milestoneId !== undefined
+        ? { milestoneId: payload.milestoneId || '' }
+        : existingData?.milestoneId
+          ? { milestoneId: String(existingData.milestoneId) }
+          : {}),
+      ...(dependsOnTaskIds.length > 0 ? { dependsOnTaskIds } : {}),
+      isRequiredForCompletion,
+      ...(subtasks ? { subtasks } : {}),
+      ...(existingData?.taskCompleted ? { taskCompleted: true } : {}),
       teamId: payload.teamId || '',
       teamName,
       leaderUid,
@@ -1604,6 +1682,30 @@ export const sparkBackendApi = {
           throw new Error('New submissions cannot be created against archived academic session tasks.');
         }
       }
+      if (taskData.projectId) {
+        const pSnap = await tx.get(doc(db, COLLECTIONS.PROJECTS, String(taskData.projectId)));
+        if (pSnap.exists() && pSnap.data().status === 'archived') {
+          throw new Error('New submissions cannot be created against an archived project.');
+        }
+      }
+      const deps: string[] = Array.isArray(taskData.dependsOnTaskIds) ? taskData.dependsOnTaskIds : [];
+      for (const depId of deps) {
+        const depSnap = await tx.get(doc(db, COLLECTIONS.TASKS, depId));
+        if (depSnap.exists()) {
+          const depData = depSnap.data();
+          if (
+            !isTaskFullyApproved({
+              assignedTo: Array.isArray(depData.assignedTo) ? (depData.assignedTo as string[]) : [],
+              assigneeStates: (depData.assigneeStates || {}) as SocietyTask['assigneeStates'],
+              taskCompleted: Boolean(depData.taskCompleted),
+            })
+          ) {
+            throw new Error(
+              `Task blocked by incomplete prerequisite "${String(depData.title || depId)}". Wait until prerequisite work is approved.`,
+            );
+          }
+        }
+      }
       const state = (taskData.assigneeStates || {})[user.uid];
       if (!state) throw new Error('Not assigned to this task.');
       if (state.status === 'approved' || state.status === 'rejected') {
@@ -1637,6 +1739,11 @@ export const sparkBackendApi = {
       tx.set(subRef, {
         taskId: payload.taskId,
         taskTitle: String(taskData.title || ''),
+        ...(taskData.projectId ? { projectId: String(taskData.projectId) } : {}),
+        ...(taskData.milestoneId ? { milestoneId: String(taskData.milestoneId) } : {}),
+        ...(Array.isArray(taskData.projectCoordinatorUids)
+          ? { projectCoordinatorUids: taskData.projectCoordinatorUids }
+          : {}),
         ...(taskData.workflowVersionId ? { workflowVersionId: String(taskData.workflowVersionId) } : {}),
         ...(submitStage ? { stageId: submitStage.id, stageLabel: submitStage.label } : {}),
         ...(payload.checklistAcknowledged !== undefined
@@ -1822,6 +1929,8 @@ export const sparkBackendApi = {
             amount: creditsAwarded,
             taskId,
             submissionId: payload.submissionId,
+            ...(taskData.projectId ? { projectId: String(taskData.projectId) } : {}),
+            ...(taskData.milestoneId ? { milestoneId: String(taskData.milestoneId) } : {}),
             reason: `Approved task: ${taskData.title}`,
             issuedByUid: user.uid,
             issuedByRole: callerRole,
@@ -1865,6 +1974,22 @@ export const sparkBackendApi = {
             [`assigneeStates.${memberUid}.creditsAwarded`]: creditsAwarded,
             ...(transactionId ? { [`assigneeStates.${memberUid}.creditAwardedTxId`]: transactionId } : {}),
           }
+          : {}),
+        ...(payload.decision === 'approved' &&
+          (() => {
+            const assignees: string[] = Array.isArray(taskData.assignedTo)
+              ? (taskData.assignedTo as string[])
+              : Object.keys((taskData.assigneeStates || {}) as Record<string, unknown>);
+            return (
+              assignees.length > 0 &&
+              assignees.every((aUid) =>
+                aUid === memberUid
+                  ? true
+                  : (taskData.assigneeStates as Record<string, { status?: string }> | undefined)?.[aUid]?.status === 'approved',
+              )
+            );
+          })()
+          ? { taskCompleted: true }
           : {}),
         updatedAt: now,
       });

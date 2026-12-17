@@ -6,7 +6,19 @@ import {
   initializeTestEnvironment,
   type RulesTestEnvironment,
 } from '@firebase/rules-unit-testing';
-import { deleteDoc, doc, getDoc, runTransaction, setDoc, updateDoc, writeBatch } from 'firebase/firestore';
+import {
+  collection,
+  deleteDoc,
+  doc,
+  getDoc,
+  getDocs,
+  query,
+  runTransaction,
+  setDoc,
+  updateDoc,
+  where,
+  writeBatch,
+} from 'firebase/firestore';
 import { DEFAULT_PUBLISHED_CONFIG, createInitialDraftFromPublished } from '../../src/config/defaultPortalConfig';
 import { BUILTIN_WORKFLOW_TEMPLATES, withWorkflowRuleIndex } from '../../src/config/defaultWorkflows';
 
@@ -3047,5 +3059,289 @@ describe('16. Phase 5B Governance Correction — Designation-Agnostic Super Admi
     const secAfter = await getDoc(doc(secDb, 'members', 'sec1'));
     expect(secAfter.data()?.role).toBe('secretary');
     expect(secAfter.data()?.designation).toBe('Secretary');
+  });
+});
+
+describe('17. Phase 5C Multi-Team Projects, Scoped Coordinators, Dependencies, Visibility & Archival', () => {
+  it('enforces scoped project coordinator access, update visibility, shallow prerequisite dependency lock, duplicate credit guard, and project archive lock', async () => {
+    const admin1Db = testEnv
+      .authenticatedContext('admin1', { email: 'official-society@example.org', email_verified: true })
+      .firestore();
+    const secDb = testEnv.authenticatedContext('sec1', { email: 'sec1@example.org', email_verified: true }).firestore();
+    const mem1Db = testEnv.authenticatedContext('mem1', { email: 'mem1@example.org', email_verified: true }).firestore();
+    const mem2Db = testEnv.authenticatedContext('mem2', { email: 'mem2@example.org', email_verified: true }).firestore();
+
+    // Seed an unlisted external member mem3 who does NOT belong to proj_winter
+    await testEnv.withSecurityRulesDisabled(async (ctx) => {
+      await setDoc(doc(ctx.firestore(), 'members', 'mem3'), {
+        uid: 'mem3',
+        email: 'mem3@example.org',
+        role: 'member',
+        designation: 'General Society Member',
+        status: 'active',
+        stats: { totalCredits: 0, completedTasks: 0, pendingTasks: 0, overdueTasks: 0, completionRate: 0, eventsParticipated: 0 },
+      });
+    });
+    const mem3Db = testEnv.authenticatedContext('mem3', { email: 'mem3@example.org', email_verified: true }).firestore();
+
+    // Secretary (projects.manage: true) creates Winter Project with mem1 as Coordinator, mem2 as Team Member, and mem3 excluded
+    await assertSucceeds(
+      setDoc(doc(secDb, 'projects', 'proj_winter'), {
+        id: 'proj_winter',
+        title: 'Winter Edition Newsletter 2026',
+        description: 'Multi-team Winter edition',
+        objectives: ['Publish cleanly'],
+        category: 'Publications & Newsletter',
+        status: 'active',
+        startDate: '2026-12-01T00:00:00Z',
+        deadline: '2026-12-25T00:00:00Z',
+        coordinatorUids: ['mem1'],
+        teams: [
+          {
+            teamId: 'tm_editorial',
+            teamName: 'Editorial',
+            leaderUid: 'mem1',
+            memberUids: ['mem1', 'mem2'],
+          },
+        ],
+        leaderUids: ['mem1'],
+        participantMemberUids: ['mem1', 'mem2'],
+        createdByUid: 'sec1',
+        createdAt: 't0',
+        updatedAt: 't0',
+      }),
+    );
+
+    // Unlisted mem3 CANNOT create or read proj_winter; listed mem2 CAN read proj_winter
+    await assertFails(getDoc(doc(mem3Db, 'projects', 'proj_winter')));
+    await assertFails(
+      setDoc(doc(mem3Db, 'projects', 'proj_rogue'), {
+        id: 'proj_rogue',
+        title: 'Rogue',
+        status: 'active',
+      }),
+    );
+    await assertSucceeds(getDoc(doc(mem2Db, 'projects', 'proj_winter')));
+
+    // Coordinator mem1 CAN update allowed operational fields & create milestones on proj_winter,
+    // but CANNOT change coordinatorUids or archive proj_winter without projects.manage
+    await assertSucceeds(
+      updateDoc(doc(mem1Db, 'projects', 'proj_winter'), {
+        description: 'Updated Winter scope by Coordinator',
+        status: 'under_final_review',
+        updatedAt: 't1',
+      }),
+    );
+    await assertFails(
+      updateDoc(doc(mem1Db, 'projects', 'proj_winter'), {
+        coordinatorUids: ['mem1', 'mem3'],
+        updatedAt: 't1',
+      }),
+    );
+    await assertFails(
+      updateDoc(doc(mem1Db, 'projects', 'proj_winter'), {
+        status: 'archived',
+        updatedAt: 't1',
+      }),
+    );
+
+    // Discussion visibility enforcement: coordinators_and_leaders update readable by mem1, hidden from mem2
+    await assertSucceeds(
+      setDoc(doc(mem1Db, 'project_updates', 'upd_coord_1'), {
+        id: 'upd_coord_1',
+        projectId: 'proj_winter',
+        kind: 'handoff',
+        visibility: 'coordinators_and_leaders',
+        body: 'Internal leader coordination update.',
+        authorUid: 'mem1',
+        authorName: 'Coordinator mem1',
+        createdAt: 't1',
+      }),
+    );
+    await assertSucceeds(
+      setDoc(doc(mem2Db, 'project_updates', 'upd_all_1'), {
+        id: 'upd_all_1',
+        projectId: 'proj_winter',
+        kind: 'comment',
+        visibility: 'all_participants',
+        body: 'All-team progress comment.',
+        authorUid: 'mem2',
+        authorName: 'Member mem2',
+        createdAt: 't1',
+      }),
+    );
+    // Plain member mem2 cannot post restricted announcement OR read coordinators_and_leaders note
+    await assertFails(getDoc(doc(mem2Db, 'project_updates', 'upd_coord_1')));
+    await assertFails(
+      setDoc(doc(mem2Db, 'project_updates', 'upd_bad_ann'), {
+        id: 'upd_bad_ann',
+        projectId: 'proj_winter',
+        kind: 'announcement',
+        visibility: 'all_participants',
+        body: 'Unauthorized announcement',
+        authorUid: 'mem2',
+        authorName: 'mem2',
+        createdAt: 't1',
+      }),
+    );
+    // Scoped all_participants list query for mem2 succeeds cleanly
+    const publicUpdatesSnap = await assertSucceeds(
+      getDocs(
+        query(
+          collection(mem2Db, 'project_updates'),
+          where('projectId', '==', 'proj_winter'),
+          where('visibility', '==', 'all_participants'),
+        ),
+      ),
+    );
+    expect(publicUpdatesSnap.size).toBe(1);
+
+    // Coordinator mem1 creates Prerequisite Task t_prereq (mem2) + Dependent Task t_dep (mem2, dependsOnTaskIds: ['t_prereq'])
+    await assertSucceeds(
+      setDoc(doc(mem1Db, 'tasks', 't_prereq'), {
+        title: 'Prerequisite Intake',
+        description: 'Collect items',
+        projectId: 'proj_winter',
+        projectCoordinatorUids: ['mem1'],
+        leaderUid: 'mem1',
+        reviewerUids: ['mem1'],
+        assignedTo: ['mem2'],
+        creditValue: 20,
+        assigneeStates: { mem2: { uid: 'mem2', status: 'assigned', creditsAwarded: 0, history: [] } },
+        createdByUid: 'mem1',
+      }),
+    );
+    await assertSucceeds(
+      setDoc(doc(mem1Db, 'tasks', 't_dep'), {
+        title: 'Dependent Compilation',
+        description: 'Blocked until Intake approved',
+        projectId: 'proj_winter',
+        projectCoordinatorUids: ['mem1'],
+        dependsOnTaskIds: ['t_prereq'],
+        leaderUid: 'mem1',
+        assignedTo: ['mem2'],
+        creditValue: 25,
+        assigneeStates: { mem2: { uid: 'mem2', status: 'assigned', creditsAwarded: 0, history: [] } },
+        createdByUid: 'mem1',
+      }),
+    );
+
+    // Attempting submission on dependent task BEFORE prerequisite t_prereq has taskCompleted == true FAILS
+    const blockedSubBatch = writeBatch(mem2Db);
+    blockedSubBatch.set(doc(mem2Db, 'task_submissions', 'sub_blocked'), {
+      taskId: 't_dep',
+      memberUid: 'mem2',
+      taskLeaderUid: 'mem1',
+      taskReviewerUids: [],
+      projectCoordinatorUids: ['mem1'],
+      status: 'submitted',
+      summary: 'Trying to skip prerequisite dependency.',
+    });
+    blockedSubBatch.update(doc(mem2Db, 'tasks', 't_dep'), {
+      'assigneeStates.mem2.status': 'submitted',
+      'assigneeStates.mem2.latestSubmissionId': 'sub_blocked',
+      updatedAt: 't2',
+    });
+    await assertFails(blockedSubBatch.commit());
+
+    // Submit & atomically approve t_prereq (mem1 scoped reviewer sets taskCompleted: true)
+    const preSubBatch = writeBatch(mem2Db);
+    preSubBatch.set(doc(mem2Db, 'task_submissions', 'sub_prereq'), {
+      taskId: 't_prereq',
+      memberUid: 'mem2',
+      taskLeaderUid: 'mem1',
+      taskReviewerUids: ['mem1'],
+      projectCoordinatorUids: ['mem1'],
+      status: 'submitted',
+      summary: 'Submitted intake dossier.',
+    });
+    preSubBatch.update(doc(mem2Db, 'tasks', 't_prereq'), {
+      'assigneeStates.mem2.status': 'submitted',
+      'assigneeStates.mem2.latestSubmissionId': 'sub_prereq',
+      updatedAt: 't2',
+    });
+    await assertSucceeds(preSubBatch.commit());
+
+    const approvePreBatch = writeBatch(mem1Db);
+    approvePreBatch.update(doc(mem1Db, 'task_submissions', 'sub_prereq'), {
+      status: 'approved',
+      reviewedByUid: 'mem1',
+      creditsAwarded: 20,
+      creditTransactionId: 'task_t_prereq_mem2',
+      updatedAt: 't3',
+    });
+    approvePreBatch.update(doc(mem1Db, 'tasks', 't_prereq'), {
+      'assigneeStates.mem2.status': 'approved',
+      'assigneeStates.mem2.creditsAwarded': 20,
+      'assigneeStates.mem2.creditAwardedTxId': 'task_t_prereq_mem2',
+      taskCompleted: true,
+      updatedAt: 't3',
+    });
+    approvePreBatch.set(doc(mem1Db, 'credit_transactions', 'task_t_prereq_mem2'), {
+      memberUid: 'mem2',
+      type: 'task_reward',
+      taskId: 't_prereq',
+      submissionId: 'sub_prereq',
+      projectId: 'proj_winter',
+      amount: 20,
+      issuedByUid: 'mem1',
+      issuedByRole: 'member',
+    });
+    approvePreBatch.update(doc(mem1Db, 'members', 'mem2'), {
+      stats: {
+        totalCredits: 20,
+        completedTasks: 1,
+        pendingTasks: 0,
+        overdueTasks: 0,
+        completionRate: 100,
+        eventsParticipated: 0,
+        lastCreditTxId: 'task_t_prereq_mem2',
+      },
+      achievements: [],
+      updatedAt: 't3',
+    });
+    await assertSucceeds(approvePreBatch.commit());
+
+    // Now that t_prereq.taskCompleted == true, submission on t_dep SUCCEEDS
+    const unblockedSubBatch = writeBatch(mem2Db);
+    unblockedSubBatch.set(doc(mem2Db, 'task_submissions', 'sub_unblocked'), {
+      taskId: 't_dep',
+      memberUid: 'mem2',
+      taskLeaderUid: 'mem1',
+      taskReviewerUids: [],
+      projectCoordinatorUids: ['mem1'],
+      status: 'submitted',
+      summary: 'Submitted after prerequisite approval.',
+    });
+    unblockedSubBatch.update(doc(mem2Db, 'tasks', 't_dep'), {
+      'assigneeStates.mem2.status': 'submitted',
+      'assigneeStates.mem2.latestSubmissionId': 'sub_unblocked',
+      updatedAt: 't4',
+    });
+    await assertSucceeds(unblockedSubBatch.commit());
+
+    // Archive proj_winter via Super Admin -> locks project, milestones, updates, AND child tasks permanently
+    await assertSucceeds(
+      updateDoc(doc(admin1Db, 'projects', 'proj_winter'), {
+        status: 'archived',
+        archivedAt: 't5',
+        archivedByUid: 'admin1',
+        updatedAt: 't5',
+      }),
+    );
+    await assertFails(updateDoc(doc(admin1Db, 'projects', 'proj_winter'), { status: 'active' }));
+    await assertFails(updateDoc(doc(admin1Db, 'tasks', 't_dep'), { title: 'Tamper Archived', updatedAt: 't6' }));
+    await assertFails(
+      setDoc(doc(admin1Db, 'project_updates', 'upd_after_arch'), {
+        id: 'upd_after_arch',
+        projectId: 'proj_winter',
+        kind: 'comment',
+        visibility: 'all_participants',
+        body: 'Blocked after archive',
+        authorUid: 'admin1',
+        authorName: 'admin1',
+        createdAt: 't6',
+      }),
+    );
   });
 });

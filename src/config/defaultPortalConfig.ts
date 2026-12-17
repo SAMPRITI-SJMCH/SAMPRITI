@@ -177,13 +177,14 @@ export const DEFAULT_PUBLISHED_CONFIG: PublishedPortalConfiguration = {
       { moduleKey: 'dashboard', label: 'Dashboard', route: '/', visible: true, minTier: 'member', sortOrder: 1 },
       { moduleKey: 'events', label: 'Events & Activities', route: '/events', visible: true, minTier: 'member', sortOrder: 2 },
       { moduleKey: 'tasks', label: 'Task Management', route: '/tasks', visible: true, minTier: 'member', sortOrder: 3 },
-      { moduleKey: 'members', label: 'Member Directory', route: '/members', visible: true, minTier: 'member', sortOrder: 4 },
-      { moduleKey: 'profile', label: 'My Profile', route: '/members/__self__', visible: true, minTier: 'member', sortOrder: 5 },
-      { moduleKey: 'credits', label: 'Performance & Credits', route: '/credits', visible: true, minTier: 'member', sortOrder: 6 },
-      { moduleKey: 'leaderboard', label: 'Leaderboard', route: '/leaderboard', visible: true, minTier: 'member', sortOrder: 7 },
-      { moduleKey: 'announcements', label: 'Announcements', route: '/announcements', visible: true, minTier: 'member', sortOrder: 8 },
-      { moduleKey: 'notifications', label: 'Notifications', route: '/notifications', visible: true, minTier: 'member', sortOrder: 9 },
-      { moduleKey: 'admin', label: 'Admin Studio', route: '/admin', visible: true, minTier: 'secretary', sortOrder: 10 },
+      { moduleKey: 'projects', label: 'Projects', route: '/projects', visible: true, minTier: 'member', sortOrder: 4 },
+      { moduleKey: 'members', label: 'Member Directory', route: '/members', visible: true, minTier: 'member', sortOrder: 5 },
+      { moduleKey: 'profile', label: 'My Profile', route: '/members/__self__', visible: true, minTier: 'member', sortOrder: 6 },
+      { moduleKey: 'credits', label: 'Performance & Credits', route: '/credits', visible: true, minTier: 'member', sortOrder: 7 },
+      { moduleKey: 'leaderboard', label: 'Leaderboard', route: '/leaderboard', visible: true, minTier: 'member', sortOrder: 8 },
+      { moduleKey: 'announcements', label: 'Announcements', route: '/announcements', visible: true, minTier: 'member', sortOrder: 9 },
+      { moduleKey: 'notifications', label: 'Notifications', route: '/notifications', visible: true, minTier: 'member', sortOrder: 10 },
+      { moduleKey: 'admin', label: 'Admin Studio', route: '/admin', visible: true, minTier: 'secretary', sortOrder: 11 },
     ],
   },
 };
@@ -310,10 +311,29 @@ export function hydratePublishedConfig(
           : base.workflowAndCredits.achievementMilestones,
     },
     navigation: {
-      items:
-        Array.isArray(rawPublished.navigation?.items) && rawPublished.navigation.items.length > 0
-          ? rawPublished.navigation.items
-          : base.navigation.items,
+      items: (() => {
+        const rawItems =
+          Array.isArray(rawPublished.navigation?.items) && rawPublished.navigation.items.length > 0
+            ? [...rawPublished.navigation.items]
+            : [...base.navigation.items];
+        if (!rawItems.some((item) => item.moduleKey === 'projects')) {
+          const idx = rawItems.findIndex((item) => item.moduleKey === 'tasks');
+          const projectsNav = {
+            moduleKey: 'projects' as const,
+            label: 'Projects',
+            route: '/projects',
+            visible: true,
+            minTier: 'member' as const,
+            sortOrder: 4,
+          };
+          if (idx >= 0) {
+            rawItems.splice(idx + 1, 0, projectsNav);
+          } else {
+            rawItems.push(projectsNav);
+          }
+        }
+        return rawItems;
+      })(),
     },
   };
 }

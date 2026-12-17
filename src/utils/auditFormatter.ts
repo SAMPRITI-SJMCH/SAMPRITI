@@ -184,6 +184,47 @@ export function formatAuditLogEntry(log: AuditLogEntry): FormattedAuditEntry {
         description: `${actor} updated team "${str(details.name, log.targetId)}" roster (${String(details.memberCount ?? 0)} members).`,
         tone: 'navy',
       };
+    case 'project.created':
+    case 'project.updated':
+    case 'project.coordinator_updated':
+      return {
+        headline:
+          log.action === 'project.created'
+            ? 'Created multi-team society project'
+            : 'Updated project workspace details',
+        description: `${actor} saved project "${str(details.title, log.targetId)}".`,
+        tone: 'navy',
+      };
+    case 'project.completed':
+      return {
+        headline: 'Approved project final completion',
+        description: `${actor} signed off project "${str(details.title, log.targetId)}" (${String(details.overallPercent ?? 100)}% complete).`,
+        tone: 'emerald',
+      };
+    case 'project.archived':
+      return {
+        headline: 'Archived completed project',
+        description: `${actor} archived project "${str(details.title, log.targetId)}" read-only.`,
+        tone: 'amber',
+      };
+    case 'project.duplicated':
+      return {
+        headline: 'Duplicated project structure cleanly',
+        description: `${actor} duplicated blueprint structure into "${str(details.title, log.targetId)}" with fresh zero-credit progress.`,
+        tone: 'navy',
+      };
+    case 'project.milestone_updated':
+      return {
+        headline: 'Updated project milestone',
+        description: `${actor} updated milestone "${str(details.title, log.targetId)}" (${str(details.status, 'planned')}).`,
+        tone: 'navy',
+      };
+    case 'project.template_saved':
+      return {
+        headline: 'Saved reusable project template',
+        description: `${actor} saved project blueprint "${str(details.name, log.targetId)}".`,
+        tone: 'navy',
+      };
     case 'announcement.published':
       return {
         headline: 'Published society announcement',

@@ -4,6 +4,7 @@ export type PermissionKey =
   | 'member_directory.manage'
   | 'membership.approve'
   | 'events.manage'
+  | 'projects.manage'
   | 'tasks.manage'
   | 'submissions.review'
   | 'credits.award'
@@ -377,12 +378,27 @@ export interface SocietyTeam {
   updatedAt: string;
 }
 
+export interface TaskSubtaskItem {
+  id: string;
+  title: string;
+  assignedUid?: string;
+  completed: boolean;
+  completedByUid?: string;
+  completedAt?: string;
+}
+
 export interface SocietyTask {
   id: string;
   title: string;
   description: string;
   instructions?: string;
   eventId?: string;
+  projectId?: string;
+  milestoneId?: string;
+  dependsOnTaskIds?: string[];
+  isRequiredForCompletion?: boolean;
+  subtasks?: TaskSubtaskItem[];
+  taskCompleted?: boolean;
   teamId?: string;
   teamName?: string;
   leaderUid?: string;
@@ -421,6 +437,8 @@ export interface TaskSubmission {
   id: string;
   taskId: string;
   taskTitle: string;
+  projectId?: string;
+  milestoneId?: string;
   workflowVersionId?: string;
   stageId?: string;
   stageLabel?: string;
@@ -461,6 +479,8 @@ export interface CreditTransaction {
   taskId?: string;
   submissionId?: string;
   eventId?: string;
+  projectId?: string;
+  milestoneId?: string;
   reason: string;
   issuedByUid: string;
   issuedByRole: UserRole;
@@ -540,7 +560,8 @@ export interface AuditLogEntry {
     | 'page'
     | 'publication'
     | 'board'
-    | 'media';
+    | 'media'
+    | 'project';
   targetId: string;
   details: Record<string, unknown>;
   createdAt: string;
@@ -623,6 +644,7 @@ export type PortalModuleKey =
   | 'dashboard'
   | 'events'
   | 'tasks'
+  | 'projects'
   | 'members'
   | 'profile'
   | 'credits'
@@ -1925,4 +1947,147 @@ export interface InstitutionalExportManifest {
   exportedAt: string;
   exportedByUid: string;
   exportedByEmail: string;
+}
+
+// ==========================================
+// Phase 5C — Project Management Engine Types
+// ==========================================
+
+export type ProjectLifecycleStatus =
+  | 'draft'
+  | 'planned'
+  | 'active'
+  | 'on_hold'
+  | 'under_final_review'
+  | 'completed'
+  | 'archived';
+
+export type ProjectMilestoneStatus = 'planned' | 'in_progress' | 'completed';
+
+export type ProjectUpdateVisibility = 'all_participants' | 'coordinators_and_leaders';
+
+export type ProjectUpdateKind = 'update' | 'comment' | 'announcement' | 'handoff' | 'blocker';
+
+export interface ProjectTeamAllocation {
+  teamId: string;
+  teamName: string;
+  roleDescription?: string;
+  leaderUid: string;
+  memberUids: string[];
+}
+
+export interface ProjectFinalApprovalRecord {
+  approvedByUid: string;
+  approvedByName: string;
+  approvedAt: string;
+  notes: string;
+}
+
+export interface SocietyProject {
+  id: string;
+  title: string;
+  description: string;
+  objectives: string[];
+  category: string;
+  status: ProjectLifecycleStatus;
+  startDate: string;
+  deadline: string;
+  coordinatorUids: string[];
+  teams: ProjectTeamAllocation[];
+  leaderUids: string[];
+  participantMemberUids: string[];
+  linkedEventId?: string;
+  linkedPublicationId?: string;
+  templateId?: string;
+  duplicatedFromProjectId?: string;
+  sessionId?: string;
+  sessionLabel?: string;
+  configVersionId?: string;
+  configVersionNumber?: number;
+  finalApproval?: ProjectFinalApprovalRecord;
+  completedAt?: string;
+  archivedAt?: string;
+  archivedByUid?: string;
+  createdByUid: string;
+  createdAt: string;
+  updatedAt: string;
+}
+
+export interface ProjectMilestone {
+  id: string;
+  projectId: string;
+  title: string;
+  description?: string;
+  sortOrder: number;
+  startDate?: string;
+  dueDate: string;
+  status: ProjectMilestoneStatus;
+  teamIds: string[];
+  dependsOnMilestoneIds: string[];
+  sessionId?: string;
+  createdAt: string;
+  updatedAt: string;
+}
+
+export interface ProjectUpdate {
+  id: string;
+  projectId: string;
+  kind: ProjectUpdateKind;
+  visibility: ProjectUpdateVisibility;
+  teamId?: string;
+  teamName?: string;
+  title?: string;
+  body: string;
+  authorUid: string;
+  authorName: string;
+  authorDesignation?: string;
+  createdAt: string;
+}
+
+export interface ProjectTemplateMilestoneBlueprint {
+  key: string;
+  title: string;
+  description?: string;
+  sortOrder: number;
+  offsetStartDays: number;
+  offsetDueDays: number;
+  teamKeys: string[];
+  dependsOnMilestoneKeys: string[];
+}
+
+export interface ProjectTemplateTeamBlueprint {
+  key: string;
+  name: string;
+  roleDescription: string;
+}
+
+export interface ProjectTemplateTaskBlueprint {
+  key: string;
+  title: string;
+  description: string;
+  instructions?: string;
+  milestoneKey: string;
+  teamKey: string;
+  workflowTemplateId?: string;
+  priority: TaskPriority;
+  defaultCredits: number;
+  isRequiredForCompletion: boolean;
+  offsetDueDays: number;
+  dependsOnTaskKeys: string[];
+  subtasks: string[];
+}
+
+export interface ProjectTemplate {
+  id: string;
+  name: string;
+  description: string;
+  category: string;
+  objectives: string[];
+  status: 'draft' | 'published' | 'archived';
+  teamBlueprints: ProjectTemplateTeamBlueprint[];
+  milestoneBlueprints: ProjectTemplateMilestoneBlueprint[];
+  taskBlueprints: ProjectTemplateTaskBlueprint[];
+  createdByUid: string;
+  createdAt: string;
+  updatedAt: string;
 }

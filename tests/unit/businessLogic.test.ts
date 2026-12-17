@@ -59,6 +59,12 @@ import {
   validateFormSubmission,
 } from '@/config/formEngine';
 import { APP_CONFIG } from '@/config/app.config';
+import { BUILTIN_PROJECT_TEMPLATES } from '@/config/defaultProjectTemplates';
+import {
+  computeProjectProgress,
+  isTaskDependencyBlocked,
+  validateTaskDependencies,
+} from '@/services/db/projects.repo';
 
 describe('Phase 1 Security Defaults & Portal Configuration', () => {
   it('enforces invite_only as the default registrationMode', () => {
@@ -860,5 +866,125 @@ describe('Stage 2.5 Website CMS Permissions, Validation & Safe Projections', () 
         taskReviewerUids: ['author_1'],
       }).allowed,
     ).toBe(false);
+  });
+});
+
+describe('Phase 5C Project Management Engine — Dependencies, Progress & Newsletter Blueprint', () => {
+  it('validates acyclic sequential/parallel task dependencies and rejects self and circular dependencies', () => {
+    const tA = {
+      id: 'tA',
+      title: 'Collect Articles',
+      dependsOnTaskIds: [],
+      assignedTo: ['u1'],
+      assigneeStates: { u1: { uid: 'u1', status: 'approved' as const, updatedAt: 't', creditsAwarded: 20, history: [] } },
+    } as any;
+    const tB = {
+      id: 'tB',
+      title: 'Editorial Proofing',
+      dependsOnTaskIds: ['tA'],
+      assignedTo: ['u2'],
+      assigneeStates: { u2: { uid: 'u2', status: 'in_progress' as const, updatedAt: 't', creditsAwarded: 0, history: [] } },
+    } as any;
+    const tC = {
+      id: 'tC',
+      title: 'Final Compilation',
+      dependsOnTaskIds: ['tB'],
+      assignedTo: ['u3'],
+      assigneeStates: { u3: { uid: 'u3', status: 'assigned' as const, updatedAt: 't', creditsAwarded: 0, history: [] } },
+    } as any;
+
+    expect(() => validateTaskDependencies('tC', ['tB'], [tA, tB, tC])).not.toThrow();
+    expect(() => validateTaskDependencies('tA', ['tA'], [tA, tB, tC])).toThrow(/cannot depend on itself/i);
+    expect(() => validateTaskDependencies('tA', ['tC'], [tA, tB, tC])).toThrow(/Circular/i);
+
+    expect(isTaskDependencyBlocked(tB, [tA, tB, tC]).blocked).toBe(false);
+    expect(isTaskDependencyBlocked(tC, [tA, tB, tC]).blocked).toBe(true);
+    expect(isTaskDependencyBlocked(tC, [tA, tB, tC]).unmetPrerequisites.map((x) => x.id)).toEqual(['tB']);
+  });
+
+  it('computes documented overall %, team-wise progress %, and per-member credits while excluding optional tasks from denominator', () => {
+    const proj = {
+      id: 'p1',
+      title: 'Winter Edition Newsletter',
+      description: '4 teams',
+      objectives: ['Publish cleanly'],
+      category: 'Publications & Newsletter',
+      status: 'active' as const,
+      startDate: '2026-12-01T00:00:00Z',
+      deadline: '2027-12-25T00:00:00Z',
+      coordinatorUids: ['admin1'],
+      leaderUids: ['u1', 'u2'],
+      participantMemberUids: ['admin1', 'u1', 'u2'],
+      teams: [
+        { teamId: 'tm1', teamName: 'Submission Collection', leaderUid: 'u1', memberUids: ['u1'] },
+        { teamId: 'tm2', teamName: 'Editorial', leaderUid: 'u2', memberUids: ['u2'] },
+      ],
+      createdByUid: 'admin1',
+      createdAt: 't',
+      updatedAt: 't',
+    };
+    const tasks = [
+      {
+        id: 't1',
+        title: 'Intake',
+        projectId: 'p1',
+        milestoneId: 'm1',
+        teamId: 'tm1',
+        teamName: 'Submission Collection',
+        isRequiredForCompletion: true,
+        deadline: '2027-12-10T00:00:00Z',
+        creditValue: 25,
+        assignedTo: ['u1'],
+        assigneeStates: { u1: { uid: 'u1', status: 'approved' as const, updatedAt: 't', creditsAwarded: 25, history: [] } },
+      },
+      {
+        id: 't2',
+        title: 'Proofing',
+        projectId: 'p1',
+        milestoneId: 'm2',
+        teamId: 'tm2',
+        teamName: 'Editorial',
+        dependsOnTaskIds: ['t1'],
+        isRequiredForCompletion: true,
+        deadline: '2027-12-20T00:00:00Z',
+        creditValue: 35,
+        assignedTo: ['u2'],
+        assigneeStates: { u2: { uid: 'u2', status: 'in_progress' as const, updatedAt: 't', creditsAwarded: 0, history: [] } },
+      },
+      {
+        id: 't_opt',
+        title: 'Optional Bonus Callout',
+        projectId: 'p1',
+        teamId: 'tm1',
+        isRequiredForCompletion: false,
+        deadline: '2027-12-20T00:00:00Z',
+        creditValue: 10,
+        assignedTo: ['u1'],
+        assigneeStates: { u1: { uid: 'u1', status: 'assigned' as const, updatedAt: 't', creditsAwarded: 0, history: [] } },
+      },
+    ] as any[];
+    const txs = [
+      {
+        id: 'task_t1_u1',
+        memberUid: 'u1',
+        type: 'task_reward' as const,
+        amount: 25,
+        projectId: 'p1',
+        taskId: 't1',
+        reason: 'Intake',
+        issuedByUid: 'admin1',
+        issuedByRole: 'super_admin' as const,
+        createdAt: 't',
+      },
+    ];
+
+    const report = computeProjectProgress(proj, tasks, [], txs, Date.parse('2026-12-15T00:00:00Z'));
+    expect(report.requiredTasks).toHaveLength(2);
+    expect(report.completedRequiredTasks).toHaveLength(1);
+    expect(report.overallPercent).toBe(50);
+    expect(report.teamProgress[0].percent).toBe(100);
+    expect(report.teamProgress[1].percent).toBe(0);
+    expect(report.memberContributions.find((m) => m.uid === 'u1')?.creditsEarnedInProject).toBe(25);
+    expect(BUILTIN_PROJECT_TEMPLATES[0].teamBlueprints).toHaveLength(4);
   });
 });

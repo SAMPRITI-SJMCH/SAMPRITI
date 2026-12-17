@@ -45,6 +45,14 @@ function mapTaskDoc(id: string, data: Record<string, unknown>): SocietyTask {
     description: String(data.description || ''),
     instructions: data.instructions ? String(data.instructions) : undefined,
     eventId: data.eventId ? String(data.eventId) : undefined,
+    projectId: data.projectId ? String(data.projectId) : undefined,
+    milestoneId: data.milestoneId ? String(data.milestoneId) : undefined,
+    dependsOnTaskIds: Array.isArray(data.dependsOnTaskIds)
+      ? (data.dependsOnTaskIds as string[])
+      : undefined,
+    isRequiredForCompletion: data.isRequiredForCompletion !== false,
+    subtasks: Array.isArray(data.subtasks) ? (data.subtasks as SocietyTask['subtasks']) : undefined,
+    taskCompleted: Boolean(data.taskCompleted),
     teamId: data.teamId ? String(data.teamId) : undefined,
     teamName: data.teamName ? String(data.teamName) : undefined,
     leaderUid: data.leaderUid ? String(data.leaderUid) : undefined,
@@ -87,6 +95,8 @@ function mapSubmissionDoc(id: string, data: Record<string, unknown>): TaskSubmis
     id,
     taskId: String(data.taskId || ''),
     taskTitle: String(data.taskTitle || ''),
+    projectId: data.projectId ? String(data.projectId) : undefined,
+    milestoneId: data.milestoneId ? String(data.milestoneId) : undefined,
     workflowVersionId: data.workflowVersionId ? String(data.workflowVersionId) : undefined,
     stageId: data.stageId ? String(data.stageId) : undefined,
     stageLabel: data.stageLabel ? String(data.stageLabel) : undefined,
@@ -174,6 +184,7 @@ export function subscribeTasks(
     watch('assigned', query(baseRef, where('assignedTo', 'array-contains', uid))),
     watch('leader', query(baseRef, where('leaderUid', '==', uid))),
     watch('reviewer', query(baseRef, where('reviewerUids', 'array-contains', uid))),
+    watch('projCoord', query(baseRef, where('projectCoordinatorUids', 'array-contains', uid))),
   ];
   return () => unsubs.forEach((u) => u());
 }
@@ -226,6 +237,7 @@ export function subscribeTaskSubmissions(
     watch('mine', query(baseRef, where('memberUid', '==', uid))),
     watch('leader', query(baseRef, where('taskLeaderUid', '==', uid))),
     watch('reviewer', query(baseRef, where('taskReviewerUids', 'array-contains', uid))),
+    watch('projCoord', query(baseRef, where('projectCoordinatorUids', 'array-contains', uid))),
   ];
   return () => unsubs.forEach((u) => u());
 }

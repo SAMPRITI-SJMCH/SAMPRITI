@@ -160,6 +160,7 @@ service cloud.firestore {
           || (('events.manage' in rData.permissions) && rData.permissions['events.manage'] == true)
           || (('announcements.manage' in rData.permissions) && rData.permissions['announcements.manage'] == true)
           || (('credits.award' in rData.permissions) && rData.permissions['credits.award'] == true)
+          || (('projects.manage' in rData.permissions) && rData.permissions['projects.manage'] == true)
           || roleHasAnyCmsPerm(rData)
         );
     }
@@ -192,6 +193,7 @@ service cloud.firestore {
           (action in ['task.created', 'task.updated'] && ('tasks.manage' in rData.permissions) && rData.permissions['tasks.manage'] == true)
           || (action in ['submission.approved', 'submission.revision_required', 'submission.rejected', 'submission.under_review'] && ('submissions.review' in rData.permissions) && rData.permissions['submissions.review'] == true)
           || (action in ['event.created', 'event.updated', 'event.template_saved', 'form.draft_saved', 'form.published', 'form.archived', 'registration.reviewed', 'attendance.updated', 'rubric.published', 'competition.result_drafted', 'competition.result_approved', 'competition.result_published', 'competition.result_corrected'] && ('events.manage' in rData.permissions) && rData.permissions['events.manage'] == true)
+          || (action in ['project.created', 'project.updated', 'project.completed', 'project.archived', 'project.duplicated', 'project.milestone_updated', 'project.template_saved'] && ('projects.manage' in rData.permissions) && rData.permissions['projects.manage'] == true)
           || (action in ['credit.adjusted', 'competition.credits_released'] && ('credits.award' in rData.permissions) && rData.permissions['credits.award'] == true)
           || (action in ['announcement.published', 'announcement.deleted'] && ('announcements.manage' in rData.permissions) && rData.permissions['announcements.manage'] == true)
           || (action in ['member.invite_created', 'member.invite_deleted'] && ('member_directory.manage' in rData.permissions) && rData.permissions['member_directory.manage'] == true)
@@ -222,7 +224,9 @@ service cloud.firestore {
             'task.status_updated',
             'task.work_submitted',
             'task.leader_coordinated',
+            'task.subtask_toggled',
             'team.leader_updated',
+            'project.update_posted',
             'event.registered',
             'event.withdrawn',
             'form.submitted',
@@ -238,6 +242,12 @@ service cloud.firestore {
             && exists(/databases/$(database)/documents/task_submissions/$(request.resource.data.targetId))
             && exists(/databases/$(database)/documents/tasks/$(get(/databases/$(database)/documents/task_submissions/$(request.resource.data.targetId)).data.taskId))
             && isTaskAssignedReviewer(get(/databases/$(database)/documents/tasks/$(get(/databases/$(database)/documents/task_submissions/$(request.resource.data.targetId)).data.taskId)).data)
+          )
+          || (
+            request.resource.data.action in ['project.coordinator_updated', 'project.milestone_updated']
+            && ('targetId' in request.resource.data)
+            && projectExists(request.resource.data.targetId)
+            && isProjectCoordinatorData(projectData(request.resource.data.targetId))
           )
           || (
             mData.role == 'member'
@@ -379,6 +389,51 @@ service cloud.firestore {
         && tData.leaderUid == request.auth.uid;
     }
 
+    function projectExists(pid) {
+      return pid is string && exists(/databases/$(database)/documents/projects/$(pid));
+    }
+
+    function projectData(pid) {
+      return get(/databases/$(database)/documents/projects/$(pid)).data;
+    }
+
+    function projectNotArchivedData(pData) {
+      return pData.status != 'archived'
+        && (!('sessionId' in pData) || sessionNotArchived(pData.sessionId));
+    }
+
+    function isProjectCoordinatorData(pData) {
+      return ('coordinatorUids' in pData) && (request.auth.uid in pData.coordinatorUids);
+    }
+
+    function isProjectLeaderData(pData) {
+      return ('leaderUids' in pData) && (request.auth.uid in pData.leaderUids);
+    }
+
+    function isProjectParticipantData(pData) {
+      return isProjectCoordinatorData(pData)
+        || (('participantMemberUids' in pData) && (request.auth.uid in pData.participantMemberUids));
+    }
+
+    function taskPrimaryPrerequisiteMet(tData) {
+      return !('dependsOnTaskIds' in tData)
+        || !(tData.dependsOnTaskIds is list)
+        || tData.dependsOnTaskIds.size() == 0
+        || (
+          tData.dependsOnTaskIds[0] != request.resource.data.taskId
+          && exists(/databases/$(database)/documents/tasks/$(tData.dependsOnTaskIds[0]))
+          && ('taskCompleted' in get(/databases/$(database)/documents/tasks/$(tData.dependsOnTaskIds[0])).data)
+          && get(/databases/$(database)/documents/tasks/$(tData.dependsOnTaskIds[0])).data.taskCompleted == true
+        );
+    }
+
+    function taskProjectNotArchived(tData) {
+      return !('projectId' in tData)
+        || !(tData.projectId is string)
+        || tData.projectId == ''
+        || (projectExists(tData.projectId) && projectNotArchivedData(projectData(tData.projectId)));
+    }
+
     function submissionScopeMatchesTask(tData, subData) {
       return (
         !('taskLeaderUid' in subData)
@@ -386,12 +441,17 @@ service cloud.firestore {
       ) && (
         !('taskReviewerUids' in subData)
         || subData.taskReviewerUids == (('reviewerUids' in tData && tData.reviewerUids is list) ? tData.reviewerUids : [])
+      ) && (
+        !('projectCoordinatorUids' in subData)
+        || subData.projectCoordinatorUids == (('projectCoordinatorUids' in tData && tData.projectCoordinatorUids is list) ? tData.projectCoordinatorUids : [])
       );
     }
 
     function canSubmitToTask(tData) {
       return (request.auth.uid in tData.assignedTo)
         && (!('sessionId' in tData) || sessionNotArchived(tData.sessionId))
+        && taskProjectNotArchived(tData)
+        && taskPrimaryPrerequisiteMet(tData)
         && submissionMeetsRequirements(tData)
         && submissionScopeMatchesTask(tData, request.resource.data)
         && getAfter(/databases/$(database)/documents/tasks/$(request.resource.data.taskId)).data.assigneeStates[request.auth.uid].status == 'submitted';
@@ -538,13 +598,28 @@ service cloud.firestore {
               (!taskHasScopedReviewers(oldTask) && memberHasPerm(callerData, 'submissions.review'))
               || (taskHasScopedReviewers(oldTask) && isTaskAssignedReviewer(oldTask))
             )
-            && newTask.diff(oldTask).affectedKeys().hasOnly(['assigneeStates', 'updatedAt'])
+            && newTask.diff(oldTask).affectedKeys().hasOnly(['assigneeStates', 'taskCompleted', 'updatedAt'])
             && !newTask.assigneeStates.diff(oldTask.assigneeStates).affectedKeys().hasAny([request.auth.uid])
           ) || (
             isTaskLeader(oldTask)
-            && newTask.diff(oldTask).affectedKeys().hasOnly(['instructions', 'teamName', 'updatedAt'])
+            && newTask.diff(oldTask).affectedKeys().hasOnly(['instructions', 'teamName', 'subtasks', 'updatedAt'])
             && (!('instructions' in newTask) || newTask.instructions is string)
             && (!('teamName' in newTask) || newTask.teamName is string)
+            && (!('subtasks' in newTask) || (newTask.subtasks is list && newTask.subtasks.size() <= 25))
+          ) || (
+            (request.auth.uid in oldTask.assignedTo)
+            && newTask.diff(oldTask).affectedKeys().hasOnly(['subtasks', 'updatedAt'])
+            && newTask.subtasks is list
+            && newTask.subtasks.size() <= 25
+          ) || (
+            ('projectId' in oldTask)
+            && oldTask.projectId is string
+            && projectExists(oldTask.projectId)
+            && isProjectCoordinatorData(projectData(oldTask.projectId))
+            && (newTask.creditValue is int || newTask.creditValue is float)
+            && newTask.creditValue >= 0
+            && newTask.creditValue <= secretaryCreditCap()
+            && !newTask.assigneeStates.diff(oldTask.assigneeStates).affectedKeys().hasAny([request.auth.uid])
           ) || (
             callerData.role in ['super_admin', 'secretary', 'member']
             && memberCanAdvanceOwnTask(oldTask, newTask)
@@ -1459,21 +1534,42 @@ service cloud.firestore {
     // Tasks — permission-enforced creation, immutable workflow binding, archived-session protection
     match /tasks/{taskId} {
       allow read: if hasAnyPerm2('tasks.manage', 'submissions.review')
+        || hasPermission('projects.manage')
         || (isActiveMember() && (
           request.auth.uid in resource.data.assignedTo
           || isTaskLeader(resource.data)
           || isTaskAssignedReviewer(resource.data)
+          || (('projectCoordinatorUids' in resource.data) && (request.auth.uid in resource.data.projectCoordinatorUids))
         ));
 
       allow create: if (
         isSuperAdmin() || (
-          hasPermission('tasks.manage')
+          (
+            hasPermission('tasks.manage')
+            || (
+              isActiveMember()
+              && ('projectId' in request.resource.data)
+              && request.resource.data.projectId is string
+              && projectExists(request.resource.data.projectId)
+              && isProjectCoordinatorData(projectData(request.resource.data.projectId))
+            )
+          )
           && (request.resource.data.creditValue is int || request.resource.data.creditValue is float)
           && request.resource.data.creditValue >= 0
           && request.resource.data.creditValue <= secretaryCreditCap()
         )
       )
       && (!('sessionId' in request.resource.data) || sessionNotArchived(request.resource.data.sessionId))
+      && taskProjectNotArchived(request.resource.data)
+      && (
+        !('projectCoordinatorUids' in request.resource.data)
+        || (
+          ('projectId' in request.resource.data)
+          && request.resource.data.projectId is string
+          && projectExists(request.resource.data.projectId)
+          && request.resource.data.projectCoordinatorUids == projectData(request.resource.data.projectId).coordinatorUids
+        )
+      )
       && (
         !('workflowVersionId' in request.resource.data)
         || request.resource.data.workflowVersionId == null
@@ -1487,26 +1583,31 @@ service cloud.firestore {
 
       allow update: if (
         !('sessionId' in resource.data) || sessionNotArchived(resource.data.sessionId)
-      ) && (
-        !('workflowVersionId' in resource.data && resource.data.workflowVersionId != null)
-        || !request.resource.data.diff(resource.data).affectedKeys().hasAny([
-          'workflowVersionId', 'workflowTemplateId', 'workflowVersionNumber', 'workflowSnapshot'
-        ])
-      ) && isSignedIn()
+      ) && taskProjectNotArchived(resource.data)
+        && (
+          !('workflowVersionId' in resource.data && resource.data.workflowVersionId != null)
+          || !request.resource.data.diff(resource.data).affectedKeys().hasAny([
+            'workflowVersionId', 'workflowTemplateId', 'workflowVersionNumber', 'workflowSnapshot'
+          ])
+        )
+        && isSignedIn()
         && memberDocExists(request.auth.uid)
         && canUpdateTaskWithCaller(memberDocData(request.auth.uid), resource.data, request.resource.data);
 
       allow delete: if isSuperAdmin()
-        && (!('sessionId' in resource.data) || sessionNotArchived(resource.data.sessionId));
+        && (!('sessionId' in resource.data) || sessionNotArchived(resource.data.sessionId))
+        && taskProjectNotArchived(resource.data);
     }
 
     // Task submissions — must belong to an active-session assigned task, satisfy workflow submission rules & move atomically with task/ledger
     match /task_submissions/{submissionId} {
       allow read: if hasAnyPerm2('submissions.review', 'tasks.manage')
+        || hasPermission('projects.manage')
         || (isActiveMember() && (
           resource.data.memberUid == request.auth.uid
           || (('taskLeaderUid' in resource.data) && resource.data.taskLeaderUid == request.auth.uid)
           || (('taskReviewerUids' in resource.data) && (request.auth.uid in resource.data.taskReviewerUids))
+          || (('projectCoordinatorUids' in resource.data) && (request.auth.uid in resource.data.projectCoordinatorUids))
         ));
 
       allow create: if isActiveMember()
@@ -2100,6 +2201,123 @@ service cloud.firestore {
         && hasNoSecretFields(request.resource.data)
         && textHasNoSecretPattern(request.resource.data.gitRepositoryRef);
       allow update, delete: if false;
+    }
+
+    // ========================================================
+    // Phase 5C — Multi-Team Projects, Milestones, Updates & Templates
+    // Shallow rule predicates to stay strictly within Spark read & expression bounds.
+    // ========================================================
+
+    match /projects/{projectId} {
+      allow read: if hasAnyPerm2('projects.manage', 'tasks.manage')
+        || (isActiveMember() && isProjectParticipantData(resource.data));
+
+      allow create: if hasPermission('projects.manage')
+        && request.resource.data.id == projectId
+        && request.resource.data.title is string && request.resource.data.title.size() >= 2
+        && request.resource.data.status in ['draft', 'planned', 'active']
+        && (!('sessionId' in request.resource.data) || sessionNotArchived(request.resource.data.sessionId));
+
+      allow update: if (!('sessionId' in resource.data) || sessionNotArchived(resource.data.sessionId))
+        && resource.data.status != 'archived'
+        && request.resource.data.id == projectId
+        && (
+          (
+            hasPermission('projects.manage')
+            && request.resource.data.status in ['draft', 'planned', 'active', 'on_hold', 'under_final_review', 'completed', 'archived']
+          ) || (
+            isActiveMember()
+            && isProjectCoordinatorData(resource.data)
+            && !request.resource.data.diff(resource.data).affectedKeys().hasAny([
+              'coordinatorUids', 'sessionId', 'sessionLabel', 'createdByUid', 'archivedAt', 'archivedByUid', 'finalApproval'
+            ])
+            && request.resource.data.status in ['draft', 'planned', 'active', 'on_hold', 'under_final_review']
+          )
+        );
+
+      allow delete: if isSuperAdmin()
+        && resource.data.status != 'archived'
+        && (!('sessionId' in resource.data) || sessionNotArchived(resource.data.sessionId));
+    }
+
+    match /project_milestones/{milestoneId} {
+      allow read: if hasAnyPerm2('projects.manage', 'tasks.manage')
+        || (
+          isActiveMember()
+          && ('projectId' in resource.data)
+          && projectExists(resource.data.projectId)
+          && isProjectParticipantData(projectData(resource.data.projectId))
+        );
+
+      allow create, update: if isActiveMember()
+        && request.resource.data.id == milestoneId
+        && ('projectId' in request.resource.data)
+        && projectExists(request.resource.data.projectId)
+        && projectNotArchivedData(projectData(request.resource.data.projectId))
+        && request.resource.data.status in ['planned', 'in_progress', 'completed']
+        && (
+          hasPermission('projects.manage')
+          || isProjectCoordinatorData(projectData(request.resource.data.projectId))
+        );
+
+      allow delete: if isSuperAdmin()
+        && ('projectId' in resource.data)
+        && projectExists(resource.data.projectId)
+        && projectNotArchivedData(projectData(resource.data.projectId));
+    }
+
+    match /project_updates/{updateId} {
+      allow read: if hasAnyPerm2('projects.manage', 'tasks.manage')
+        || (
+          isActiveMember()
+          && ('projectId' in resource.data)
+          && projectExists(resource.data.projectId)
+          && isProjectParticipantData(projectData(resource.data.projectId))
+          && (
+            resource.data.visibility == 'all_participants'
+            || isProjectCoordinatorData(projectData(resource.data.projectId))
+            || isProjectLeaderData(projectData(resource.data.projectId))
+          )
+        );
+
+      allow create: if isActiveMember()
+        && request.resource.data.id == updateId
+        && request.resource.data.authorUid == request.auth.uid
+        && ('projectId' in request.resource.data)
+        && projectExists(request.resource.data.projectId)
+        && projectNotArchivedData(projectData(request.resource.data.projectId))
+        && request.resource.data.kind in ['update', 'comment', 'announcement', 'handoff', 'blocker']
+        && request.resource.data.visibility in ['all_participants', 'coordinators_and_leaders']
+        && (
+          hasPermission('projects.manage')
+          || (
+            isProjectParticipantData(projectData(request.resource.data.projectId))
+            && (
+              request.resource.data.kind != 'announcement'
+              || isProjectCoordinatorData(projectData(request.resource.data.projectId))
+            )
+            && (
+              request.resource.data.visibility == 'all_participants'
+              || isProjectCoordinatorData(projectData(request.resource.data.projectId))
+              || isProjectLeaderData(projectData(request.resource.data.projectId))
+            )
+          )
+        );
+
+      allow update: if false;
+      allow delete: if isSuperAdmin()
+        && ('projectId' in resource.data)
+        && projectExists(resource.data.projectId)
+        && projectNotArchivedData(projectData(resource.data.projectId));
+    }
+
+    match /project_templates/{templateId} {
+      allow read: if hasPermission('projects.manage')
+        || (isActiveMember() && resource.data.status == 'published');
+      allow create, update: if hasPermission('projects.manage')
+        && request.resource.data.id == templateId
+        && request.resource.data.status in ['draft', 'published', 'archived'];
+      allow delete: if isSuperAdmin();
     }
   }
 }
