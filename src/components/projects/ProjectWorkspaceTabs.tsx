@@ -4,6 +4,7 @@ import {
   Award,
   CheckCircle2,
   CheckSquare,
+  Circle,
   ClipboardCheck,
   Clock,
   Crown,
@@ -16,6 +17,7 @@ import {
   Users,
 } from 'lucide-react';
 import { MemberAvatar, PriorityBadge, TaskStatusBadge } from '@/components/ui/Badges';
+import { formatDisplayDate, formatDisplayDateTime } from '@/utils/dateFormat';
 import {
   isTaskDependencyBlocked,
   isTaskFullyApproved,
@@ -60,11 +62,25 @@ export const ProjectOverviewTab: React.FC<{
   milestones: ProjectMilestone[];
   updates: ProjectUpdate[];
   members: MemberProfile[];
+  canCoordinate?: boolean;
+  busy?: boolean;
+  onToggleObjective?: (objectiveIndex: number) => void;
   onSwitchTab: (tab: string) => void;
-}> = ({ project, report, milestones, updates, members, onSwitchTab }) => {
+}> = ({
+  project,
+  report,
+  milestones,
+  updates,
+  members,
+  canCoordinate = false,
+  busy = false,
+  onToggleObjective,
+  onSwitchTab,
+}) => {
   const coordinators = project.coordinatorUids
     .map((u) => members.find((m) => m.uid === u))
     .filter((m): m is MemberProfile => Boolean(m));
+  const completedObjectiveSet = new Set(project.completedObjectiveIndices || []);
   const upcomingDeadlines = report.requiredTasks
     .filter((t) => !isTaskFullyApproved(t))
     .slice()
@@ -73,22 +89,53 @@ export const ProjectOverviewTab: React.FC<{
 
   return (
     <div className="space-y-6">
-      <div className="grid grid-cols-1 md:grid-cols-4 gap-4">
+      <div className="grid grid-cols-1 sm:grid-cols-2 xl:grid-cols-5 gap-4">
         <div className="portal-card p-5">
           <p className="text-[11px] font-bold uppercase tracking-wider text-slate-500">
-            Overall Progress
+            Overall Project Progress
+          </p>
+          {report.overallAvailable ? (
+            <>
+              <p className="mt-1 font-serif text-3xl font-bold text-navy-900">
+                {report.overallPercent}%
+              </p>
+              <div className="mt-2 h-2 w-full rounded-full bg-beige-200 overflow-hidden">
+                <div
+                  className="h-full bg-navy-800 transition-all"
+                  style={{ width: `${report.overallPercent}%` }}
+                />
+              </div>
+              <p className="mt-1.5 text-[11px] text-slate-600">
+                {report.overallCompletedRequiredCount} of {report.overallRequiredCount} required tasks completed
+              </p>
+            </>
+          ) : (
+            <div className="mt-2 space-y-1">
+              <p className="font-serif text-lg font-bold text-slate-700">Scoped View</p>
+              <p className="text-[11px] text-slate-500">
+                Project-wide summary will appear once an administrator syncs project aggregates.
+              </p>
+            </div>
+          )}
+        </div>
+
+        <div className="portal-card p-5">
+          <p className="text-[11px] font-bold uppercase tracking-wider text-slate-500">
+            My Assigned Work
           </p>
           <p className="mt-1 font-serif text-3xl font-bold text-navy-900">
-            {report.overallPercent}%
+            {report.myWork.assignedCount > 0 ? `${report.myWork.percent}%` : '—'}
           </p>
           <div className="mt-2 h-2 w-full rounded-full bg-beige-200 overflow-hidden">
             <div
-              className="h-full bg-navy-800 transition-all"
-              style={{ width: `${report.overallPercent}%` }}
+              className="h-full bg-emerald-600 transition-all"
+              style={{ width: `${report.myWork.percent}%` }}
             />
           </div>
-          <p className="mt-1.5 text-[11px] text-slate-500">
-            {report.completedRequiredTasks.length}/{report.requiredTasks.length} required tasks approved
+          <p className="mt-1.5 text-[11px] text-slate-600">
+            {report.myWork.assignedCount > 0
+              ? `${report.myWork.completedCount} of ${report.myWork.assignedCount} assigned tasks approved`
+              : 'No tasks assigned directly to you'}
           </p>
         </div>
 
@@ -100,7 +147,7 @@ export const ProjectOverviewTab: React.FC<{
             {project.teams.length} Teams
           </p>
           <p className="mt-1.5 text-xs text-slate-600">
-            {milestones.filter((m) => m.status === 'completed').length}/{milestones.length} milestones completed
+            {milestones.filter((m) => m.status === 'completed').length} of {milestones.length} milestones completed
           </p>
         </div>
 
@@ -109,10 +156,10 @@ export const ProjectOverviewTab: React.FC<{
             Blocked / Overdue
           </p>
           <p className="mt-1 font-serif text-3xl font-bold text-amber-700">
-            {report.blockedTasks.length} Blocked
+            {report.overallAvailable ? report.overallBlockedCount : report.blockedTasks.length} Blocked
           </p>
           <p className="mt-1.5 text-xs text-rose-700 font-semibold">
-            {report.overdueTasks.length} overdue tasks
+            {report.overdueTasks.length} overdue in my view
           </p>
         </div>
 
@@ -121,10 +168,10 @@ export const ProjectOverviewTab: React.FC<{
             Target Deadline
           </p>
           <p className="mt-1 font-serif text-xl font-bold text-navy-900">
-            {new Date(project.deadline).toLocaleDateString('en-IN')}
+            {formatDisplayDate(project.deadline)}
           </p>
           <p className="mt-1.5 text-xs text-slate-600">
-            Started {new Date(project.startDate).toLocaleDateString('en-IN')}
+            Started {formatDisplayDate(project.startDate)}
           </p>
         </div>
       </div>
@@ -132,23 +179,68 @@ export const ProjectOverviewTab: React.FC<{
       <div className="grid grid-cols-1 lg:grid-cols-3 gap-6">
         <div className="portal-card p-6 lg:col-span-2 space-y-5">
           <div>
-            <h2 className="font-serif text-xl font-bold text-navy-900">Project Objectives</h2>
+            <h2 className="scroll-mt-28 font-serif text-xl font-bold text-navy-900">Project Objectives</h2>
             <p className="mt-1 text-sm text-slate-600 whitespace-pre-line">{project.description}</p>
             {project.objectives.length > 0 && (
-              <ul className="mt-3 space-y-1.5">
-                {project.objectives.map((obj, idx) => (
-                  <li key={idx} className="flex items-start gap-2 text-xs text-navy-900">
-                    <CheckCircle2 className="h-4 w-4 text-emerald-600 shrink-0 mt-0.5" />
-                    <span>{obj}</span>
-                  </li>
-                ))}
+              <ul className="mt-3 space-y-2">
+                {project.objectives.map((obj, idx) => {
+                  const isCompleted =
+                    project.status === 'completed' || completedObjectiveSet.has(idx);
+                  const canToggle = Boolean(
+                    canCoordinate && project.status !== 'archived' && project.status !== 'completed' && onToggleObjective,
+                  );
+                  return (
+                    <li
+                      key={idx}
+                      className={`flex items-start justify-between gap-3 rounded-xl border px-3 py-2 text-xs ${
+                        isCompleted
+                          ? 'border-emerald-200 bg-emerald-50/70 text-navy-900'
+                          : 'border-beige-200 bg-beige-50/60 text-navy-900'
+                      }`}
+                    >
+                      <div className="flex items-start gap-2.5 min-w-0">
+                        {canToggle ? (
+                          <button
+                            type="button"
+                            disabled={busy}
+                            onClick={() => onToggleObjective?.(idx)}
+                            aria-label={isCompleted ? `Mark objective ${idx + 1} incomplete` : `Mark objective ${idx + 1} completed`}
+                            className="shrink-0 mt-0.5 focus:outline-none"
+                          >
+                            {isCompleted ? (
+                              <CheckCircle2 className="h-4 w-4 text-emerald-600" />
+                            ) : (
+                              <Circle className="h-4 w-4 text-slate-400 hover:text-navy-700" />
+                            )}
+                          </button>
+                        ) : isCompleted ? (
+                          <CheckCircle2 className="h-4 w-4 text-emerald-600 shrink-0 mt-0.5" />
+                        ) : (
+                          <Circle className="h-4 w-4 text-slate-400 shrink-0 mt-0.5" />
+                        )}
+                        <span className={isCompleted ? 'font-medium text-navy-900' : 'text-slate-700'}>
+                          {obj}
+                        </span>
+                      </div>
+                      <span
+                        className={`shrink-0 rounded-full px-2 py-0.5 text-[10px] font-bold uppercase ${
+                          isCompleted
+                            ? 'bg-emerald-100 text-emerald-800'
+                            : 'bg-slate-200/80 text-slate-700'
+                        }`}
+                      >
+                        {isCompleted ? 'Completed' : 'In Progress'}
+                      </span>
+                    </li>
+                  );
+                })}
               </ul>
             )}
           </div>
 
           <div>
             <div className="flex items-center justify-between mb-3">
-              <h3 className="font-serif text-lg font-bold text-navy-900">Team-Wise Progress</h3>
+              <h3 className="scroll-mt-28 font-serif text-lg font-bold text-navy-900">Team-Wise Progress</h3>
               <button
                 type="button"
                 onClick={() => onSwitchTab('teams')}
@@ -169,15 +261,22 @@ export const ProjectOverviewTab: React.FC<{
                           Lead: {lead?.name || tp.leaderUid} • {tp.memberCount} members
                         </p>
                       </div>
-                      <span className="font-mono text-xs font-bold text-navy-900">{tp.percent}%</span>
+                      <span className="font-mono text-xs font-bold text-navy-900">
+                        {tp.isAggregateAvailable ? `${tp.percent}%` : 'Scoped'}
+                      </span>
                     </div>
                     <div className="h-1.5 w-full rounded-full bg-beige-200 overflow-hidden">
-                      <div className="h-full bg-navy-800" style={{ width: `${tp.percent}%` }} />
+                      <div
+                        className="h-full bg-navy-800"
+                        style={{ width: `${tp.isAggregateAvailable ? tp.percent : 0}%` }}
+                      />
                     </div>
                     <p className="text-[11px] text-slate-500">
-                      {tp.completedRequiredTasks}/{tp.requiredTasks} required done
-                      {tp.blockedTasks > 0 ? ` • ${tp.blockedTasks} blocked` : ''}
-                      {tp.overdueTasks > 0 ? ` • ${tp.overdueTasks} overdue` : ''}
+                      {tp.isAggregateAvailable
+                        ? `${tp.completedRequiredTasks} of ${tp.requiredTasks} required tasks completed${
+                            tp.blockedTasks > 0 ? ` • ${tp.blockedTasks} blocked` : ''
+                          }${tp.overdueTasks > 0 ? ` • ${tp.overdueTasks} overdue` : ''}`
+                        : 'Team-wide aggregate not synced yet'}
                     </p>
                   </div>
                 );
@@ -188,7 +287,7 @@ export const ProjectOverviewTab: React.FC<{
 
         <div className="space-y-5">
           <div className="portal-card p-5 space-y-3">
-            <h3 className="font-serif text-lg font-bold text-navy-900 flex items-center gap-2">
+            <h3 className="scroll-mt-28 font-serif text-lg font-bold text-navy-900 flex items-center gap-2">
               <ShieldCheck className="h-4 w-4 text-navy-800" />
               Project Coordinators
             </h3>
@@ -204,17 +303,17 @@ export const ProjectOverviewTab: React.FC<{
               ))}
             </div>
             <p className="text-[11px] text-slate-500 border-t border-beige-200 pt-2">
-              Progress formula: percentage of required tasks (`isRequiredForCompletion !== false`) where every assignee reached Approved.
+              Overall progress reflects how many required project tasks have received final approval. Personal assigned work is tracked separately above, and optional tasks never hold back completion.
             </p>
           </div>
 
           <div className="portal-card p-5 space-y-3">
-            <h3 className="font-serif text-lg font-bold text-navy-900 flex items-center gap-2">
+            <h3 className="scroll-mt-28 font-serif text-lg font-bold text-navy-900 flex items-center gap-2">
               <Clock className="h-4 w-4 text-amber-700" />
               Upcoming &amp; Overdue Deadlines
             </h3>
             {upcomingDeadlines.length === 0 ? (
-              <p className="text-xs text-slate-500">All project tasks are completed cleanly.</p>
+              <p className="text-xs text-slate-500">All visible assigned tasks are completed cleanly.</p>
             ) : (
               <ul className="space-y-2 text-xs">
                 {upcomingDeadlines.map((t) => {
@@ -225,7 +324,7 @@ export const ProjectOverviewTab: React.FC<{
                       <p className="font-semibold text-navy-900">{t.title}</p>
                       <p className="text-[11px] text-slate-500 flex flex-wrap gap-2 mt-0.5">
                         <span className={overdue ? 'text-rose-700 font-bold' : ''}>
-                          Due {new Date(t.deadline).toLocaleDateString('en-IN')}
+                          Due {formatDisplayDate(t.deadline)}
                           {overdue ? ' (Overdue)' : ''}
                         </span>
                         {blocked.blocked && (
@@ -302,7 +401,7 @@ export const ProjectTeamsTab: React.FC<{
                 )}
               </div>
               <span className="rounded-full bg-navy-900 text-beige-100 px-3 py-1 text-xs font-bold">
-                {tp?.percent ?? 0}%
+                {tp?.isAggregateAvailable ? `${tp.percent}%` : 'Scoped'}
               </span>
             </div>
 
@@ -368,7 +467,7 @@ export const ProjectKanbanTab: React.FC<{
   return (
     <div className="space-y-4">
       <div className="rounded-xl border border-beige-300 bg-beige-50 p-3 text-xs text-navy-900">
-        Accessible Kanban: stage movements respect published <code>workflow_versions</code>, dependency locks, and reviewer isolation. Members advance own assigned tasks; reviewers act on submitted work without self-approval.
+        Stage moves automatically follow your project&apos;s published review workflow, prerequisite task order, and assigned reviewer permissions.
       </div>
       <div className="grid grid-cols-1 md:grid-cols-2 xl:grid-cols-3 gap-4">
         {columns.map((col) => {
@@ -415,7 +514,7 @@ export const ProjectKanbanTab: React.FC<{
                       </div>
                       <p className="font-bold text-navy-900">{task.title}</p>
                       <p className="text-[11px] text-slate-500">
-                        Due {new Date(task.deadline).toLocaleDateString('en-IN')} • {task.creditValue} credits
+                        Due {formatDisplayDate(task.deadline)} • {task.creditValue} credits
                       </p>
 
                       {project.status !== 'archived' && (
@@ -537,7 +636,7 @@ export const ProjectMilestonesTab: React.FC<{
                     </span>
                   )}
                   <span className="text-xs text-slate-500">
-                    Due {new Date(m.dueDate).toLocaleDateString('en-IN')}
+                    Due {formatDisplayDate(m.dueDate)}
                   </span>
                 </div>
                 <h3 className="mt-2 font-serif text-lg font-bold text-navy-900">{m.title}</h3>
@@ -742,7 +841,7 @@ export const ProjectDiscussionsTab: React.FC<{
                 )}
               </div>
               <span className="text-[11px] text-slate-400">
-                {new Date(u.createdAt).toLocaleString('en-IN')}
+                {formatDisplayDateTime(u.createdAt)}
               </span>
             </div>
             {u.title && <h3 className="font-serif text-base font-bold text-navy-900">{u.title}</h3>}

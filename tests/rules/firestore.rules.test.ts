@@ -3344,4 +3344,150 @@ describe('17. Phase 5C Multi-Team Projects, Scoped Coordinators, Dependencies, V
       }),
     );
   });
+
+  it('18. Phase 5C.1 Regression: Standard Member Task List Queries, Missing Optional Fields & Project Aggregate Guard', async () => {
+    await testEnv.withSecurityRulesDisabled(async (ctx) => {
+      const db = ctx.firestore();
+      await Promise.all([
+        setDoc(doc(db, 'members', 'admin1'), makeMember('admin1', 'super_admin', 'admin1@sampriti.org')),
+        setDoc(doc(db, 'members', 'mem1'), makeMember('mem1', 'member', 'mem1@sampriti.org')),
+        setDoc(doc(db, 'members', 'mem2'), makeMember('mem2', 'member', 'mem2@sampriti.org')),
+        setDoc(doc(db, 'members', 'rev1'), {
+          ...makeMember('rev1', 'member', 'rev1@sampriti.org'),
+          customRoleId: 'proofreading_lead',
+        }),
+        setDoc(doc(db, 'role_definitions', 'proofreading_lead'), {
+          id: 'proofreading_lead',
+          name: 'Proofreading Lead',
+          status: 'active',
+          permissions: { 'submissions.review': true },
+        }),
+        setDoc(doc(db, 'projects', 'proj_reg'), {
+          id: 'proj_reg',
+          title: 'Regression Project',
+          description: 'Progress & query regression checks.',
+          objectives: ['Collect entries'],
+          completedObjectiveIndices: [],
+          category: 'Publications',
+          status: 'active',
+          startDate: 't0',
+          deadline: 't9',
+          coordinatorUids: ['admin1'],
+          leaderUids: ['mem1'],
+          participantMemberUids: ['admin1', 'mem1', 'mem2'],
+          teams: [{ teamId: 'tm1', teamName: 'Collection', leaderUid: 'mem1', memberUids: ['mem1', 'mem2'] }],
+          createdByUid: 'admin1',
+          createdAt: 't0',
+          updatedAt: 't0',
+        }),
+        // Task 1: member assigned
+        setDoc(doc(db, 'tasks', 't_mem1_assigned'), {
+          title: 'Mem1 Assigned Task',
+          projectId: 'proj_reg',
+          projectCoordinatorUids: ['admin1'],
+          assignedTo: ['mem1'],
+          leaderUid: 'mem2',
+          creditValue: 20,
+          createdByUid: 'admin1',
+          createdAt: 't0',
+        }),
+        // Task 2: legacy / leader-only task intentionally missing assignedTo array!
+        setDoc(doc(db, 'tasks', 't_mem1_leader_legacy'), {
+          title: 'Legacy Leader Task Missing Assigned Array',
+          leaderUid: 'mem1',
+          creditValue: 15,
+          createdByUid: 'admin1',
+          createdAt: 't0',
+        }),
+        // Task 3: unrelated task owned by mem2 only (must remain inaccessible to mem1)
+        setDoc(doc(db, 'tasks', 't_mem2_private'), {
+          title: 'Mem2 Only Task',
+          projectId: 'proj_reg',
+          projectCoordinatorUids: ['admin1'],
+          assignedTo: ['mem2'],
+          leaderUid: 'mem2',
+          creditValue: 20,
+          createdByUid: 'admin1',
+          createdAt: 't0',
+        }),
+        setDoc(doc(db, 'task_submissions', 'sub_mem1'), {
+          taskId: 't_mem1_assigned',
+          memberUid: 'mem1',
+          status: 'submitted',
+          summary: 'Submitted work',
+        }),
+      ]);
+    });
+
+    const mem1Db = testEnv.authenticatedContext('mem1', { email: 'mem1@sampriti.org', email_verified: true }).firestore();
+    const rev1Db = testEnv.authenticatedContext('rev1', { email: 'rev1@sampriti.org', email_verified: true }).firestore();
+    const tasksCol = collection(mem1Db, 'tasks');
+    const subsCol = collection(mem1Db, 'task_submissions');
+
+    const runLabeled = async (label: string, fn: () => Promise<any>) => {
+      try {
+        return await assertSucceeds(fn());
+      } catch (err) {
+        throw new Error(`Query "${label}" failed: ${err instanceof Error ? err.message : String(err)}`);
+      }
+    };
+    const qProjects = await runLabeled('projects.participantMemberUids', () =>
+      getDocs(query(collection(mem1Db, 'projects'), where('participantMemberUids', 'array-contains', 'mem1'))),
+    );
+    expect(qProjects.docs.map((d: any) => d.id)).toEqual(['proj_reg']);
+
+    // Reproduce ALL 4 exact member subscription queries from subscribeTasks(false, uid)
+    const qAssigned = await runLabeled('tasks.assignedTo', () => getDocs(query(tasksCol, where('assignedTo', 'array-contains', 'mem1'))));
+    const qLeader = await runLabeled('tasks.leaderUid', () => getDocs(query(tasksCol, where('leaderUid', '==', 'mem1'))));
+    const qReviewer = await runLabeled('tasks.reviewerUids', () => getDocs(query(tasksCol, where('reviewerUids', 'array-contains', 'mem1'))));
+    const qProjCoord = await runLabeled('tasks.projectCoordinatorUids', () => getDocs(query(tasksCol, where('projectCoordinatorUids', 'array-contains', 'mem1'))));
+    const qAssignedIds = qAssigned.docs.map((d: any) => d.id);
+    expect(qAssignedIds).toContain('t_mem1_assigned');
+    expect(qAssignedIds).not.toContain('t_mem2_private');
+    expect(qLeader.docs.map((d: any) => d.id)).toEqual(['t_mem1_leader_legacy']);
+    expect(qReviewer.docs).toHaveLength(0);
+    expect(qProjCoord.docs).toHaveLength(0);
+
+    // Reproduce ALL 4 exact member subscription queries from subscribeTaskSubmissions(false, uid)
+    await runLabeled('subs.memberUid', () => getDocs(query(subsCol, where('memberUid', '==', 'mem1'))));
+    await runLabeled('subs.taskLeaderUid', () => getDocs(query(subsCol, where('taskLeaderUid', '==', 'mem1'))));
+    await runLabeled('subs.taskReviewerUids', () => getDocs(query(subsCol, where('taskReviewerUids', 'array-contains', 'mem1'))));
+    await runLabeled('subs.projectCoordinatorUids', () => getDocs(query(subsCol, where('projectCoordinatorUids', 'array-contains', 'mem1'))));
+
+    // Standard member CANNOT read unrelated project task directly
+    await assertFails(getDoc(doc(mem1Db, 'tasks', 't_mem2_private')));
+    await assertFails(getDocs(collection(mem1Db, 'tasks')));
+
+    // Standard member CANNOT write/forge project progressSummary; reviewer (submissions.review) CAN write valid summary ONLY
+    const validSummary = {
+      totalTasks: 3,
+      requiredTasks: 3,
+      completedRequiredTasks: 1,
+      blockedTasks: 0,
+      teamAggregates: {
+        tm1: { teamId: 'tm1', totalTasks: 3, requiredTasks: 3, completedRequiredTasks: 1, blockedTasks: 0 },
+      },
+      updatedAt: 't2',
+    };
+    await assertFails(updateDoc(doc(mem1Db, 'projects', 'proj_reg'), { progressSummary: validSummary, updatedAt: 't2' }));
+    await assertFails(
+      updateDoc(doc(rev1Db, 'projects', 'proj_reg'), {
+        progressSummary: { ...validSummary, completedRequiredTasks: 99 },
+        updatedAt: 't2',
+      }),
+    );
+    await assertFails(
+      updateDoc(doc(rev1Db, 'projects', 'proj_reg'), {
+        title: 'Unauthorized Title Hijack',
+        progressSummary: validSummary,
+        updatedAt: 't2',
+      }),
+    );
+    await assertSucceeds(
+      updateDoc(doc(rev1Db, 'projects', 'proj_reg'), {
+        progressSummary: validSummary,
+        updatedAt: 't2',
+      }),
+    );
+  });
 });

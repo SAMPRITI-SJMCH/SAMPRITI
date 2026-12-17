@@ -39,7 +39,11 @@ import {
   resolveStageForTaskProgress,
   withWorkflowRuleIndex,
 } from '@/config/defaultWorkflows';
-import { isTaskFullyApproved, validateTaskDependencies } from '@/services/db/projects.repo';
+import {
+  buildProjectAggregateSummary,
+  isTaskFullyApproved,
+  validateTaskDependencies,
+} from '@/services/db/projects.repo';
 import { assertRoleStatusChangeAllowed } from '@/services/functions/governanceGuards';
 import type {
   AcademicSession,
@@ -363,6 +367,33 @@ async function recalculateMemberStatsSpark(uid: string): Promise<void> {
     achievements: existingAchievements,
     updatedAt: nowIso,
   });
+}
+
+async function syncProjectAggregateSpark(projectId: string, nowIso = new Date().toISOString()): Promise<void> {
+  const cleanId = projectId.trim();
+  if (!cleanId) return;
+  try {
+    const { db } = getFirebaseClient();
+    const projRef = doc(db, COLLECTIONS.PROJECTS, cleanId);
+    const [projSnap, projTasksSnap] = await Promise.all([
+      getDoc(projRef),
+      getDocs(query(collection(db, COLLECTIONS.TASKS), where('projectId', '==', cleanId))),
+    ]);
+    if (!projSnap.exists() || projSnap.data().status === 'archived') return;
+    const pModel = projSnap.data() as {
+      teams?: Array<{ teamId: string; teamName: string; leaderUid: string; memberUids: string[] }>;
+    };
+    const tModels = projTasksSnap.docs.map((d) => ({
+      id: d.id,
+      ...(d.data() as Record<string, unknown>),
+    })) as Array<import('@/types/domain').SocietyTask>;
+    await updateDoc(projRef, {
+      progressSummary: buildProjectAggregateSummary({ teams: pModel.teams || [] }, tModels, nowIso),
+      updatedAt: nowIso,
+    });
+  } catch (err) {
+    console.error('[SAMPRITI Project Aggregate Sync]', cleanId, err);
+  }
 }
 
 export const sparkBackendApi = {
@@ -1538,6 +1569,10 @@ export const sparkBackendApi = {
       targetId: ref.id,
       details: { title: payload.title, assignedTo, removedUids, teamName, leaderUid },
     });
+    const projectIdsToSync = Array.from(
+      new Set([projectIdTrimmed, String(existingData?.projectId || '')].filter(Boolean)),
+    );
+    await Promise.all(projectIdsToSync.map((pid) => syncProjectAggregateSpark(pid, now)));
     return { taskId: ref.id };
   },
 
@@ -1550,8 +1585,12 @@ export const sparkBackendApi = {
     const assignedTo: string[] = snap.exists() && Array.isArray(snap.data().assignedTo)
       ? snap.data().assignedTo
       : [];
+    const deletedProjectId = snap.exists() ? String(snap.data().projectId || '') : '';
     await deleteDoc(ref);
     await Promise.all(assignedTo.map((u) => recalculateMemberStatsSpark(u)));
+    if (deletedProjectId) {
+      await syncProjectAggregateSpark(deletedProjectId);
+    }
     await writeAudit({
       actorUid: user.uid,
       actorEmail: user.email,
@@ -2039,8 +2078,18 @@ export const sparkBackendApi = {
         });
       }
 
-      return { memberUid, taskTitle: String(taskData.title || ''), creditsAwarded, transactionId };
+      return {
+        memberUid,
+        taskTitle: String(taskData.title || ''),
+        projectId: String(taskData.projectId || ''),
+        creditsAwarded,
+        transactionId,
+      };
     });
+
+    if (txResult.projectId) {
+      await syncProjectAggregateSpark(txResult.projectId);
+    }
 
     await dispatchInAppNotifications({
       recipientUids: [txResult.memberUid],

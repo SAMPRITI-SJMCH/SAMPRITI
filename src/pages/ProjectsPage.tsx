@@ -16,6 +16,8 @@ import { BUILTIN_PROJECT_TEMPLATES } from '@/config/defaultProjectTemplates';
 import { computeProjectProgress } from '@/services/db/projects.repo';
 import { backendApi } from '@/services/functions/backendApi';
 import { ProjectStatusBadge } from '@/components/projects/ProjectWorkspaceTabs';
+import { formatDisplayDate } from '@/utils/dateFormat';
+import { formatFriendlyError, type FormattedErrorDetail } from '@/utils/errorMessages';
 import type { ProjectLifecycleStatus, ProjectTeamAllocation } from '@/types/domain';
 
 export const ProjectsPage: React.FC = () => {
@@ -72,7 +74,7 @@ export const ProjectsPage: React.FC = () => {
   >({});
 
   const [busy, setBusy] = useState(false);
-  const [error, setError] = useState<string | null>(null);
+  const [error, setError] = useState<FormattedErrorDetail | null>(null);
   const [notice, setNotice] = useState<string | null>(null);
 
   const selectedTemplate = useMemo(
@@ -155,7 +157,7 @@ export const ProjectsPage: React.FC = () => {
       setShowCreateModal(false);
       navigate(`/projects/${projectId}`);
     } catch (err) {
-      setError(err instanceof Error ? err.message : 'Unable to create project.');
+      setError(formatFriendlyError(err, 'Unable to create project.', 'ProjectsPage'));
     } finally {
       setBusy(false);
     }
@@ -185,7 +187,7 @@ export const ProjectsPage: React.FC = () => {
     <div className="space-y-6">
       <div className="flex flex-col sm:flex-row sm:items-center sm:justify-between gap-4">
         <div>
-          <h1 className="font-serif text-3xl font-bold text-navy-900">Projects &amp; Editions</h1>
+          <h1 className="scroll-mt-28 font-serif text-3xl font-bold text-navy-900">Projects &amp; Editions</h1>
           <p className="text-sm text-slate-600">
             Coordinate multi-team society initiatives with milestones, sequential/parallel workflows, and credits
             {selectedSession ? ` (${selectedSession.label})` : ''}.
@@ -204,7 +206,7 @@ export const ProjectsPage: React.FC = () => {
                   const res = await backendApi.initializeDefaultProjectTemplates();
                   setNotice(`Synced ${res.count} reusable project blueprints.`);
                 } catch (err) {
-                  setError(err instanceof Error ? err.message : 'Unable to sync blueprints.');
+                  setError(formatFriendlyError(err, 'Unable to sync blueprints.', 'ProjectsPage'));
                 } finally {
                   setBusy(false);
                 }
@@ -232,8 +234,21 @@ export const ProjectsPage: React.FC = () => {
         </div>
       )}
       {error && (
-        <div className="rounded-xl border border-rose-200 bg-rose-50 p-3 text-xs text-rose-800">
-          {error}
+        <div className="rounded-xl border border-rose-200 bg-rose-50 p-3.5 text-xs text-rose-900 flex flex-wrap items-start justify-between gap-3">
+          <div className="space-y-1 min-w-0">
+            <p className="font-semibold">{error.friendlyMessage}</p>
+            <details className="text-[11px] text-rose-700">
+              <summary className="cursor-pointer font-medium hover:underline">Developer details</summary>
+              <p className="mt-1 font-mono break-all">{error.technicalDetails}</p>
+            </details>
+          </div>
+          <button
+            type="button"
+            onClick={() => setError(null)}
+            className="btn-secondary py-1 px-2.5 text-xs shrink-0"
+          >
+            Dismiss
+          </button>
         </div>
       )}
 
@@ -303,7 +318,14 @@ export const ProjectsPage: React.FC = () => {
       <div className="grid grid-cols-1 md:grid-cols-2 gap-5">
         {filteredProjects.map((project) => {
           const projTasks = tasks.filter((t) => t.projectId === project.id);
-          const progress = computeProjectProgress(project, projTasks, []);
+          const canViewAllProjectTasks =
+            hasPermission('projects.manage') ||
+            hasPermission('tasks.manage') ||
+            project.coordinatorUids.includes(uid);
+          const progress = computeProjectProgress(project, projTasks, [], [], {
+            canViewAllProjectTasks,
+            viewerUid: uid,
+          });
           return (
             <Link
               key={project.id}
@@ -335,19 +357,31 @@ export const ProjectsPage: React.FC = () => {
                 <div className="flex items-center justify-between text-xs">
                   <span className="font-semibold text-navy-900 flex items-center gap-1.5">
                     <CheckCircle2 className="h-3.5 w-3.5 text-emerald-600" />
-                    {progress.completedRequiredTasks.length}/{progress.requiredTasks.length} required tasks
+                    {progress.overallAvailable
+                      ? `Overall: ${progress.overallCompletedRequiredCount} of ${progress.overallRequiredCount} required tasks`
+                      : 'Overall: Aggregate pending sync'}
                   </span>
-                  <span className="font-mono font-bold text-navy-900">{progress.overallPercent}%</span>
+                  <span className="font-mono font-bold text-navy-900">
+                    {progress.overallAvailable ? `${progress.overallPercent}%` : 'Scoped'}
+                  </span>
                 </div>
                 <div className="h-2 w-full rounded-full bg-beige-200 overflow-hidden">
-                  <div className="h-full bg-navy-800" style={{ width: `${progress.overallPercent}%` }} />
+                  <div
+                    className="h-full bg-navy-800"
+                    style={{ width: `${progress.overallAvailable ? progress.overallPercent : 0}%` }}
+                  />
                 </div>
+                {progress.myWork.assignedCount > 0 && (
+                  <p className="text-[11px] font-medium text-emerald-800">
+                    My assigned work: {progress.myWork.completedCount} of {progress.myWork.assignedCount} approved ({progress.myWork.percent}%)
+                  </p>
+                )}
                 <div className="flex items-center justify-between text-[11px] text-slate-500">
                   <span className="inline-flex items-center gap-1">
                     <Users className="h-3 w-3" />
                     {project.participantMemberUids.length} members
                   </span>
-                  <span>Due {new Date(project.deadline).toLocaleDateString('en-IN')}</span>
+                  <span>Due {formatDisplayDate(project.deadline)}</span>
                 </div>
               </div>
             </Link>
@@ -367,7 +401,7 @@ export const ProjectsPage: React.FC = () => {
 
       {/* Create Project Wizard Modal */}
       {showCreateModal && (
-        <div className="fixed inset-0 z-50 flex items-center justify-center bg-navy-950/60 p-4">
+        <div className="fixed inset-0 z-50 flex items-start sm:items-center justify-center overflow-y-auto bg-navy-950/60 p-4 py-8">
           <form
             onSubmit={handleCreateSubmit}
             className="portal-card max-w-2xl w-full max-h-[90vh] overflow-y-auto p-6 sm:p-8 shadow-2xl space-y-4"

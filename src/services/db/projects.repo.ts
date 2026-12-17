@@ -10,7 +10,9 @@ import { getFirebaseClient } from '@/services/firebase/client';
 import { COLLECTIONS, toIsoString } from '@/services/db/collections';
 import type {
   CreditTransaction,
+  ProjectAggregateSummary,
   ProjectMilestone,
+  ProjectTeamAggregateProgress,
   ProjectTemplate,
   ProjectUpdate,
   SocietyProject,
@@ -18,11 +20,32 @@ import type {
 } from '@/types/domain';
 
 function mapProjectDoc(id: string, data: Record<string, unknown>): SocietyProject {
+  const rawSummary = data.progressSummary as Record<string, unknown> | undefined;
+  const progressSummary: ProjectAggregateSummary | undefined =
+    rawSummary && typeof rawSummary === 'object'
+      ? {
+          totalTasks: Number(rawSummary.totalTasks || 0),
+          requiredTasks: Number(rawSummary.requiredTasks || 0),
+          completedRequiredTasks: Number(rawSummary.completedRequiredTasks || 0),
+          blockedTasks: Number(rawSummary.blockedTasks || 0),
+          teamAggregates:
+            rawSummary.teamAggregates && typeof rawSummary.teamAggregates === 'object'
+              ? (rawSummary.teamAggregates as Record<string, ProjectTeamAggregateProgress>)
+              : {},
+          updatedAt: toIsoString(rawSummary.updatedAt),
+        }
+      : undefined;
+
   return {
     id,
     title: String(data.title || ''),
     description: String(data.description || ''),
     objectives: Array.isArray(data.objectives) ? (data.objectives as string[]) : [],
+    completedObjectiveIndices: Array.isArray(data.completedObjectiveIndices)
+      ? (data.completedObjectiveIndices as unknown[])
+          .map((n) => Number(n))
+          .filter((n) => Number.isInteger(n) && n >= 0)
+      : undefined,
     category: String(data.category || 'Operations'),
     status: (data.status as SocietyProject['status']) || 'draft',
     startDate: toIsoString(data.startDate),
@@ -33,6 +56,7 @@ function mapProjectDoc(id: string, data: Record<string, unknown>): SocietyProjec
     participantMemberUids: Array.isArray(data.participantMemberUids)
       ? (data.participantMemberUids as string[])
       : [],
+    progressSummary,
     linkedEventId: data.linkedEventId ? String(data.linkedEventId) : undefined,
     linkedPublicationId: data.linkedPublicationId ? String(data.linkedPublicationId) : undefined,
     templateId: data.templateId ? String(data.templateId) : undefined,
@@ -326,6 +350,7 @@ export interface ProjectTeamProgressSummary {
   blockedTasks: number;
   overdueTasks: number;
   percent: number;
+  isAggregateAvailable: boolean;
 }
 
 export interface ProjectMilestoneProgressSummary {
@@ -346,6 +371,15 @@ export interface ProjectMemberContributionSummary {
   creditsEarnedInProject: number;
 }
 
+export interface ProjectMyWorkProgress {
+  assignedCount: number;
+  requiredCount: number;
+  completedCount: number;
+  inReviewCount: number;
+  overdueCount: number;
+  percent: number;
+}
+
 export interface ProjectProgressReport {
   totalTasks: number;
   requiredTasks: SocietyTask[];
@@ -353,25 +387,93 @@ export interface ProjectProgressReport {
   optionalTasks: SocietyTask[];
   blockedTasks: SocietyTask[];
   overdueTasks: SocietyTask[];
+  overallAvailable: boolean;
+  overallSource: 'live_tasks' | 'project_aggregate' | 'unavailable_scoped';
+  overallTotalCount: number;
+  overallRequiredCount: number;
+  overallCompletedRequiredCount: number;
+  overallBlockedCount: number;
   overallPercent: number;
+  myWork: ProjectMyWorkProgress;
   teamProgress: ProjectTeamProgressSummary[];
   milestoneProgress: ProjectMilestoneProgressSummary[];
   memberContributions: ProjectMemberContributionSummary[];
+}
+
+export interface ComputeProjectProgressOptions {
+  canViewAllProjectTasks?: boolean;
+  viewerUid?: string;
+  nowMs?: number;
+}
+
+/**
+ * Builds non-sensitive integer aggregate counters stored on the project document so every
+ * authorized participant can inspect accurate project-wide and team-wise progress without
+ * reading private or unrelated team tasks.
+ */
+export function buildProjectAggregateSummary(
+  project: Pick<SocietyProject, 'teams'>,
+  projectTasks: SocietyTask[],
+  nowIso = new Date().toISOString(),
+): ProjectAggregateSummary {
+  const requiredTasks = projectTasks.filter((t) => t.isRequiredForCompletion !== false);
+  const completedRequiredTasks = requiredTasks.filter((t) => isTaskFullyApproved(t));
+  const blockedTasks = projectTasks.filter(
+    (t) => isTaskDependencyBlocked(t, projectTasks).blocked && !isTaskFullyApproved(t),
+  );
+
+  const teamAggregates: Record<string, ProjectTeamAggregateProgress> = {};
+  for (const team of project.teams) {
+    const tTasks = projectTasks.filter(
+      (t) => t.teamId === team.teamId || (!t.teamId && t.teamName === team.teamName),
+    );
+    const req = tTasks.filter((t) => t.isRequiredForCompletion !== false);
+    const done = req.filter((t) => isTaskFullyApproved(t));
+    const blk = tTasks.filter(
+      (t) => isTaskDependencyBlocked(t, projectTasks).blocked && !isTaskFullyApproved(t),
+    );
+    teamAggregates[team.teamId] = {
+      teamId: team.teamId,
+      totalTasks: tTasks.length,
+      requiredTasks: req.length,
+      completedRequiredTasks: done.length,
+      blockedTasks: blk.length,
+    };
+  }
+
+  return {
+    totalTasks: projectTasks.length,
+    requiredTasks: requiredTasks.length,
+    completedRequiredTasks: completedRequiredTasks.length,
+    blockedTasks: blockedTasks.length,
+    teamAggregates,
+    updatedAt: nowIso,
+  };
 }
 
 /**
  * Documented Progress Calculation Rule:
  * - Only required project tasks (`isRequiredForCompletion !== false`) count toward `overallPercent`.
  * - A required task is complete when EVERY assigned member's status reaches `'approved'` (or `taskCompleted === true`).
- * - Empty required-task projects default cleanly to 0%.
+ * - When the caller does not have project-wide task visibility (`canViewAllProjectTasks === false`),
+ *   overall project progress and team progress read strictly from the non-sensitive `project.progressSummary`
+ *   aggregate — never from an incomplete member subscription — while `myWork` reflects the caller's own assigned tasks.
  */
 export function computeProjectProgress(
   project: SocietyProject,
   projectTasks: SocietyTask[],
   milestones: ProjectMilestone[],
   projectCredits: CreditTransaction[] = [],
-  nowMs = Date.now(),
+  nowMsOrOptions: number | ComputeProjectProgressOptions = Date.now(),
 ): ProjectProgressReport {
+  const opts: ComputeProjectProgressOptions =
+    typeof nowMsOrOptions === 'number'
+      ? { nowMs: nowMsOrOptions, canViewAllProjectTasks: true }
+      : nowMsOrOptions;
+  const nowMs = opts.nowMs ?? Date.now();
+  const canViewAllProjectTasks = opts.canViewAllProjectTasks !== false;
+  const viewerUid = opts.viewerUid || '';
+
   const requiredTasks = projectTasks.filter((t) => t.isRequiredForCompletion !== false);
   const completedRequiredTasks = requiredTasks.filter((t) => isTaskFullyApproved(t));
   const optionalTasks = projectTasks.filter((t) => t.isRequiredForCompletion === false);
@@ -380,30 +482,132 @@ export function computeProjectProgress(
   );
   const overdueTasks = projectTasks.filter((t) => isTaskOverdueOverall(t, nowMs));
 
-  const overallPercent =
+  const livePercent =
     requiredTasks.length > 0
       ? Math.round((completedRequiredTasks.length / requiredTasks.length) * 100)
       : 0;
+
+  let overallAvailable = true;
+  let overallSource: ProjectProgressReport['overallSource'] = 'live_tasks';
+  let overallTotalCount = projectTasks.length;
+  let overallRequiredCount = requiredTasks.length;
+  let overallCompletedRequiredCount = completedRequiredTasks.length;
+  let overallBlockedCount = blockedTasks.length;
+  let overallPercent = livePercent;
+
+  if (!canViewAllProjectTasks) {
+    if (project.progressSummary) {
+      overallSource = 'project_aggregate';
+      overallAvailable = true;
+      overallTotalCount = project.progressSummary.totalTasks;
+      overallRequiredCount = project.progressSummary.requiredTasks;
+      overallCompletedRequiredCount = project.progressSummary.completedRequiredTasks;
+      overallBlockedCount = project.progressSummary.blockedTasks;
+      overallPercent =
+        overallRequiredCount > 0
+          ? Math.round((overallCompletedRequiredCount / overallRequiredCount) * 100)
+          : 0;
+    } else {
+      overallSource = 'unavailable_scoped';
+      overallAvailable = false;
+      overallTotalCount = 0;
+      overallRequiredCount = 0;
+      overallCompletedRequiredCount = 0;
+      overallBlockedCount = 0;
+      overallPercent = 0;
+    }
+  }
+
+  const myTasks = viewerUid
+    ? projectTasks.filter((t) => t.assignedTo.includes(viewerUid))
+    : [];
+  const myRequiredTasks = myTasks.filter((t) => t.isRequiredForCompletion !== false);
+  let myCompleted = 0;
+  let myInReview = 0;
+  let myOverdue = 0;
+  for (const t of myTasks) {
+    const st = viewerUid ? t.assigneeStates?.[viewerUid] : undefined;
+    const isDone = st?.status === 'approved' || t.taskCompleted === true;
+    if (isDone) {
+      myCompleted += 1;
+    } else {
+      if (st?.status === 'submitted' || st?.status === 'under_review') {
+        myInReview += 1;
+      }
+      const dl = new Date(t.deadline).getTime();
+      if (!Number.isNaN(dl) && nowMs > dl) {
+        myOverdue += 1;
+      }
+    }
+  }
+  const myWork: ProjectMyWorkProgress = {
+    assignedCount: myTasks.length,
+    requiredCount: myRequiredTasks.length,
+    completedCount: myCompleted,
+    inReviewCount: myInReview,
+    overdueCount: myOverdue,
+    percent: myTasks.length > 0 ? Math.round((myCompleted / myTasks.length) * 100) : 0,
+  };
 
   const teamProgress: ProjectTeamProgressSummary[] = project.teams.map((team) => {
     const tTasks = projectTasks.filter(
       (t) => t.teamId === team.teamId || (!t.teamId && t.teamName === team.teamName),
     );
-    const req = tTasks.filter((t) => t.isRequiredForCompletion !== false);
-    const done = req.filter((t) => isTaskFullyApproved(t));
-    const blk = tTasks.filter((t) => isTaskDependencyBlocked(t, projectTasks).blocked && !isTaskFullyApproved(t));
     const ovd = tTasks.filter((t) => isTaskOverdueOverall(t, nowMs));
+
+    if (canViewAllProjectTasks) {
+      const req = tTasks.filter((t) => t.isRequiredForCompletion !== false);
+      const done = req.filter((t) => isTaskFullyApproved(t));
+      const blk = tTasks.filter(
+        (t) => isTaskDependencyBlocked(t, projectTasks).blocked && !isTaskFullyApproved(t),
+      );
+      return {
+        teamId: team.teamId,
+        teamName: team.teamName,
+        leaderUid: team.leaderUid,
+        memberCount: team.memberUids.length,
+        totalTasks: tTasks.length,
+        requiredTasks: req.length,
+        completedRequiredTasks: done.length,
+        blockedTasks: blk.length,
+        overdueTasks: ovd.length,
+        percent: req.length > 0 ? Math.round((done.length / req.length) * 100) : 0,
+        isAggregateAvailable: true,
+      };
+    }
+
+    const teamAgg = project.progressSummary?.teamAggregates?.[team.teamId];
+    if (teamAgg) {
+      return {
+        teamId: team.teamId,
+        teamName: team.teamName,
+        leaderUid: team.leaderUid,
+        memberCount: team.memberUids.length,
+        totalTasks: teamAgg.totalTasks,
+        requiredTasks: teamAgg.requiredTasks,
+        completedRequiredTasks: teamAgg.completedRequiredTasks,
+        blockedTasks: teamAgg.blockedTasks,
+        overdueTasks: ovd.length,
+        percent:
+          teamAgg.requiredTasks > 0
+            ? Math.round((teamAgg.completedRequiredTasks / teamAgg.requiredTasks) * 100)
+            : 0,
+        isAggregateAvailable: true,
+      };
+    }
+
     return {
       teamId: team.teamId,
       teamName: team.teamName,
       leaderUid: team.leaderUid,
       memberCount: team.memberUids.length,
       totalTasks: tTasks.length,
-      requiredTasks: req.length,
-      completedRequiredTasks: done.length,
-      blockedTasks: blk.length,
+      requiredTasks: 0,
+      completedRequiredTasks: 0,
+      blockedTasks: 0,
       overdueTasks: ovd.length,
-      percent: req.length > 0 ? Math.round((done.length / req.length) * 100) : 0,
+      percent: 0,
+      isAggregateAvailable: false,
     };
   });
 
@@ -477,7 +681,14 @@ export function computeProjectProgress(
     optionalTasks,
     blockedTasks,
     overdueTasks,
+    overallAvailable,
+    overallSource,
+    overallTotalCount,
+    overallRequiredCount,
+    overallCompletedRequiredCount,
+    overallBlockedCount,
     overallPercent,
+    myWork,
     teamProgress,
     milestoneProgress,
     memberContributions,

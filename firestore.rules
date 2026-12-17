@@ -402,6 +402,60 @@ service cloud.firestore {
         && (!('sessionId' in pData) || sessionNotArchived(pData.sessionId));
     }
 
+    function roleCanReadTask(rData) {
+      return rData.status == 'active'
+        && ('permissions' in rData)
+        && (
+          (('tasks.manage' in rData.permissions) && rData.permissions['tasks.manage'] == true)
+          || (('submissions.review' in rData.permissions) && rData.permissions['submissions.review'] == true)
+          || (('projects.manage' in rData.permissions) && rData.permissions['projects.manage'] == true)
+        );
+    }
+
+    function memberCanReadTask(mData, tData) {
+      return mData.status == 'active'
+        && (
+          mData.role in ['super_admin', 'secretary']
+          || (
+            ('customRoleId' in mData)
+            && mData.customRoleId is string
+            && customRoleExists(mData.customRoleId)
+            && roleCanReadTask(customRoleData(mData.customRoleId))
+          )
+          || (
+            mData.role == 'member'
+            && (
+              (('assignedTo' in tData) && (request.auth.uid in tData.assignedTo))
+              || (('leaderUid' in tData) && tData.leaderUid == request.auth.uid)
+              || (('reviewerUids' in tData) && (request.auth.uid in tData.reviewerUids))
+              || (('projectCoordinatorUids' in tData) && (request.auth.uid in tData.projectCoordinatorUids))
+            )
+          )
+        );
+    }
+
+    function memberCanReadSubmission(mData, sData) {
+      return mData.status == 'active'
+        && (
+          mData.role in ['super_admin', 'secretary']
+          || (
+            ('customRoleId' in mData)
+            && mData.customRoleId is string
+            && customRoleExists(mData.customRoleId)
+            && roleCanReadTask(customRoleData(mData.customRoleId))
+          )
+          || (
+            mData.role == 'member'
+            && (
+              (('memberUid' in sData) && sData.memberUid == request.auth.uid)
+              || (('taskLeaderUid' in sData) && sData.taskLeaderUid == request.auth.uid)
+              || (('taskReviewerUids' in sData) && (request.auth.uid in sData.taskReviewerUids))
+              || (('projectCoordinatorUids' in sData) && (request.auth.uid in sData.projectCoordinatorUids))
+            )
+          )
+        );
+    }
+
     function isProjectCoordinatorData(pData) {
       return ('coordinatorUids' in pData) && (request.auth.uid in pData.coordinatorUids);
     }
@@ -413,6 +467,25 @@ service cloud.firestore {
     function isProjectParticipantData(pData) {
       return isProjectCoordinatorData(pData)
         || (('participantMemberUids' in pData) && (request.auth.uid in pData.participantMemberUids));
+    }
+
+    function validProjectProgressSummary(summary) {
+      return summary is map
+        && summary.keys().hasAll([
+          'totalTasks',
+          'requiredTasks',
+          'completedRequiredTasks',
+          'blockedTasks',
+          'teamAggregates',
+          'updatedAt'
+        ])
+        && summary.totalTasks is int && summary.totalTasks >= 0
+        && summary.requiredTasks is int && summary.requiredTasks >= 0
+        && summary.completedRequiredTasks is int && summary.completedRequiredTasks >= 0
+        && summary.completedRequiredTasks <= summary.requiredTasks
+        && summary.blockedTasks is int && summary.blockedTasks >= 0
+        && summary.teamAggregates is map
+        && summary.updatedAt is string;
     }
 
     function taskPrimaryPrerequisiteMet(tData) {
@@ -1533,14 +1606,9 @@ service cloud.firestore {
 
     // Tasks — permission-enforced creation, immutable workflow binding, archived-session protection
     match /tasks/{taskId} {
-      allow read: if hasAnyPerm2('tasks.manage', 'submissions.review')
-        || hasPermission('projects.manage')
-        || (isActiveMember() && (
-          request.auth.uid in resource.data.assignedTo
-          || isTaskLeader(resource.data)
-          || isTaskAssignedReviewer(resource.data)
-          || (('projectCoordinatorUids' in resource.data) && (request.auth.uid in resource.data.projectCoordinatorUids))
-        ));
+      allow read: if isSignedIn()
+        && memberDocExists(request.auth.uid)
+        && memberCanReadTask(memberDocData(request.auth.uid), resource.data);
 
       allow create: if (
         isSuperAdmin() || (
@@ -1601,14 +1669,9 @@ service cloud.firestore {
 
     // Task submissions — must belong to an active-session assigned task, satisfy workflow submission rules & move atomically with task/ledger
     match /task_submissions/{submissionId} {
-      allow read: if hasAnyPerm2('submissions.review', 'tasks.manage')
-        || hasPermission('projects.manage')
-        || (isActiveMember() && (
-          resource.data.memberUid == request.auth.uid
-          || (('taskLeaderUid' in resource.data) && resource.data.taskLeaderUid == request.auth.uid)
-          || (('taskReviewerUids' in resource.data) && (request.auth.uid in resource.data.taskReviewerUids))
-          || (('projectCoordinatorUids' in resource.data) && (request.auth.uid in resource.data.projectCoordinatorUids))
-        ));
+      allow read: if isSignedIn()
+        && memberDocExists(request.auth.uid)
+        && memberCanReadSubmission(memberDocData(request.auth.uid), resource.data);
 
       allow create: if isActiveMember()
         && request.resource.data.memberUid == request.auth.uid
@@ -1634,7 +1697,7 @@ service cloud.firestore {
     // Credit transactions — strictly append-only immutable ledger with permission, cap, submission & member total atomic consistency
     match /credit_transactions/{txId} {
       allow read: if hasAnyPerm2('credits.award', 'submissions.review')
-        || (isActiveMember() && resource.data.memberUid == request.auth.uid);
+        || (isActiveMember() && ('memberUid' in resource.data) && resource.data.memberUid is string && resource.data.memberUid == request.auth.uid);
       allow create: if isSignedIn()
         && memberDocExists(request.auth.uid)
         && canCreateCreditTx(memberDocData(request.auth.uid), txId, request.resource.data);
@@ -2232,6 +2295,11 @@ service cloud.firestore {
               'coordinatorUids', 'sessionId', 'sessionLabel', 'createdByUid', 'archivedAt', 'archivedByUid', 'finalApproval'
             ])
             && request.resource.data.status in ['draft', 'planned', 'active', 'on_hold', 'under_final_review']
+          ) || (
+            isActiveMember()
+            && hasAnyPerm2('tasks.manage', 'submissions.review')
+            && request.resource.data.diff(resource.data).affectedKeys().hasOnly(['progressSummary', 'updatedAt'])
+            && validProjectProgressSummary(request.resource.data.progressSummary)
           )
         );
 

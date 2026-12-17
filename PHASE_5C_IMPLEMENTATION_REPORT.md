@@ -145,3 +145,36 @@ All checks ran cleanly after the final source, rules, and test edit (only markdo
 
 - **Backward Compatibility:** Standalone tasks without `projectId`, pre-existing credit transactions, historical academic session archives, and legacy workflows remain untouched and queryable. Missing `projects` nav entries in pre-existing Firestore `config_published/sampriti` documents are dynamically filled by `hydratePublishedConfig()`.
 - **Production Rollback:** Zero production changes were deployed; production release remains unchanged at `dd386d7`. Local workspace rollback can return cleanly to `dd386d7` via Git without touching production Firebase, IAM, DNS, or `sampriti.live`.
+
+---
+
+## 8. Phase 5C.1 Workspace & Security Corrections (Post-Inspection Regression Fixes)
+
+### Priority 1 — Root Cause & Resolution of `[tasks]` Member Query Error
+- **Root Cause Found:** Standard members (`canReadAllTasks == false`) execute four scoped queries in `subscribeTasks` (`assignedTo`, `leaderUid`, `reviewerUids`, `projectCoordinatorUids`). In [firestore.rules](file:///d:/union/firestore.rules), the unguarded `request.auth.uid in resource.data.assignedTo` predicate threw `evaluation error ... Property assignedTo is undefined on object.` whenever Firestore's query analyzer evaluated `leaderUid`, `reviewerUids`, or `projectCoordinatorUids` queries (or legacy tasks without `assignedTo`). Additionally, adding `is list` or `.size() > 0` inside static `array-contains` read rules is rejected by Firestore's symbolic `QueryConstraints` analyzer.
+- **Fix Applied:** Unified `memberCanReadTask` and `memberCanReadSubmission` into single-lookup helpers (cutting caller `members/{uid}` lookups cleanly) with explicit `'field' in tData` / `'field' in sData` presence guards and clean `array-contains`-compatible list checks.
+- **Regression Coverage:** Added Test #18 in [tests/rules/firestore.rules.test.ts](file:///d:/union/tests/rules/firestore.rules.test.ts) reproducing all four `subscribeTasks` member queries, all four `subscribeTaskSubmissions` member queries, legacy task docs missing `assignedTo`, `projects` `participantMemberUids` queries, and `progressSummary` integrity rules.
+
+### Priority 2 — Consistent Project Progress Metrics Without Task Leakage
+- **Root Cause Found:** Scoped members receive only assigned/led tasks in `tasks` (`2/5` tasks on **Winter Edition Newsletter 2026**), yet `computeProjectProgress` computed `Overall Progress` directly from that partial array (`50%` = `1/2`), whereas coordinators/Super Admin saw `20%` (`1/5`).
+- **Fix Applied:** Added non-sensitive `progressSummary` aggregates (`ProjectAggregateSummary`) on `projects/{projectId}`, synchronized via [stage5cProjectsApi.ts](file:///d:/union/src/services/functions/stage5cProjectsApi.ts), [sparkFallback.ts](file:///d:/union/src/services/functions/sparkFallback.ts), and [seed-emulator-demo.mjs](file:///d:/union/scripts/seed-emulator-demo.mjs), and enforced via `validProjectProgressSummary` in [firestore.rules](file:///d:/union/firestore.rules). Updated [projects.repo.ts](file:///d:/union/src/services/db/projects.repo.ts), [ProjectsPage.tsx](file:///d:/union/src/pages/ProjectsPage.tsx), [ProjectWorkspacePage.tsx](file:///d:/union/src/pages/ProjectWorkspacePage.tsx), and [ProjectWorkspaceTabs.tsx](file:///d:/union/src/components/projects/ProjectWorkspaceTabs.tsx) to separate:
+  1. **Overall Project Progress** (read from authorized project-wide tasks or `project.progressSummary`; explicitly marked `"Scoped View"` rather than fabricating `%` if an aggregate is missing).
+  2. **My Assigned Work** (strictly the signed-in caller's assigned tasks).
+  3. **Team-Wise Progress** (live team sums for coordinators/staff or `teamAggregates` for scoped members).
+
+### Priority 3 — Workspace Usability, Formatting, Contrasts & Friendly Errors
+- **Sticky Header & Modal Spacing:** Added `html { scroll-padding-top: 6.5rem; }` in [index.css](file:///d:/union/src/index.css), `scroll-mt-28` on workspace headings, top scroll reset on project switches, and scrollable modal containers (`items-start sm:items-center overflow-y-auto py-8`) across [ProjectsPage.tsx](file:///d:/union/src/pages/ProjectsPage.tsx) and [ProjectWorkspacePage.tsx](file:///d:/union/src/pages/ProjectWorkspacePage.tsx).
+- **Responsive Tab Navigation:** Added a mobile workspace selector dropdown (`md:hidden`) paired with a wrapping accessible tab bar (`hidden md:flex flex-wrap`) in [ProjectWorkspacePage.tsx](file:///d:/union/src/pages/ProjectWorkspacePage.tsx).
+- **Plain Language & `DD MMM YYYY` Dates:** Created [dateFormat.ts](file:///d:/union/src/utils/dateFormat.ts) (`DD MMM YYYY` / `DD MMM YYYY, HH:MM AM/PM`) and replaced technical formula/schema tokens (`isRequiredForCompletion !== false`, `workflow_versions`) across [ProjectWorkspaceTabs.tsx](file:///d:/union/src/components/projects/ProjectWorkspaceTabs.tsx) and [ProjectsPage.tsx](file:///d:/union/src/pages/ProjectsPage.tsx).
+- **Objectives Distinction:** Added `completedObjectiveIndices` on `SocietyProject` and interactive **Completed** vs **In Progress** objective states in `ProjectOverviewTab`.
+- **Sidebar Profile Visibility:** Added `variant="sidebar"` contrast pills in [Badges.tsx](file:///d:/union/src/components/ui/Badges.tsx) and brightened Designation/Authority typography in [PortalShell.tsx](file:///d:/union/src/components/layout/PortalShell.tsx).
+- **Friendly Error Banners & Retry Controls:** Created [errorMessages.ts](file:///d:/union/src/utils/errorMessages.ts) and added `retrySync()` + structured `dataErrorDetails` in [PortalDataContext.tsx](file:///d:/union/src/contexts/PortalDataContext.tsx), [PortalShell.tsx](file:///d:/union/src/components/layout/PortalShell.tsx), [ProjectsPage.tsx](file:///d:/union/src/pages/ProjectsPage.tsx), and [ProjectWorkspacePage.tsx](file:///d:/union/src/pages/ProjectWorkspacePage.tsx), retaining `console.error('[SAMPRITI Developer Log]', ...)` diagnostics and collapsible technical details.
+
+### Updated Phase 5C.1 Verification Results
+- `npm run typecheck`: **Passed** (0 errors)
+- `npm run test:unit`: **43/43 passed** (`businessLogic.test.ts`: 33, `stage26Continuity.test.ts`: 6, `authSync.test.ts`: 4)
+- `npm --prefix functions run build`: **Passed** (0 errors)
+- `npm run build`: **Passed** (`2135` modules transformed)
+- `firebase emulators:exec --only firestore,storage --project demo-sampriti-rules-test "npm run test:rules"`: **38/38 passed** (28 Firestore + 10 Storage)
+- **Live Emulator Multi-Account Check (`demo-sampriti-local-test`):** Verified via Firebase Client SDK across `demo_member_1`, `demo_reviewer_1`, `demo_secretary_1`, and `demo_super_admin_1`: all 4 see `Overall 1/5 (20%)` consistently with zero `tasks` query errors, while `demo_member_1` simultaneously sees `My Assigned 1/2 (50%)`. *(Interactive Chrome DevTools browser verification was blocked because Chrome remote debugging / `DevToolsActivePort` was not active in the host Chrome profile.)*
+

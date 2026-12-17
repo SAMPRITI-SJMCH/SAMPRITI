@@ -35,6 +35,8 @@ import {
 } from '@/components/projects/ProjectWorkspaceTabs';
 import { PriorityBadge, TaskStatusBadge } from '@/components/ui/Badges';
 import { ConfirmActionModal } from '@/components/admin/ConfirmActionModal';
+import { formatDisplayDateTime } from '@/utils/dateFormat';
+import { formatFriendlyError, type FormattedErrorDetail } from '@/utils/errorMessages';
 import type {
   ProjectLifecycleStatus,
   ProjectMilestone,
@@ -91,6 +93,9 @@ export const ProjectWorkspacePage: React.FC = () => {
 
   const canManageProjects = hasPermission('projects.manage');
   const canReviewGlobal = hasPermission('submissions.review');
+  const canViewAllProjectTasks = Boolean(
+    canManageProjects || hasPermission('tasks.manage') || project?.coordinatorUids.includes(uid),
+  );
   const isCoordinator = Boolean(project?.coordinatorUids.includes(uid));
   const isAnyTeamLeader = Boolean(project?.leaderUids.includes(uid));
   const canCoordinate = canManageProjects || isCoordinator;
@@ -151,8 +156,12 @@ export const ProjectWorkspacePage: React.FC = () => {
   const [templateName, setTemplateName] = useState('');
 
   const [busy, setBusy] = useState(false);
-  const [error, setError] = useState<string | null>(null);
+  const [error, setError] = useState<FormattedErrorDetail | null>(null);
   const [notice, setNotice] = useState<string | null>(null);
+
+  useEffect(() => {
+    window.scrollTo({ top: 0, behavior: 'auto' });
+  }, [projectId]);
 
   useEffect(() => {
     if (!projectId) return;
@@ -187,8 +196,11 @@ export const ProjectWorkspacePage: React.FC = () => {
 
   const report = useMemo(() => {
     if (!project) return null;
-    return computeProjectProgress(project, projectTasks, milestones, projectCredits);
-  }, [project, projectTasks, milestones, projectCredits]);
+    return computeProjectProgress(project, projectTasks, milestones, projectCredits, {
+      canViewAllProjectTasks,
+      viewerUid: uid,
+    });
+  }, [project, projectTasks, milestones, projectCredits, canViewAllProjectTasks, uid]);
 
   const filteredTasks = useMemo(() => {
     const priorityRank: Record<TaskPriority, number> = { urgent: 0, high: 1, medium: 2, low: 3 };
@@ -286,7 +298,7 @@ export const ProjectWorkspacePage: React.FC = () => {
       setShowAddTaskModal(false);
       setNotice('Task linked to project successfully.');
     } catch (err) {
-      setError(err instanceof Error ? err.message : 'Unable to create task.');
+      setError(formatFriendlyError(err, 'Unable to create project task.', 'ProjectWorkspace.addTask'));
     } finally {
       setBusy(false);
     }
@@ -309,7 +321,7 @@ export const ProjectWorkspacePage: React.FC = () => {
       });
       setNotice(`Task "${task.title}" moved cleanly to ${targetStatus.replace('_', ' ')}.`);
     } catch (err) {
-      setError(err instanceof Error ? err.message : 'Unable to move task.');
+      setError(formatFriendlyError(err, 'Unable to update task stage.', 'ProjectWorkspace.kanbanMove'));
     } finally {
       setBusy(false);
     }
@@ -333,7 +345,7 @@ export const ProjectWorkspacePage: React.FC = () => {
       setSubLinks('');
       setNotice('Deliverable submitted for workflow review.');
     } catch (err) {
-      setError(err instanceof Error ? err.message : 'Submission failed.');
+      setError(formatFriendlyError(err, 'Deliverable submission could not be saved.', 'ProjectWorkspace.submit'));
     } finally {
       setBusy(false);
     }
@@ -355,7 +367,7 @@ export const ProjectWorkspacePage: React.FC = () => {
       setReviewNotes('');
       setNotice(`Submission marked ${decision.replace('_', ' ')}.`);
     } catch (err) {
-      setError(err instanceof Error ? err.message : 'Review update failed.');
+      setError(formatFriendlyError(err, 'Unable to save review decision.', 'ProjectWorkspace.review'));
     } finally {
       setBusy(false);
     }
@@ -363,14 +375,14 @@ export const ProjectWorkspacePage: React.FC = () => {
 
   return (
     <div className="space-y-6">
-      <div className="flex flex-col lg:flex-row lg:items-center lg:justify-between gap-4">
+      <div className="flex flex-col lg:flex-row lg:items-center lg:justify-between gap-4 pt-1">
         <div className="space-y-1">
           <Link to="/projects" className="inline-flex items-center gap-1.5 text-xs font-semibold text-navy-700 hover:underline">
             <ArrowLeft className="h-3.5 w-3.5" />
             All Projects
           </Link>
           <div className="flex flex-wrap items-center gap-2.5">
-            <h1 className="font-serif text-3xl font-bold text-navy-900">{project.title}</h1>
+            <h1 className="scroll-mt-28 font-serif text-3xl font-bold text-navy-900">{project.title}</h1>
             <ProjectStatusBadge status={project.status} />
             <span className="rounded-full bg-beige-200 px-2.5 py-0.5 text-xs font-semibold text-navy-900">
               {project.category}
@@ -403,22 +415,58 @@ export const ProjectWorkspacePage: React.FC = () => {
         </div>
       )}
       {error && (
-        <div className="rounded-xl border border-rose-200 bg-rose-50 p-3 text-xs text-rose-800">
-          {error}
+        <div className="rounded-xl border border-rose-200 bg-rose-50 p-3.5 text-xs text-rose-900 flex flex-wrap items-start justify-between gap-3">
+          <div className="space-y-1 min-w-0">
+            <p className="font-semibold">{error.friendlyMessage}</p>
+            <details className="text-[11px] text-rose-700">
+              <summary className="cursor-pointer font-medium hover:underline">Developer details</summary>
+              <p className="mt-1 font-mono break-all">{error.technicalDetails}</p>
+            </details>
+          </div>
+          <button
+            type="button"
+            onClick={() => setError(null)}
+            className="btn-secondary py-1 px-2.5 text-xs shrink-0"
+          >
+            Dismiss
+          </button>
         </div>
       )}
 
       {/* 9-Tab Responsive Navigation Bar */}
-      <div className="flex overflow-x-auto gap-1.5 pb-1 border-b border-beige-200">
+      <div className="md:hidden">
+        <label className="block text-[11px] font-bold uppercase tracking-wider text-slate-500 mb-1">
+          Project Workspace Section
+        </label>
+        <select
+          aria-label="Switch project workspace section"
+          value={activeTab}
+          onChange={(e) => setActiveTab(e.target.value as WorkspaceTab)}
+          className="input-field text-xs font-semibold"
+        >
+          {tabs.map((t) => (
+            <option key={t.id} value={t.id}>
+              {t.label}
+            </option>
+          ))}
+        </select>
+      </div>
+      <div
+        role="tablist"
+        aria-label="Project workspace sections"
+        className="hidden md:flex flex-wrap gap-1.5 pb-2 border-b border-beige-200"
+      >
         {tabs.map((t) => (
           <button
             key={t.id}
             type="button"
+            role="tab"
+            aria-selected={activeTab === t.id}
             onClick={() => setActiveTab(t.id)}
-            className={`shrink-0 rounded-t-xl px-3.5 py-2 text-xs font-semibold transition ${
+            className={`rounded-xl px-3.5 py-2 text-xs font-semibold transition ${
               activeTab === t.id
-                ? 'bg-navy-900 text-white'
-                : 'bg-white border border-b-0 border-beige-200 text-navy-800 hover:bg-beige-100'
+                ? 'bg-navy-900 text-white shadow-sm'
+                : 'bg-white border border-beige-200 text-navy-800 hover:bg-beige-100'
             }`}
           >
             {t.label}
@@ -433,6 +481,24 @@ export const ProjectWorkspacePage: React.FC = () => {
           milestones={milestones}
           updates={updates}
           members={members}
+          canCoordinate={canCoordinate}
+          busy={busy}
+          onToggleObjective={async (objectiveIndex) => {
+            setBusy(true);
+            setError(null);
+            try {
+              await backendApi.toggleProjectObjective({
+                projectId: project.id,
+                objectiveIndex,
+              });
+            } catch (err) {
+              setError(
+                formatFriendlyError(err, 'Unable to update objective status.', 'ProjectWorkspace.objective'),
+              );
+            } finally {
+              setBusy(false);
+            }
+          }}
           onSwitchTab={(tab) => setActiveTab(tab as WorkspaceTab)}
         />
       )}
@@ -638,7 +704,7 @@ export const ProjectWorkspacePage: React.FC = () => {
               });
               setNotice(`Milestone "${m.title}" marked ${nextStatus.replace('_', ' ')}.`);
             } catch (err) {
-              setError(err instanceof Error ? err.message : 'Unable to update milestone.');
+              setError(formatFriendlyError(err, 'Unable to update milestone.', 'ProjectWorkspace.milestone'));
             } finally {
               setBusy(false);
             }
@@ -669,7 +735,7 @@ export const ProjectWorkspacePage: React.FC = () => {
                       </span>
                     )}
                     <span className="text-xs text-slate-500">
-                      {new Date(sub.submittedAt).toLocaleString('en-IN')}
+                      {formatDisplayDateTime(sub.submittedAt)}
                     </span>
                   </div>
                   <h3 className="font-serif text-lg font-bold text-navy-900">{sub.taskTitle}</h3>
@@ -727,7 +793,7 @@ export const ProjectWorkspacePage: React.FC = () => {
               });
               setNotice('Posted to project discussion stream.');
             } catch (err) {
-              setError(err instanceof Error ? err.message : 'Unable to post update.');
+              setError(formatFriendlyError(err, 'Unable to post discussion update.', 'ProjectWorkspace.update'));
             } finally {
               setBusy(false);
             }
@@ -767,7 +833,7 @@ export const ProjectWorkspacePage: React.FC = () => {
                 });
                 setNotice('Project details & lifecycle status updated.');
               } catch (err) {
-                setError(err instanceof Error ? err.message : 'Unable to update project.');
+                setError(formatFriendlyError(err, 'Unable to save project settings.', 'ProjectWorkspace.settings'));
               } finally {
                 setBusy(false);
               }
@@ -836,7 +902,7 @@ export const ProjectWorkspacePage: React.FC = () => {
                   Final Completion Approval &amp; Archival
                 </h2>
                 <p className="text-xs text-slate-600">
-                  Requires 100% completion of required project tasks ({report.overallPercent}% currently approved).
+                  Final sign-off requires all required project tasks to be approved ({report.overallCompletedRequiredCount} of {report.overallRequiredCount} completed, {report.overallPercent}%).
                 </p>
                 {project.status !== 'completed' && (
                   <div className="space-y-2">
@@ -860,7 +926,7 @@ export const ProjectWorkspacePage: React.FC = () => {
                           });
                           setNotice('Project final completion approved cleanly.');
                         } catch (err) {
-                          setError(err instanceof Error ? err.message : 'Approval blocked.');
+                          setError(formatFriendlyError(err, 'Project completion approval could not be recorded.', 'ProjectWorkspace.approve'));
                         } finally {
                           setBusy(false);
                         }
@@ -942,7 +1008,7 @@ export const ProjectWorkspacePage: React.FC = () => {
                         });
                         setNotice(`Saved reusable project template "${templateName}".`);
                       } catch (err) {
-                        setError(err instanceof Error ? err.message : 'Unable to save template.');
+                        setError(formatFriendlyError(err, 'Unable to save reusable template.', 'ProjectWorkspace.saveTemplate'));
                       } finally {
                         setBusy(false);
                       }
@@ -960,7 +1026,7 @@ export const ProjectWorkspacePage: React.FC = () => {
 
       {/* Add Task Modal */}
       {showAddTaskModal && (
-        <div className="fixed inset-0 z-50 flex items-center justify-center bg-navy-950/60 p-4">
+        <div className="fixed inset-0 z-50 flex items-start sm:items-center justify-center overflow-y-auto bg-navy-950/60 p-4 py-8">
           <form
             onSubmit={handleAddTask}
             className="portal-card max-w-xl w-full max-h-[90vh] overflow-y-auto p-6 space-y-4 shadow-2xl"
@@ -1081,7 +1147,7 @@ export const ProjectWorkspacePage: React.FC = () => {
 
       {/* Milestone Modal */}
       {showMilestoneModal && (
-        <div className="fixed inset-0 z-50 flex items-center justify-center bg-navy-950/60 p-4">
+        <div className="fixed inset-0 z-50 flex items-start sm:items-center justify-center overflow-y-auto bg-navy-950/60 p-4 py-8">
           <form
             onSubmit={async (e) => {
               e.preventDefault();
@@ -1101,12 +1167,12 @@ export const ProjectWorkspacePage: React.FC = () => {
                 setShowMilestoneModal(false);
                 setNotice('Milestone added.');
               } catch (err) {
-                setError(err instanceof Error ? err.message : 'Unable to save milestone.');
+                setError(formatFriendlyError(err, 'Unable to save milestone.', 'ProjectWorkspace.addMilestone'));
               } finally {
                 setBusy(false);
               }
             }}
-            className="portal-card max-w-md w-full p-6 space-y-4 shadow-2xl"
+            className="portal-card max-w-md w-full max-h-[90vh] overflow-y-auto p-6 space-y-4 shadow-2xl"
           >
             <h2 className="font-serif text-xl font-bold text-navy-900">Add Project Milestone</h2>
             <input required placeholder="Milestone title" value={msTitle} onChange={(e) => setMsTitle(e.target.value)} className="input-field text-xs" />
@@ -1144,8 +1210,8 @@ export const ProjectWorkspacePage: React.FC = () => {
 
       {/* Deliverable Submission Modal */}
       {submitTaskTarget && (
-        <div className="fixed inset-0 z-50 flex items-center justify-center bg-navy-950/60 p-4">
-          <form onSubmit={handleSubmitDeliverable} className="portal-card max-w-lg w-full p-6 space-y-4 shadow-2xl">
+        <div className="fixed inset-0 z-50 flex items-start sm:items-center justify-center overflow-y-auto bg-navy-950/60 p-4 py-8">
+          <form onSubmit={handleSubmitDeliverable} className="portal-card max-w-lg w-full max-h-[90vh] overflow-y-auto p-6 space-y-4 shadow-2xl">
             <h2 className="font-serif text-xl font-bold text-navy-900">Submit Deliverable: {submitTaskTarget.title}</h2>
             <textarea
               required
@@ -1179,8 +1245,8 @@ export const ProjectWorkspacePage: React.FC = () => {
 
       {/* Review Submission Modal */}
       {reviewTarget && (
-        <div className="fixed inset-0 z-50 flex items-center justify-center bg-navy-950/60 p-4">
-          <div className="portal-card max-w-lg w-full p-6 space-y-4 shadow-2xl">
+        <div className="fixed inset-0 z-50 flex items-start sm:items-center justify-center overflow-y-auto bg-navy-950/60 p-4 py-8">
+          <div className="portal-card max-w-lg w-full max-h-[90vh] overflow-y-auto p-6 space-y-4 shadow-2xl">
             <h2 className="font-serif text-xl font-bold text-navy-900">Review: {reviewTarget.taskTitle}</h2>
             <p className="text-xs text-slate-600">By {reviewTarget.memberName}</p>
             <p className="rounded-xl bg-beige-50 border border-beige-200 p-3 text-xs text-navy-900">{reviewTarget.summary}</p>
@@ -1204,7 +1270,7 @@ export const ProjectWorkspacePage: React.FC = () => {
 
       {/* Clean Duplicate Modal */}
       {showDuplicateModal && (
-        <div className="fixed inset-0 z-50 flex items-center justify-center bg-navy-950/60 p-4">
+        <div className="fixed inset-0 z-50 flex items-start sm:items-center justify-center overflow-y-auto bg-navy-950/60 p-4 py-8">
           <form
             onSubmit={async (e) => {
               e.preventDefault();
@@ -1221,12 +1287,12 @@ export const ProjectWorkspacePage: React.FC = () => {
                 setShowDuplicateModal(false);
                 navigate(`/projects/${res.projectId}`);
               } catch (err) {
-                setError(err instanceof Error ? err.message : 'Unable to duplicate project.');
+                setError(formatFriendlyError(err, 'Unable to duplicate project.', 'ProjectWorkspace.duplicate'));
               } finally {
                 setBusy(false);
               }
             }}
-            className="portal-card max-w-md w-full p-6 space-y-4 shadow-2xl"
+            className="portal-card max-w-md w-full max-h-[90vh] overflow-y-auto p-6 space-y-4 shadow-2xl"
           >
             <h2 className="font-serif text-xl font-bold text-navy-900">Duplicate Project (Clean Copy)</h2>
             <p className="text-xs text-slate-600">
@@ -1264,7 +1330,7 @@ export const ProjectWorkspacePage: React.FC = () => {
             setShowArchiveConfirm(false);
             setNotice('Project archived read-only.');
           } catch (err) {
-            setError(err instanceof Error ? err.message : 'Unable to archive.');
+            setError(formatFriendlyError(err, 'Unable to archive project.', 'ProjectWorkspace.archive'));
           } finally {
             setBusy(false);
           }

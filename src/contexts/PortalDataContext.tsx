@@ -1,6 +1,7 @@
-import React, { createContext, useContext, useEffect, useMemo, useState } from 'react';
+import React, { createContext, useCallback, useContext, useEffect, useMemo, useState } from 'react';
 import { useAuth } from '@/contexts/AuthContext';
 import { useConfiguration } from '@/contexts/ConfigurationContext';
+import { formatFriendlySyncError } from '@/utils/errorMessages';
 import {
   subscribeAllMembers,
   subscribeEnrollmentRequests,
@@ -172,6 +173,8 @@ interface PortalDataContextValue {
   institutionalAssets: InstitutionalAssetRecord[];
   exportManifests: InstitutionalExportManifest[];
   dataErrors: string[];
+  dataErrorDetails: Array<{ source: string; friendlyMessage: string; technicalDetails: string }>;
+  retrySync: () => void;
 }
 
 const PortalDataContext = createContext<PortalDataContextValue | null>(null);
@@ -230,6 +233,31 @@ export const PortalDataProvider: React.FC<{ children: React.ReactNode }> = ({ ch
   const [institutionalAssets, setInstitutionalAssets] = useState<InstitutionalAssetRecord[]>([]);
   const [exportManifests, setExportManifests] = useState<InstitutionalExportManifest[]>([]);
   const [dataErrors, setDataErrors] = useState<string[]>([]);
+  const [dataErrorDetails, setDataErrorDetails] = useState<
+    Array<{ source: string; friendlyMessage: string; technicalDetails: string }>
+  >([]);
+  const [syncGeneration, setSyncGeneration] = useState(0);
+
+  const retrySync = useCallback(() => {
+    setDataErrors([]);
+    setDataErrorDetails([]);
+    setSyncGeneration((prev) => prev + 1);
+  }, []);
+
+  const pushError = useCallback(
+    (source: string) => (err: Error) => {
+      const formatted = formatFriendlySyncError(source, err);
+      setDataErrors((prev) =>
+        prev.includes(formatted.friendlyMessage) ? prev : [...prev, formatted.friendlyMessage],
+      );
+      setDataErrorDetails((prev) =>
+        prev.some((d) => d.technicalDetails === formatted.technicalDetails)
+          ? prev
+          : [...prev, formatted],
+      );
+    },
+    [],
+  );
 
   useEffect(() => {
     if (gateState !== 'authenticated' || !identity) {
@@ -247,15 +275,13 @@ export const PortalDataProvider: React.FC<{ children: React.ReactNode }> = ({ ch
       setAnnouncements([]);
       setNotifications([]);
       setAuditLogs([]);
+      setDataErrors([]);
+      setDataErrorDetails([]);
       return;
     }
 
     setDataErrors([]);
-
-    const pushError = (source: string) => (err: Error) => {
-      const msg = `[${source}] ${err.message}`;
-      setDataErrors((prev) => (prev.includes(msg) ? prev : [...prev, msg]));
-    };
+    setDataErrorDetails([]);
 
     const unsubs: Array<() => void> = [];
 
@@ -300,7 +326,7 @@ export const PortalDataProvider: React.FC<{ children: React.ReactNode }> = ({ ch
     return () => {
       unsubs.forEach((u) => u());
     };
-  }, [gateState, identity, effectiveRole]);
+  }, [gateState, identity, effectiveRole, syncGeneration, pushError]);
 
   const myPermissions = useMemo(
     () =>
@@ -369,14 +395,9 @@ export const PortalDataProvider: React.FC<{ children: React.ReactNode }> = ({ ch
       return;
     }
 
-    const pushError = (source: string) => (err: Error) => {
-      const msg = `[${source}] ${err.message}`;
-      setDataErrors((prev) => (prev.includes(msg) ? prev : [...prev, msg]));
-    };
-
     const unsubs: Array<() => void> = [];
     unsubs.push(subscribeTasks(canReadAllTasks, identity.uid, setTasks, pushError('tasks')));
-    unsubs.push(subscribeProjects(canReadAllProjects, identity.uid, setProjects, () => setProjects([])));
+    unsubs.push(subscribeProjects(canReadAllProjects, identity.uid, setProjects, pushError('projects')));
     unsubs.push(subscribeProjectTemplates(canManageProjects, setProjectTemplates, () => setProjectTemplates([])));
     unsubs.push(
       subscribeTaskSubmissions(canReadAllSubmissions, identity.uid, setSubmissions, pushError('task_submissions')),
@@ -496,6 +517,8 @@ export const PortalDataProvider: React.FC<{ children: React.ReactNode }> = ({ ch
     canReadBackups,
     canReadRecovery,
     canReadAssets,
+    syncGeneration,
+    pushError,
   ]);
 
   const activeSession = useMemo(
@@ -636,6 +659,8 @@ export const PortalDataProvider: React.FC<{ children: React.ReactNode }> = ({ ch
         institutionalAssets,
         exportManifests,
         dataErrors,
+        dataErrorDetails,
+        retrySync,
       }}
     >
       {children}

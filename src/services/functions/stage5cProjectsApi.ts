@@ -15,6 +15,7 @@ import {
 } from '@/config/defaultProjectTemplates';
 import { getInitialStage } from '@/config/defaultWorkflows';
 import {
+  buildProjectAggregateSummary,
   computeProjectProgress,
   validateTaskDependencies,
 } from '@/services/db/projects.repo';
@@ -59,7 +60,72 @@ function deriveProjectParticipantLists(
   return { leaderUids, participantMemberUids };
 }
 
+export async function syncProjectProgressSummary(projectId: string): Promise<void> {
+  const cleanId = projectId.trim();
+  if (!cleanId) return;
+  const { db } = getFirebaseClient();
+  const projRef = doc(db, COLLECTIONS.PROJECTS, cleanId);
+  const [projSnap, tasksSnap] = await Promise.all([
+    getDoc(projRef),
+    getDocs(query(collection(db, COLLECTIONS.TASKS), where('projectId', '==', cleanId))),
+  ]);
+  if (!projSnap.exists()) return;
+  const projData = projSnap.data() as SocietyProject;
+  if (projData.status === 'archived') return;
+
+  const projectTasks = tasksSnap.docs.map((d) => ({
+    id: d.id,
+    ...(d.data() as Omit<SocietyTask, 'id'>),
+  }));
+  const now = new Date().toISOString();
+  const progressSummary = buildProjectAggregateSummary(projData, projectTasks, now);
+  await updateDoc(projRef, {
+    progressSummary,
+    updatedAt: now,
+  });
+}
+
 export const stage5cProjectsApi = {
+  syncProjectProgressSummary,
+
+  async toggleProjectObjective(payload: { projectId: string; objectiveIndex: number }) {
+    const user = getCallerIdentity();
+    const { db } = getFirebaseClient();
+    const [callerCtx, pSnap] = await Promise.all([
+      getCallerAuthContextSpark(user.uid),
+      getDoc(doc(db, COLLECTIONS.PROJECTS, payload.projectId)),
+    ]);
+    if (!pSnap.exists()) throw new Error('Project not found.');
+    const pData = pSnap.data() as SocietyProject;
+    if (pData.status === 'archived') {
+      throw new Error('Archived projects cannot be modified.');
+    }
+    const isCoord = Array.isArray(pData.coordinatorUids) && pData.coordinatorUids.includes(user.uid);
+    if (!callerCtx.permissions['projects.manage'] && !isCoord) {
+      throw new Error('Only Project Coordinators or authorized managers can update objectives.');
+    }
+    if (
+      !Number.isInteger(payload.objectiveIndex) ||
+      payload.objectiveIndex < 0 ||
+      payload.objectiveIndex >= (pData.objectives?.length || 0)
+    ) {
+      throw new Error('Invalid project objective selected.');
+    }
+    const current = new Set<number>(
+      Array.isArray(pData.completedObjectiveIndices) ? pData.completedObjectiveIndices : [],
+    );
+    if (current.has(payload.objectiveIndex)) {
+      current.delete(payload.objectiveIndex);
+    } else {
+      current.add(payload.objectiveIndex);
+    }
+    const next = Array.from(current).sort((a, b) => a - b);
+    await updateDoc(doc(db, COLLECTIONS.PROJECTS, payload.projectId), {
+      completedObjectiveIndices: next,
+      updatedAt: new Date().toISOString(),
+    });
+    return { completedObjectiveIndices: next };
+  },
   async initializeDefaultProjectTemplates() {
     const user = getCallerIdentity();
     const { db } = getFirebaseClient();
@@ -196,6 +262,7 @@ export const stage5cProjectsApi = {
         title: payload.title.trim(),
         description: payload.description.trim(),
         objectives: payload.objectives.map((o) => o.trim()).filter(Boolean),
+        completedObjectiveIndices: [],
         category: payload.category.trim() || 'Operations',
         status: payload.status || 'draft',
         startDate: new Date(payload.startDate).toISOString(),
@@ -204,6 +271,7 @@ export const stage5cProjectsApi = {
         teams: cleanTeams,
         leaderUids,
         participantMemberUids,
+        progressSummary: buildProjectAggregateSummary({ teams: cleanTeams }, [], now),
         ...(payload.linkedEventId ? { linkedEventId: payload.linkedEventId } : {}),
         ...(payload.linkedPublicationId ? { linkedPublicationId: payload.linkedPublicationId } : {}),
         ...(activeCtx.sessionId ? { sessionId: activeCtx.sessionId } : {}),
@@ -236,6 +304,9 @@ export const stage5cProjectsApi = {
       batch.update(ref, updateFields);
     }
     await batch.commit();
+    if (existingData) {
+      await syncProjectProgressSummary(ref.id).catch(() => {});
+    }
 
     await writeAudit({
       actorUid: user.uid,
@@ -309,29 +380,6 @@ export const stage5cProjectsApi = {
     const { leaderUids, participantMemberUids } = deriveProjectParticipantLists(coordinatorUids, teams);
 
     const batch = writeBatch(db);
-    batch.set(projectRef, {
-      id: projectRef.id,
-      title: payload.title.trim(),
-      description: (payload.description || tpl.description).trim(),
-      objectives: tpl.objectives,
-      category: tpl.category,
-      status: 'active' as ProjectLifecycleStatus,
-      startDate: new Date(startMs).toISOString(),
-      deadline: new Date(payload.deadline).toISOString(),
-      coordinatorUids,
-      teams,
-      leaderUids,
-      participantMemberUids,
-      templateId: tpl.id,
-      ...(activeCtx.sessionId ? { sessionId: activeCtx.sessionId } : {}),
-      ...(activeCtx.sessionLabel ? { sessionLabel: activeCtx.sessionLabel } : {}),
-      ...(activeCtx.configVersionId ? { configVersionId: activeCtx.configVersionId } : {}),
-      ...(activeCtx.configVersionNumber ? { configVersionNumber: activeCtx.configVersionNumber } : {}),
-      createdByUid: user.uid,
-      createdAt: now,
-      updatedAt: now,
-    });
-
     const milestoneKeyToId = new Map<string, string>();
     for (const mb of tpl.milestoneBlueprints) {
       milestoneKeyToId.set(mb.key, doc(collection(db, COLLECTIONS.PROJECT_MILESTONES)).id);
@@ -359,6 +407,7 @@ export const stage5cProjectsApi = {
     for (const tb of tpl.taskBlueprints) {
       taskKeyToId.set(tb.key, doc(collection(db, COLLECTIONS.TASKS)).id);
     }
+    const createdTaskModels: SocietyTask[] = [];
     for (const tb of tpl.taskBlueprints) {
       const tId = taskKeyToId.get(tb.key)!;
       const alloc = teamKeyToAlloc.get(tb.teamKey);
@@ -388,7 +437,7 @@ export const stage5cProjectsApi = {
         };
       }
 
-      batch.set(doc(db, COLLECTIONS.TASKS, tId), {
+      const taskDocPayload = {
         title: tb.title,
         description: tb.description,
         instructions: tb.instructions || '',
@@ -426,8 +475,35 @@ export const stage5cProjectsApi = {
         createdByUid: user.uid,
         createdAt: now,
         updatedAt: now,
-      });
+      };
+      batch.set(doc(db, COLLECTIONS.TASKS, tId), taskDocPayload);
+      createdTaskModels.push({ id: tId, ...(taskDocPayload as Omit<SocietyTask, 'id'>) });
     }
+
+    batch.set(projectRef, {
+      id: projectRef.id,
+      title: payload.title.trim(),
+      description: (payload.description || tpl.description).trim(),
+      objectives: tpl.objectives,
+      completedObjectiveIndices: [],
+      category: tpl.category,
+      status: 'active' as ProjectLifecycleStatus,
+      startDate: new Date(startMs).toISOString(),
+      deadline: new Date(payload.deadline).toISOString(),
+      coordinatorUids,
+      teams,
+      leaderUids,
+      participantMemberUids,
+      progressSummary: buildProjectAggregateSummary({ teams }, createdTaskModels, now),
+      templateId: tpl.id,
+      ...(activeCtx.sessionId ? { sessionId: activeCtx.sessionId } : {}),
+      ...(activeCtx.sessionLabel ? { sessionLabel: activeCtx.sessionLabel } : {}),
+      ...(activeCtx.configVersionId ? { configVersionId: activeCtx.configVersionId } : {}),
+      ...(activeCtx.configVersionNumber ? { configVersionNumber: activeCtx.configVersionNumber } : {}),
+      createdByUid: user.uid,
+      createdAt: now,
+      updatedAt: now,
+    });
 
     await batch.commit();
     await writeAudit({
@@ -772,28 +848,6 @@ export const stage5cProjectsApi = {
     const { leaderUids, participantMemberUids } = deriveProjectParticipantLists(coordinatorUids, teams);
 
     const batch = writeBatch(db);
-    batch.set(newProjRef, {
-      id: newProjRef.id,
-      title: payload.newTitle.trim() || `${src.title} (Copy)`,
-      description: src.description,
-      objectives: src.objectives || [],
-      category: src.category,
-      status: 'draft' as ProjectLifecycleStatus,
-      startDate: new Date(payload.startDate).toISOString(),
-      deadline: new Date(payload.deadline).toISOString(),
-      coordinatorUids,
-      teams,
-      leaderUids,
-      participantMemberUids,
-      duplicatedFromProjectId: payload.sourceProjectId,
-      ...(src.templateId ? { templateId: src.templateId } : {}),
-      ...(activeCtx.sessionId ? { sessionId: activeCtx.sessionId } : {}),
-      ...(activeCtx.sessionLabel ? { sessionLabel: activeCtx.sessionLabel } : {}),
-      createdByUid: user.uid,
-      createdAt: now,
-      updatedAt: now,
-    });
-
     const oldMilestoneToNew = new Map<string, string>();
     const oldMilestones = mSnap.docs.map((d) => ({ id: d.id, ...(d.data() as Omit<ProjectMilestone, 'id'>) }));
     for (const om of oldMilestones) {
@@ -824,6 +878,7 @@ export const stage5cProjectsApi = {
     for (const ot of oldTasks) {
       oldTaskToNew.set(ot.id, doc(collection(db, COLLECTIONS.TASKS)).id);
     }
+    const duplicatedTaskModels: SocietyTask[] = [];
     for (const ot of oldTasks) {
       const nId = oldTaskToNew.get(ot.id)!;
       const freshAssigned = payload.preserveTeamRosters ? ot.assignedTo : [user.uid];
@@ -846,7 +901,7 @@ export const stage5cProjectsApi = {
         };
       }
       validateTaskDependencies(nId, [], []);
-      batch.set(doc(db, COLLECTIONS.TASKS, nId), {
+      const dupTaskPayload = {
         title: ot.title,
         description: ot.description,
         instructions: ot.instructions || '',
@@ -884,8 +939,34 @@ export const stage5cProjectsApi = {
         createdByUid: user.uid,
         createdAt: now,
         updatedAt: now,
-      });
+      };
+      batch.set(doc(db, COLLECTIONS.TASKS, nId), dupTaskPayload);
+      duplicatedTaskModels.push({ id: nId, ...(dupTaskPayload as Omit<SocietyTask, 'id'>) });
     }
+
+    batch.set(newProjRef, {
+      id: newProjRef.id,
+      title: payload.newTitle.trim() || `${src.title} (Copy)`,
+      description: src.description,
+      objectives: src.objectives || [],
+      completedObjectiveIndices: [],
+      category: src.category,
+      status: 'draft' as ProjectLifecycleStatus,
+      startDate: new Date(payload.startDate).toISOString(),
+      deadline: new Date(payload.deadline).toISOString(),
+      coordinatorUids,
+      teams,
+      leaderUids,
+      participantMemberUids,
+      progressSummary: buildProjectAggregateSummary({ teams }, duplicatedTaskModels, now),
+      duplicatedFromProjectId: payload.sourceProjectId,
+      ...(src.templateId ? { templateId: src.templateId } : {}),
+      ...(activeCtx.sessionId ? { sessionId: activeCtx.sessionId } : {}),
+      ...(activeCtx.sessionLabel ? { sessionLabel: activeCtx.sessionLabel } : {}),
+      createdByUid: user.uid,
+      createdAt: now,
+      updatedAt: now,
+    });
 
     await batch.commit();
     await writeAudit({

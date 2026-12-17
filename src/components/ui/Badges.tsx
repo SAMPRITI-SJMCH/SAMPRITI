@@ -41,12 +41,22 @@ export const CustomRoleBadge: React.FC<{
   );
 };
 
-export const RoleBadge: React.FC<{ role: UserRole }> = ({ role }) => {
-  const styles: Record<UserRole, string> = {
-    super_admin: 'bg-navy-900 text-beige-100 border-navy-900',
-    secretary: 'bg-beige-200 text-navy-900 border-beige-400',
-    member: 'bg-slate-100 text-slate-700 border-slate-200',
-  };
+export const RoleBadge: React.FC<{ role: UserRole; variant?: 'default' | 'sidebar' }> = ({
+  role,
+  variant = 'default',
+}) => {
+  const styles: Record<UserRole, string> =
+    variant === 'sidebar'
+      ? {
+          super_admin: 'bg-beige-200 text-navy-950 border-beige-300',
+          secretary: 'bg-amber-100 text-navy-950 border-amber-300',
+          member: 'bg-white/15 text-white border-white/30',
+        }
+      : {
+          super_admin: 'bg-navy-900 text-beige-100 border-navy-900',
+          secretary: 'bg-beige-200 text-navy-900 border-beige-400',
+          member: 'bg-slate-100 text-slate-700 border-slate-200',
+        };
   return (
     <span
       className={`inline-flex items-center rounded-full border px-2.5 py-0.5 text-xs font-semibold tracking-wide ${styles[role]}`}

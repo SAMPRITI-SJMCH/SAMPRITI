@@ -55,7 +55,8 @@ export const PortalShell: React.FC<{ children: React.ReactNode }> = ({ children 
   const {
     unreadNotificationsCount,
     portalConfig,
-    dataErrors,
+    dataErrorDetails,
+    retrySync,
     sessions,
     activeSession,
     selectedSessionId,
@@ -184,7 +185,7 @@ export const PortalShell: React.FC<{ children: React.ReactNode }> = ({ children 
       </nav>
 
       {/* Member Footer */}
-      <div className="border-t border-navy-800 p-4">
+      <div className="border-t border-white/15 bg-navy-950/35 p-4">
         <div className="flex items-center gap-3">
           <MemberAvatar
             name={profile?.name || 'Member'}
@@ -192,27 +193,27 @@ export const PortalShell: React.FC<{ children: React.ReactNode }> = ({ children 
             size="md"
           />
           <div className="min-w-0 flex-1">
-            <p className="truncate text-sm font-semibold text-white">{profile?.name}</p>
+            <p className="truncate text-sm font-semibold text-white">{profile?.name || 'Member'}</p>
             <p
               title={`Institutional Designation (display title): ${profile?.designation || 'Unassigned'}`}
-              className="truncate text-[11px] text-navy-200"
+              className="truncate text-[11px] text-beige-100"
             >
-              <span className="text-beige-300/75">Designation:</span>{' '}
-              {profile?.designation || 'Unassigned'}
+              <span className="font-medium text-beige-200">Designation:</span>{' '}
+              <span className="font-semibold text-white">{profile?.designation || 'Unassigned'}</span>
             </p>
           </div>
         </div>
         <div className="mt-3 flex items-center justify-between gap-2">
           <div className="flex items-center gap-1.5 min-w-0">
-            <span className="text-[10px] uppercase tracking-wider text-beige-300/80 shrink-0">
+            <span className="text-[10px] font-semibold uppercase tracking-wider text-beige-200 shrink-0">
               Authority:
             </span>
-            <RoleBadge role={effectiveRole} />
+            <RoleBadge role={effectiveRole} variant="sidebar" />
           </div>
           <button
             type="button"
             onClick={() => void signOut()}
-            className="inline-flex items-center gap-1.5 rounded-lg px-2.5 py-1.5 text-xs font-medium text-beige-200 hover:bg-navy-800 hover:text-white shrink-0"
+            className="inline-flex items-center gap-1.5 rounded-lg border border-white/20 px-2.5 py-1.5 text-xs font-medium text-beige-100 hover:bg-white/10 hover:text-white shrink-0"
           >
             <LogOut className="h-3.5 w-3.5" />
             Sign Out
@@ -244,7 +245,7 @@ export const PortalShell: React.FC<{ children: React.ReactNode }> = ({ children 
 
       {/* Main Content */}
       <div className="flex-1 flex flex-col min-w-0">
-        <header className="sticky top-0 z-30 border-b border-beige-200 bg-white/90 backdrop-blur-md">
+        <header className="sticky top-0 z-30 border-b border-beige-200 bg-white/95 backdrop-blur-md">
           <div className="flex h-16 items-center justify-between px-4 sm:px-8">
             <div className="flex items-center gap-3">
               <button
@@ -357,9 +358,28 @@ export const PortalShell: React.FC<{ children: React.ReactNode }> = ({ children 
               </div>
             </div>
           )}
-          {dataErrors.length > 0 && (
-            <div className="border-t border-amber-200 bg-amber-50 px-4 py-2 text-xs text-amber-900 sm:px-8">
-              Firestore subscription notice: {dataErrors[dataErrors.length - 1]}
+          {dataErrorDetails.length > 0 && (
+            <div className="border-t border-amber-200 bg-amber-50 px-4 py-2.5 text-xs text-amber-950 sm:px-8 flex flex-wrap items-center justify-between gap-3">
+              <div className="space-y-1 min-w-0">
+                <p className="font-semibold">
+                  {dataErrorDetails[dataErrorDetails.length - 1].friendlyMessage}
+                </p>
+                <details className="text-[11px] text-amber-800">
+                  <summary className="cursor-pointer font-medium hover:underline">
+                    Developer technical details
+                  </summary>
+                  <p className="mt-1 font-mono break-all">
+                    {dataErrorDetails[dataErrorDetails.length - 1].technicalDetails}
+                  </p>
+                </details>
+              </div>
+              <button
+                type="button"
+                onClick={retrySync}
+                className="btn-secondary py-1 px-3 text-xs shrink-0"
+              >
+                Retry Sync
+              </button>
             </div>
           )}
         </header>

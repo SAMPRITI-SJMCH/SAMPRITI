@@ -61,10 +61,13 @@ import {
 import { APP_CONFIG } from '@/config/app.config';
 import { BUILTIN_PROJECT_TEMPLATES } from '@/config/defaultProjectTemplates';
 import {
+  buildProjectAggregateSummary,
   computeProjectProgress,
   isTaskDependencyBlocked,
   validateTaskDependencies,
 } from '@/services/db/projects.repo';
+import { formatDisplayDate } from '@/utils/dateFormat';
+import { formatFriendlyError } from '@/utils/errorMessages';
 
 describe('Phase 1 Security Defaults & Portal Configuration', () => {
   it('enforces invite_only as the default registrationMode', () => {
@@ -986,5 +989,147 @@ describe('Phase 5C Project Management Engine — Dependencies, Progress & Newsle
     expect(report.teamProgress[1].percent).toBe(0);
     expect(report.memberContributions.find((m) => m.uid === 'u1')?.creditsEarnedInProject).toBe(25);
     expect(BUILTIN_PROJECT_TEMPLATES[0].teamBlueprints).toHaveLength(4);
+  });
+
+  it('keeps overall project progress consistent for scoped members and never reports incomplete subscription data as overall %', () => {
+    const winterTeams = [
+      { teamId: 'tm_sub', teamName: 'Submission Collection', leaderUid: 'mem1', memberUids: ['mem1'] },
+      { teamId: 'tm_ed', teamName: 'Editorial', leaderUid: 'rev1', memberUids: ['rev1'] },
+      { teamId: 'tm_des', teamName: 'Newsletter Design', leaderUid: 'sec1', memberUids: ['sec1'] },
+      { teamId: 'tm_ph', teamName: 'Photography and Media', leaderUid: 'mem1', memberUids: ['mem1'] },
+    ];
+    const allFiveTasks = [
+      {
+        id: 't1',
+        title: 'Intake',
+        projectId: 'p_winter',
+        teamId: 'tm_sub',
+        isRequiredForCompletion: true,
+        taskCompleted: true,
+        deadline: '2027-01-05T00:00:00Z',
+        creditValue: 25,
+        assignedTo: ['mem1'],
+        assigneeStates: { mem1: { uid: 'mem1', status: 'approved' as const, updatedAt: 't', creditsAwarded: 25, history: [] } },
+      },
+      {
+        id: 't2',
+        title: 'Template Design',
+        projectId: 'p_winter',
+        teamId: 'tm_des',
+        isRequiredForCompletion: true,
+        deadline: '2027-01-06T00:00:00Z',
+        creditValue: 20,
+        assignedTo: ['sec1'],
+        assigneeStates: { sec1: { uid: 'sec1', status: 'submitted' as const, updatedAt: 't', creditsAwarded: 0, history: [] } },
+      },
+      {
+        id: 't3',
+        title: 'Photography',
+        projectId: 'p_winter',
+        teamId: 'tm_ph',
+        isRequiredForCompletion: true,
+        deadline: '2027-01-07T00:00:00Z',
+        creditValue: 20,
+        assignedTo: ['mem1'],
+        assigneeStates: { mem1: { uid: 'mem1', status: 'in_progress' as const, updatedAt: 't', creditsAwarded: 0, history: [] } },
+      },
+      {
+        id: 't4',
+        title: 'Editorial Proofing',
+        projectId: 'p_winter',
+        teamId: 'tm_ed',
+        dependsOnTaskIds: ['t1'],
+        isRequiredForCompletion: true,
+        deadline: '2027-01-12T00:00:00Z',
+        creditValue: 35,
+        assignedTo: ['rev1'],
+        assigneeStates: { rev1: { uid: 'rev1', status: 'in_progress' as const, updatedAt: 't', creditsAwarded: 0, history: [] } },
+      },
+      {
+        id: 't5',
+        title: 'Final Compilation',
+        projectId: 'p_winter',
+        teamId: 'tm_des',
+        dependsOnTaskIds: ['t4', 't2', 't3'],
+        isRequiredForCompletion: true,
+        deadline: '2027-01-18T00:00:00Z',
+        creditValue: 40,
+        assignedTo: ['sec1'],
+        assigneeStates: { sec1: { uid: 'sec1', status: 'assigned' as const, updatedAt: 't', creditsAwarded: 0, history: [] } },
+      },
+    ] as any[];
+
+    const summary = buildProjectAggregateSummary({ teams: winterTeams }, allFiveTasks, '2026-12-18T00:00:00Z');
+    expect(summary.requiredTasks).toBe(5);
+    expect(summary.completedRequiredTasks).toBe(1);
+    expect(summary.blockedTasks).toBe(1);
+
+    const projectWithSummary = {
+      id: 'p_winter',
+      title: 'Winter Edition Newsletter 2026',
+      description: '4 teams',
+      objectives: ['O1', 'O2'],
+      completedObjectiveIndices: [0],
+      category: 'Publications & Newsletter',
+      status: 'active' as const,
+      startDate: '2026-12-12T00:00:00Z',
+      deadline: '2027-01-05T00:00:00Z',
+      coordinatorUids: ['admin1'],
+      leaderUids: ['mem1', 'rev1', 'sec1'],
+      participantMemberUids: ['admin1', 'mem1', 'rev1', 'sec1'],
+      teams: winterTeams,
+      progressSummary: summary,
+      createdByUid: 'admin1',
+      createdAt: 't',
+      updatedAt: 't',
+    };
+
+    const adminReport = computeProjectProgress(projectWithSummary, allFiveTasks, [], [], {
+      canViewAllProjectTasks: true,
+      viewerUid: 'admin1',
+    });
+    const memberScopedTasks = allFiveTasks.filter((t) => t.assignedTo.includes('mem1')); // Only 2 tasks visible to mem1
+    const memberReport = computeProjectProgress(projectWithSummary, memberScopedTasks, [], [], {
+      canViewAllProjectTasks: false,
+      viewerUid: 'mem1',
+    });
+
+    // Both Admin & Member see identical 20% (1/5) Overall Project Progress
+    expect(adminReport.overallPercent).toBe(20);
+    expect(memberReport.overallAvailable).toBe(true);
+    expect(memberReport.overallPercent).toBe(20);
+    expect(memberReport.overallCompletedRequiredCount).toBe(1);
+    expect(memberReport.overallRequiredCount).toBe(5);
+
+    // Distinct personal work metric reflects mem1's 1/2 = 50% without conflating with overall project progress
+    expect(memberReport.myWork.assignedCount).toBe(2);
+    expect(memberReport.myWork.completedCount).toBe(1);
+    expect(memberReport.myWork.percent).toBe(50);
+
+    // Without aggregate summary, scoped member never fakes 50% (1/2) as overall %
+    const legacyProjectWithoutAggregate = { ...projectWithSummary, progressSummary: undefined };
+    const unavailableReport = computeProjectProgress(
+      legacyProjectWithoutAggregate,
+      memberScopedTasks,
+      [],
+      [],
+      { canViewAllProjectTasks: false, viewerUid: 'mem1' },
+    );
+    expect(unavailableReport.overallAvailable).toBe(false);
+    expect(unavailableReport.overallSource).toBe('unavailable_scoped');
+    expect(unavailableReport.myWork.percent).toBe(50);
+  });
+
+  it('formats project dates deterministically as DD MMM YYYY and humanizes Firestore errors', () => {
+    expect(formatDisplayDate('2026-12-18T10:30:00.000Z')).toMatch(/^\d{2} Dec 2026$/);
+    expect(formatDisplayDate('2027-01-05T10:30:00.000Z')).toMatch(/^\d{2} Jan 2027$/);
+    const formatted = formatFriendlyError(
+      new Error('[tasks] evaluation error at L1536:22 for \'list\'. Property assignedTo is undefined on object.'),
+      'Fallback',
+      'tasks',
+    );
+    expect(formatted.friendlyMessage).not.toContain('L1536');
+    expect(formatted.friendlyMessage).not.toContain('assignedTo');
+    expect(formatted.technicalDetails).toContain('L1536');
   });
 });

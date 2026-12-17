@@ -1983,11 +1983,29 @@ export interface ProjectFinalApprovalRecord {
   notes: string;
 }
 
+export interface ProjectTeamAggregateProgress {
+  teamId: string;
+  totalTasks: number;
+  requiredTasks: number;
+  completedRequiredTasks: number;
+  blockedTasks: number;
+}
+
+export interface ProjectAggregateSummary {
+  totalTasks: number;
+  requiredTasks: number;
+  completedRequiredTasks: number;
+  blockedTasks: number;
+  teamAggregates: Record<string, ProjectTeamAggregateProgress>;
+  updatedAt: string;
+}
+
 export interface SocietyProject {
   id: string;
   title: string;
   description: string;
   objectives: string[];
+  completedObjectiveIndices?: number[];
   category: string;
   status: ProjectLifecycleStatus;
   startDate: string;
@@ -1996,6 +2014,7 @@ export interface SocietyProject {
   teams: ProjectTeamAllocation[];
   leaderUids: string[];
   participantMemberUids: string[];
+  progressSummary?: ProjectAggregateSummary;
   linkedEventId?: string;
   linkedPublicationId?: string;
   templateId?: string;
