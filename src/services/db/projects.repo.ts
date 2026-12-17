@@ -1,8 +1,12 @@
 import {
   collection,
+  doc,
+  getDoc,
+  getDocs,
   onSnapshot,
   orderBy,
   query,
+  runTransaction,
   where,
   type Unsubscribe,
 } from 'firebase/firestore';
@@ -24,6 +28,7 @@ function mapProjectDoc(id: string, data: Record<string, unknown>): SocietyProjec
   const progressSummary: ProjectAggregateSummary | undefined =
     rawSummary && typeof rawSummary === 'object'
       ? {
+          revision: Number(rawSummary.revision || 0),
           totalTasks: Number(rawSummary.totalTasks || 0),
           requiredTasks: Number(rawSummary.requiredTasks || 0),
           completedRequiredTasks: Number(rawSummary.completedRequiredTasks || 0),
@@ -389,6 +394,9 @@ export interface ProjectProgressReport {
   overdueTasks: SocietyTask[];
   overallAvailable: boolean;
   overallSource: 'live_tasks' | 'project_aggregate' | 'unavailable_scoped';
+  overallStale: boolean;
+  staleReason?: string;
+  aggregateUpdatedAt?: string;
   overallTotalCount: number;
   overallRequiredCount: number;
   overallCompletedRequiredCount: number;
@@ -415,6 +423,7 @@ export function buildProjectAggregateSummary(
   project: Pick<SocietyProject, 'teams'>,
   projectTasks: SocietyTask[],
   nowIso = new Date().toISOString(),
+  revision = 1,
 ): ProjectAggregateSummary {
   const requiredTasks = projectTasks.filter((t) => t.isRequiredForCompletion !== false);
   const completedRequiredTasks = requiredTasks.filter((t) => isTaskFullyApproved(t));
@@ -442,6 +451,7 @@ export function buildProjectAggregateSummary(
   }
 
   return {
+    revision: Math.max(1, Math.floor(revision)),
     totalTasks: projectTasks.length,
     requiredTasks: requiredTasks.length,
     completedRequiredTasks: completedRequiredTasks.length,
@@ -449,6 +459,75 @@ export function buildProjectAggregateSummary(
     teamAggregates,
     updatedAt: nowIso,
   };
+}
+
+/**
+ * Atomically recomputes and persists non-sensitive project-wide progress aggregates
+ * using a monotonic `revision` compare-and-swap transaction so concurrent approvals
+ * never overwrite newer counts, and callers with limited task visibility never write
+ * partial summaries.
+ */
+export async function syncProjectProgressSummaryTransactional(params: {
+  projectId: string;
+  callerUid: string;
+  hasGlobalProjectTaskAccess: boolean;
+  maxAttempts?: number;
+}): Promise<{ synced: boolean; reason?: string }> {
+  const cleanId = params.projectId.trim();
+  if (!cleanId) return { synced: false, reason: 'missing_project_id' };
+  const { db } = getFirebaseClient();
+  const projRef = doc(db, COLLECTIONS.PROJECTS, cleanId);
+  const maxAttempts = params.maxAttempts ?? 3;
+
+  for (let attempt = 0; attempt < maxAttempts; attempt += 1) {
+    const projSnap = await getDoc(projRef);
+    if (!projSnap.exists()) return { synced: false, reason: 'project_not_found' };
+    const projData = mapProjectDoc(projSnap.id, projSnap.data() as Record<string, unknown>);
+    if (projData.status === 'archived') return { synced: false, reason: 'project_archived' };
+
+    const isCoordinator = projData.coordinatorUids.includes(params.callerUid);
+    if (!params.hasGlobalProjectTaskAccess && !isCoordinator) {
+      return { synced: false, reason: 'insufficient_project_wide_task_visibility' };
+    }
+
+    const expectedRevision = Number(projData.progressSummary?.revision || 0);
+    const tasksSnap = await getDocs(
+      query(collection(db, COLLECTIONS.TASKS), where('projectId', '==', cleanId)),
+    );
+    const projectTasks = tasksSnap.docs.map((d) => ({
+      id: d.id,
+      ...(d.data() as Omit<SocietyTask, 'id'>),
+    }));
+    const nowIso = new Date().toISOString();
+    const nextSummary = buildProjectAggregateSummary(
+      projData,
+      projectTasks,
+      nowIso,
+      expectedRevision + 1,
+    );
+
+    const txOutcome = await runTransaction(db, async (tx) => {
+      const latestSnap = await tx.get(projRef);
+      if (!latestSnap.exists()) return 'missing';
+      const latestData = latestSnap.data() as Record<string, unknown>;
+      if (latestData.status === 'archived') return 'archived';
+      const rawLatestSummary = latestData.progressSummary as { revision?: number } | undefined;
+      const latestRevision = Number(rawLatestSummary?.revision || 0);
+      if (latestRevision !== expectedRevision) {
+        return 'retry';
+      }
+      tx.update(projRef, {
+        progressSummary: nextSummary,
+        updatedAt: nowIso,
+      });
+      return 'committed';
+    });
+
+    if (txOutcome === 'committed') return { synced: true };
+    if (txOutcome !== 'retry') return { synced: false, reason: txOutcome };
+  }
+
+  return { synced: false, reason: 'concurrent_revision_conflict' };
 }
 
 /**
@@ -489,6 +568,9 @@ export function computeProjectProgress(
 
   let overallAvailable = true;
   let overallSource: ProjectProgressReport['overallSource'] = 'live_tasks';
+  let overallStale = false;
+  let staleReason: string | undefined;
+  let aggregateUpdatedAt: string | undefined = project.progressSummary?.updatedAt;
   let overallTotalCount = projectTasks.length;
   let overallRequiredCount = requiredTasks.length;
   let overallCompletedRequiredCount = completedRequiredTasks.length;
@@ -503,13 +585,27 @@ export function computeProjectProgress(
       overallRequiredCount = project.progressSummary.requiredTasks;
       overallCompletedRequiredCount = project.progressSummary.completedRequiredTasks;
       overallBlockedCount = project.progressSummary.blockedTasks;
+      aggregateUpdatedAt = project.progressSummary.updatedAt;
       overallPercent =
         overallRequiredCount > 0
           ? Math.round((overallCompletedRequiredCount / overallRequiredCount) * 100)
           : 0;
+
+      const summaryUpdatedMs = aggregateUpdatedAt ? new Date(aggregateUpdatedAt).getTime() : 0;
+      const hasNewerVisibleTask = projectTasks.some((t) => {
+        const tMs = t.updatedAt ? new Date(t.updatedAt).getTime() : 0;
+        return Number.isFinite(summaryUpdatedMs) && summaryUpdatedMs > 0 && tMs > summaryUpdatedMs + 2000;
+      });
+      if (hasNewerVisibleTask || completedRequiredTasks.length > overallCompletedRequiredCount) {
+        overallStale = true;
+        staleReason =
+          'A visible task changed after the last coordinator sync; showing the latest verified summary until a project coordinator refreshes totals.';
+      }
     } else {
       overallSource = 'unavailable_scoped';
       overallAvailable = false;
+      overallStale = true;
+      staleReason = 'Project-wide progress aggregate has not been synced yet.';
       overallTotalCount = 0;
       overallRequiredCount = 0;
       overallCompletedRequiredCount = 0;
@@ -683,6 +779,9 @@ export function computeProjectProgress(
     overdueTasks,
     overallAvailable,
     overallSource,
+    overallStale,
+    staleReason,
+    aggregateUpdatedAt,
     overallTotalCount,
     overallRequiredCount,
     overallCompletedRequiredCount,

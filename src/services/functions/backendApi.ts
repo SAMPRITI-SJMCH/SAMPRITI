@@ -333,6 +333,11 @@ const cloudFunctionsApi = {
   archiveWorkflowTemplate: (payload: { templateId: string }) =>
     sparkBackendApi.archiveWorkflowTemplate(payload),
 
+  saveMyWorkspacePrefs: (payload: {
+    preferredMyWorkLayout?: 'list' | 'kanban';
+    preferredDashboardTab?: 'daily' | 'society';
+  }) => sparkBackendApi.saveMyWorkspacePrefs(payload),
+
   ...stage24Api,
   ...stage25Api,
   ...stage26Api,

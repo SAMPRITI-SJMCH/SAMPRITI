@@ -5,8 +5,10 @@ import {
   Bell,
   CalendarDays,
   CheckSquare,
+  ClipboardCheck,
   FolderKanban,
   LayoutDashboard,
+  ListChecks,
   LogOut,
   Megaphone,
   Menu,
@@ -21,10 +23,13 @@ import { useAuth } from '@/contexts/AuthContext';
 import { useConfiguration } from '@/contexts/ConfigurationContext';
 import { usePortalData } from '@/contexts/PortalDataContext';
 import { MemberAvatar, RoleBadge } from '@/components/ui/Badges';
+import { canCallerReviewSubmission, hasAnyReviewResponsibility } from '@/utils/workspaceHelpers';
 import type { PortalModuleKey, UserRole } from '@/types/domain';
 
 const MODULE_ICONS: Record<PortalModuleKey, React.ReactNode> = {
   dashboard: <LayoutDashboard className="h-4 w-4" />,
+  my_work: <ListChecks className="h-4 w-4" />,
+  reviews: <ClipboardCheck className="h-4 w-4" />,
   events: <CalendarDays className="h-4 w-4" />,
   tasks: <CheckSquare className="h-4 w-4" />,
   projects: <FolderKanban className="h-4 w-4" />,
@@ -64,11 +69,28 @@ export const PortalShell: React.FC<{ children: React.ReactNode }> = ({ children 
     selectedSession,
     isViewingHistoricalSession,
     hasPermission,
+    tasks,
+    submissions,
   } = usePortalData();
   const { config, isPreviewingDraft, setPreviewMode } = useConfiguration();
   const [mobileOpen, setMobileOpen] = useState(false);
   const [verifyMsg, setVerifyMsg] = useState<string | null>(null);
   const navigate = useNavigate();
+
+  const uid = profile?.uid || '';
+  const hasGlobalReviewPerm = hasPermission('submissions.review');
+  const hasReviewAccess = hasAnyReviewResponsibility(tasks, uid, effectiveRole, hasGlobalReviewPerm);
+  const pendingReviewBadge = hasReviewAccess
+    ? submissions.filter((s) =>
+        canCallerReviewSubmission(
+          s,
+          tasks.find((t) => t.id === s.taskId),
+          uid,
+          effectiveRole,
+          hasGlobalReviewPerm,
+        ),
+      ).length
+    : 0;
 
   useEffect(() => {
     if (!mobileOpen) return;
@@ -83,15 +105,21 @@ export const PortalShell: React.FC<{ children: React.ReactNode }> = ({ children 
     .sort((a, b) => a.sortOrder - b.sortOrder)
     .filter((item) => {
       if (!item.visible) return false;
+      if (item.moduleKey === 'reviews') return hasReviewAccess;
       if (TIER_RANK[effectiveRole] >= TIER_RANK[item.minTier]) return true;
       if (item.moduleKey === 'admin' && (hasPermission('config.edit_draft') || hasPermission('events.manage'))) return true;
       return false;
     })
     .map((item) => ({
-      to: item.route.replace('__self__', profile?.uid || ''),
+      to: item.route.replace('__self__', uid),
       label: item.label,
       icon: MODULE_ICONS[item.moduleKey],
-      badge: item.moduleKey === 'notifications' ? unreadNotificationsCount : undefined,
+      badge:
+        item.moduleKey === 'notifications'
+          ? unreadNotificationsCount
+          : item.moduleKey === 'reviews'
+            ? pendingReviewBadge
+            : undefined,
       moduleKey: item.moduleKey,
     }));
 

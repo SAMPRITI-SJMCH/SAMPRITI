@@ -216,6 +216,32 @@
 - Duplicate **Winter Edition Newsletter 2026** and confirm structure/teams/tasks copy cleanly with zero copied historical submissions, participant identities, or awarded credits.
 - Archive a test project (`Archived`) and confirm subsequent task updates, subtask edits, milestone edits, and submissions are rejected cleanly without rewriting historical credit transactions.
 
+---
+
+## Phase 5D.1 Verification — Personalized Daily Workspace, My Work (`/my-work`) & Review Inbox (`/reviews`)
+
+### 1. Personalized Daily Workspace (`/`) & No-Code Dashboard Configuration
+- Sign in as any active account (`Super Admin / Assistant Secretary`, `Secretary`, `Project Coordinator`, `Team Leader`, `Task-Specific Reviewer`, `Custom Role Reviewer`, `Ordinary Member`) and verify `/` opens **My Daily Workspace** by default while preserving **Society Overview & Analytics** as a clean tab.
+- Confirm the **Personalized Welcome** displays time-appropriate greeting (in configured timezone, default `Asia/Kolkata`), display name, separated Institutional Designation vs System Authority badge, active Academic Session, and attention summary.
+- Confirm **My Day** never duplicates a single task across multiple buckets (e.g., an overdue + revision-requested task appears once under highest-priority Overdue), and **Personal Statistics** shows accurate current-session vs lifetime credits separately.
+- Under **Admin Studio -> Branding & Navigation -> Dashboard & Member Workspace Layout**, customize welcome copy, timezone, section order/visibility, and upcoming deadline window; publish and confirm live Dashboard updates without redeployment.
+
+### 2. Dedicated My Work Workspace (`/my-work`) & Workflow-Enforced Kanban
+- Navigate to `/my-work` across Ordinary Member, Team Leader, and Coordinator accounts; verify all 8 views (`All My Work`, `To Do`, `In Progress`, `Awaiting Review`, `Revision Requested`, `Approved / Completed`, `Blocked`, `Overdue`) and filters (`Project`, `Event`, `Team`, `Priority`, `Deadline`, `Workflow Stage`, `Academic Session`).
+- Verify deadline rules cleanly: approved tasks show completion timing rather than Overdue; submitted/under-review tasks show Pending Review; prerequisite-blocked tasks show Waiting Prerequisite rather than Overdue; assigned past-due tasks show `Overdue by X Days`.
+- Toggle between **Comfortable List** and **Personal Kanban** and verify moving an item to `Awaiting Review` opens the mandatory submission checklist/modal, while dragging directly to `Approved / Closed` or out of archived sessions is rejected.
+- Verify standalone non-project tasks (`task_standalone_new`, `task_standalone_approved`) and optional project tasks (`task_winter_optional`) behave cleanly alongside Winter Edition Newsletter assignments.
+
+### 3. Scoped Review Inbox (`/reviews`) & 9-Account Governance Boundaries
+- Sign in as **Ordinary Member** (`ordinary.demo@sampriti.local`), **Team Leader** (`member.demo@sampriti.local`), and **Project Coordinator** (`coordinator.demo@sampriti.local`) WITHOUT review permissions: verify `/reviews` is hidden from sidebar navigation and returns `AccessDeniedScreen` on direct navigation, and Firestore Rules reject direct SDK approval attempts.
+- Sign in as **Task-Specific Reviewer** (`scoped_reviewer.demo@sampriti.local`, `role: 'member'`, no `submissions.review`): verify `/reviews` appears with ONLY tasks naming them in `reviewerUids`, showing `Newly Submitted`, `Resubmitted After Revision`, `Revision Follow-ups`, and `Escalated (3d+)` queues, while excluding unrelated tasks and self-authored submissions.
+- Sign in as **Custom Role Reviewer** (`reviewer.demo@sampriti.local`, `proofreading_lead` granting `submissions.review`), **Secretary**, and **Assistant Secretary (Super Admin)**: verify authorized scope, reviewer notes enforcement for revisions/rejections, and single-payout credit awards without duplicates.
+- Sign in as **Suspended Account** (`suspended.demo@sampriti.local`) and **Pending Applicant** (`applicant.demo@sampriti.local`): confirm portal access remains gated off cleanly.
+
+### Phase 5D.1 Automated vs. Manual Browser Acceptance Status
+- **Automated Verification Executed:** `tsc --noEmit` (`0` errors), Vite production build (`dist/`), Cloud Functions build (`functions/lib/`), `46/46` Vitest unit tests (`businessLogic.test.ts`, `stage26Continuity.test.ts`, `authSync.test.ts`), `39/39` isolated Firebase Emulator rules tests (`29` Firestore + `10` Storage), live Vite dev route HTTP `200` checks (`/`, `/my-work`, `/reviews`), and live SDK authentication & Firestore rule enforcement across all `9/9` synthetic emulator accounts (`superadmin.demo`, `secretary.demo`, `coordinator.demo`, `member.demo`, `scoped_reviewer.demo`, `reviewer.demo`, `ordinary.demo`, `suspended.demo`, `applicant.demo`).
+- **Manual Browser UI Inspection Remaining (`DevToolsActivePort` Unavailable):** Automated Chrome DevTools DOM clicks could not run because Chrome remote debugging (`DevToolsActivePort`) was unavailable on the workstation; inspect `http://127.0.0.1:5173/`, `http://127.0.0.1:5173/my-work`, and `http://127.0.0.1:5173/reviews` directly in your browser before deployment approval.
+
 
 
 

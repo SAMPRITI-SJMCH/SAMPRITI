@@ -30,6 +30,23 @@ function mapMemberDoc(id: string, data: Record<string, unknown>): MemberProfile 
     bio: data.bio ? String(data.bio) : undefined,
     avatarUrl: data.avatarUrl ? String(data.avatarUrl) : undefined,
     avatarStoragePath: data.avatarStoragePath ? String(data.avatarStoragePath) : undefined,
+    workspacePrefs:
+      data.workspacePrefs && typeof data.workspacePrefs === 'object'
+        ? {
+            preferredMyWorkLayout:
+              (data.workspacePrefs as Record<string, unknown>).preferredMyWorkLayout === 'kanban'
+                ? 'kanban'
+                : (data.workspacePrefs as Record<string, unknown>).preferredMyWorkLayout === 'list'
+                  ? 'list'
+                  : undefined,
+            preferredDashboardTab:
+              (data.workspacePrefs as Record<string, unknown>).preferredDashboardTab === 'society'
+                ? 'society'
+                : (data.workspacePrefs as Record<string, unknown>).preferredDashboardTab === 'daily'
+                  ? 'daily'
+                  : undefined,
+          }
+        : undefined,
     joinedAt: toIsoString(data.joinedAt, new Date().toISOString()),
     status: (data.status as MemberProfile['status']) || 'active',
     stats: {

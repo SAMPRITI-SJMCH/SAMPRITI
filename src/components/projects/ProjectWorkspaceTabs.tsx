@@ -108,6 +108,11 @@ export const ProjectOverviewTab: React.FC<{
               <p className="mt-1.5 text-[11px] text-slate-600">
                 {report.overallCompletedRequiredCount} of {report.overallRequiredCount} required tasks completed
               </p>
+              {report.overallStale && report.staleReason && (
+                <p className="mt-1 text-[10px] font-medium text-amber-800">
+                  Sync pending{report.aggregateUpdatedAt ? ` (${formatDisplayDate(report.aggregateUpdatedAt)})` : ''}
+                </p>
+              )}
             </>
           ) : (
             <div className="mt-2 space-y-1">

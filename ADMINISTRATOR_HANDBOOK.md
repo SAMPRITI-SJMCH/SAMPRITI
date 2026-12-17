@@ -2,7 +2,7 @@
 
 > This handbook is also built directly into **Administration Studio → System & Recovery → Admin Handbook** (with contextual **Handbook Guide** links across all Admin Studio tabs).
 
-## Topics Covered (17 Plain-Language Guides)
+## Topics Covered (18 Plain-Language Guides)
 1. **Getting Started with Administration Studio:** Navigating left-rail sections; Draft → Preview → Publish workflow for Branding/Taxonomy/Credits vs direct governance sections.
 2. **Member Management & Invite-Only Access:** Issuing lowercase email invitations, approving enrollment requests, Super Admin direct sign-in, and private phone isolation (`members/{uid}/private/*`).
 3. **Dynamic Roles & Granular Permissions:** Designing custom roles with effective access preview; instant privilege revocation upon role archival; keeping `cms.publish` and `continuity.*` restricted unless explicitly delegated.
@@ -20,6 +20,7 @@
 15. **Annual Office-Bearer Handover & Super Admin Custody Succession:** Coordinating checklists across Backup, Rollover, designation-agnostic Two-Step Custody Succession, Website review, and Asset Register sign-off (keeping institutional Designations such as Secretary or Assistant Secretary independent from system Authority).
 16. **Troubleshooting Common Issues:** Checking Institutional Health Overview, verifying email verification tokens, deployed `firestore.rules`, and emulator-vs-production mode flags.
 17. **Institutional Maintenance & Asset Register:** Documenting domains, hosting, Firebase IDs, Git repo ownership, and renewals strictly without passwords or secrets.
+18. **Daily Workspace, My Work & Review Inbox:** Role-aware daily priorities (`My Day`), timezone-aware deadline badges (`Asia/Kolkata`), `/my-work` (Comfortable List & workflow-locked Personal Kanban), scoped `/reviews` Review Inbox (never automatically granted to Team Leaders or Coordinators, zero self-approval), and no-code Dashboard layout controls under Admin Studio → Branding & Navigation.
 
 ---
 

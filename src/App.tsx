@@ -18,6 +18,8 @@ import { DashboardOverviewPage } from '@/pages/DashboardOverviewPage';
 import { EventsPage } from '@/pages/EventsPage';
 import { ProjectWorkspacePage } from '@/pages/ProjectWorkspacePage';
 import { ProjectsPage } from '@/pages/ProjectsPage';
+import { MyWorkPage } from '@/pages/MyWorkPage';
+import { ReviewInboxPage } from '@/pages/ReviewInboxPage';
 import { TasksPage } from '@/pages/TasksPage';
 import { MembersDirectoryPage } from '@/pages/MembersDirectoryPage';
 import { MemberProfilePage } from '@/pages/MemberProfilePage';
@@ -28,6 +30,29 @@ import { NotificationsPage } from '@/pages/NotificationsPage';
 import { AdminSettingsPage } from '@/pages/AdminSettingsPage';
 import { WebsitePreviewPage } from '@/pages/WebsitePreviewPage';
 import { hasAnyCmsPermission } from '@/config/permissionCatalog';
+import { hasAnyReviewResponsibility } from '@/utils/workspaceHelpers';
+
+const ReviewInboxRouteGuard: React.FC = () => {
+  const { identity, effectiveRole } = useAuth();
+  const { tasks, hasPermission } = usePortalData();
+  const uid = identity?.uid || '';
+  const allowed = hasAnyReviewResponsibility(
+    tasks,
+    uid,
+    effectiveRole,
+    hasPermission('submissions.review'),
+  );
+  if (!allowed) {
+    return (
+      <AccessDeniedScreen
+        title="Review Inbox Restricted"
+        message="Review Inbox access requires review responsibility: Super Admin, a custom role granting submission review authority, or explicit designation as a reviewer on an assigned task."
+        showSignOut={false}
+      />
+    );
+  }
+  return <ReviewInboxPage />;
+};
 
 const AdminStudioRouteGuard: React.FC = () => {
   const { effectiveRole } = useAuth();
@@ -104,6 +129,8 @@ const ProtectedPortalRoutes: React.FC = () => {
         )}
         <Routes>
           <Route path="/" element={<DashboardOverviewPage />} />
+          <Route path="/my-work" element={<MyWorkPage />} />
+          <Route path="/reviews" element={<ReviewInboxRouteGuard />} />
           <Route path="/events" element={<EventsPage />} />
           <Route path="/tasks" element={<TasksPage />} />
           <Route path="/projects" element={<ProjectsPage />} />

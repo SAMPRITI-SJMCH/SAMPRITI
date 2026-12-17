@@ -3458,8 +3458,9 @@ describe('17. Phase 5C Multi-Team Projects, Scoped Coordinators, Dependencies, V
     await assertFails(getDoc(doc(mem1Db, 'tasks', 't_mem2_private')));
     await assertFails(getDocs(collection(mem1Db, 'tasks')));
 
-    // Standard member CANNOT write/forge project progressSummary; reviewer (submissions.review) CAN write valid summary ONLY
+    // Standard member CANNOT write/forge project progressSummary; reviewer (submissions.review) CAN write monotonic valid summary ONLY
     const validSummary = {
+      revision: 1,
       totalTasks: 3,
       requiredTasks: 3,
       completedRequiredTasks: 1,
@@ -3489,5 +3490,223 @@ describe('17. Phase 5C Multi-Team Projects, Scoped Coordinators, Dependencies, V
         updatedAt: 't2',
       }),
     );
+    // Part A: Concurrent stale revision overwrite (revision <= current) MUST fail even for global reviewer
+    await assertFails(
+      updateDoc(doc(rev1Db, 'projects', 'proj_reg'), {
+        progressSummary: { ...validSummary, revision: 1, completedRequiredTasks: 2 },
+        updatedAt: 't3',
+      }),
+    );
+    await assertSucceeds(
+      updateDoc(doc(rev1Db, 'projects', 'proj_reg'), {
+        progressSummary: { ...validSummary, revision: 2, completedRequiredTasks: 2 },
+        updatedAt: 't3',
+      }),
+    );
+
+    // Part A: Task-specific reviewer WITHOUT submissions.review (limited task visibility) CANNOT overwrite project aggregate or read unrelated project tasks
+    await testEnv.withSecurityRulesDisabled(async (ctx) => {
+      const db = ctx.firestore();
+      await setDoc(doc(db, 'members', 'scoped_rev'), makeMember('scoped_rev', 'member', 'scoped_rev@sampriti.org'));
+      await setDoc(doc(db, 'tasks', 't_scoped_only'), {
+        title: 'Scoped Reviewer Task',
+        projectId: 'proj_reg',
+        projectCoordinatorUids: ['admin1'],
+        assignedTo: ['mem1'],
+        reviewerUids: ['scoped_rev'],
+        creditValue: 20,
+        createdByUid: 'admin1',
+        createdAt: 't0',
+      });
+    });
+    const scopedRevDb = testEnv.authenticatedContext('scoped_rev', { email: 'scoped_rev@sampriti.org', email_verified: true }).firestore();
+    await assertSucceeds(getDoc(doc(scopedRevDb, 'tasks', 't_scoped_only')));
+    await assertFails(getDoc(doc(scopedRevDb, 'tasks', 't_mem2_private')));
+    await assertFails(
+      updateDoc(doc(scopedRevDb, 'projects', 'proj_reg'), {
+        progressSummary: { ...validSummary, revision: 3 },
+        updatedAt: 't4',
+      }),
+    );
+  });
+
+  it('Phase 5D.1: allows member workspacePrefs without privilege escalation and blocks Team Leader/Coordinator review bypasses & self-approval', async () => {
+    const adminDb = testEnv.authenticatedContext('admin1', { email: 'admin@sampriti.org', email_verified: true }).firestore();
+    const coordDb = testEnv.authenticatedContext('coord1', { email: 'coord1@sampriti.org', email_verified: true }).firestore();
+    const leaderDb = testEnv.authenticatedContext('leader1', { email: 'leader1@sampriti.org', email_verified: true }).firestore();
+    const scopedRevDb = testEnv.authenticatedContext('scoped_rev', { email: 'scoped_rev@sampriti.org', email_verified: true }).firestore();
+    const mem1Db = testEnv.authenticatedContext('mem1', { email: 'mem1@sampriti.org', email_verified: true }).firestore();
+
+    await testEnv.withSecurityRulesDisabled(async (ctx) => {
+      const db = ctx.firestore();
+      await setDoc(doc(db, 'members', 'admin1'), makeMember('admin1', 'super_admin', 'admin@sampriti.org'));
+      await setDoc(doc(db, 'members', 'coord1'), makeMember('coord1', 'member', 'coord1@sampriti.org'));
+      await setDoc(doc(db, 'members', 'leader1'), makeMember('leader1', 'member', 'leader1@sampriti.org'));
+      await setDoc(doc(db, 'members', 'scoped_rev'), makeMember('scoped_rev', 'member', 'scoped_rev@sampriti.org'));
+      await setDoc(doc(db, 'members', 'mem1'), makeMember('mem1', 'member', 'mem1@sampriti.org'));
+
+      await setDoc(doc(db, 'projects', 'proj_5d'), {
+        id: 'proj_5d',
+        title: 'Phase 5D Review Governance Project',
+        status: 'active',
+        coordinatorUids: ['coord1'],
+        leaderUids: ['leader1'],
+        participantMemberUids: ['coord1', 'leader1', 'mem1', 'scoped_rev'],
+        teams: [{ teamId: 'tm1', teamName: 'Editorial', leaderUid: 'leader1', memberUids: ['mem1', 'scoped_rev'] }],
+        createdByUid: 'admin1',
+        createdAt: 't0',
+        updatedAt: 't0',
+      });
+      const wf = withWorkflowRuleIndex(BUILTIN_WORKFLOW_TEMPLATES[0].definition);
+      await setDoc(doc(db, 'tasks', 't_phase5d'), {
+        title: 'Editorial Layout Spread',
+        projectId: 'proj_5d',
+        projectCoordinatorUids: ['coord1'],
+        leaderUid: 'leader1',
+        reviewerUids: ['scoped_rev'],
+        assignedTo: ['mem1', 'scoped_rev'],
+        creditValue: 20,
+        assigneeStates: {
+          mem1: { uid: 'mem1', status: 'submitted', creditsAwarded: 0, updatedAt: 't0', history: [] },
+          scoped_rev: { uid: 'scoped_rev', status: 'submitted', creditsAwarded: 0, updatedAt: 't0', history: [] },
+        },
+        workflowSnapshot: wf,
+        createdByUid: 'admin1',
+        createdAt: 't0',
+        updatedAt: 't0',
+      });
+      await setDoc(doc(db, 'task_submissions', 'sub_mem1'), {
+        taskId: 't_phase5d',
+        taskTitle: 'Editorial Layout Spread',
+        projectId: 'proj_5d',
+        projectCoordinatorUids: ['coord1'],
+        taskLeaderUid: 'leader1',
+        taskReviewerUids: ['scoped_rev'],
+        memberUid: 'mem1',
+        memberName: 'Member 1',
+        status: 'submitted',
+        summary: 'Draft completed',
+        submittedAt: 't0',
+        updatedAt: 't0',
+      });
+      await setDoc(doc(db, 'task_submissions', 'sub_self_rev'), {
+        taskId: 't_phase5d',
+        taskTitle: 'Editorial Layout Spread',
+        projectId: 'proj_5d',
+        projectCoordinatorUids: ['coord1'],
+        taskLeaderUid: 'leader1',
+        taskReviewerUids: ['scoped_rev'],
+        memberUid: 'scoped_rev',
+        memberName: 'Scoped Reviewer',
+        status: 'submitted',
+        summary: 'Own work attempting self approval',
+        submittedAt: 't0',
+        updatedAt: 't0',
+      });
+      await setDoc(doc(db, 'task_submissions', 'sub_unrelated'), {
+        taskId: 't_other',
+        taskTitle: 'Unrelated Private Task',
+        taskReviewerUids: ['admin1'],
+        memberUid: 'leader1',
+        memberName: 'Leader 1',
+        status: 'submitted',
+        summary: 'Private deliverable',
+        submittedAt: 't0',
+        updatedAt: 't0',
+      });
+    });
+
+    // Safe workspacePrefs self-update succeeds for member; privilege escalation fails
+    await assertSucceeds(
+      updateDoc(doc(mem1Db, 'members', 'mem1'), {
+        workspacePrefs: { preferredMyWorkLayout: 'kanban', preferredDashboardTab: 'daily' },
+        updatedAt: 't1',
+      }),
+    );
+    await assertFails(
+      updateDoc(doc(mem1Db, 'members', 'mem1'), {
+        workspacePrefs: { preferredMyWorkLayout: 'list' },
+        role: 'super_admin',
+        updatedAt: 't1',
+      }),
+    );
+
+    // Project Coordinator & Team Leader WITHOUT reviewer role/uid CANNOT approve submission or forge credit tx
+    const coordApproveBatch = writeBatch(coordDb);
+    coordApproveBatch.update(doc(coordDb, 'task_submissions', 'sub_mem1'), {
+      status: 'under_review',
+      reviewedByUid: 'coord1',
+      reviewedByName: 'Coord 1',
+      reviewNotes: 'Coord attempt.',
+      reviewedAt: 't2',
+      updatedAt: 't2',
+    });
+    coordApproveBatch.update(doc(coordDb, 'tasks', 't_phase5d'), {
+      'assigneeStates.mem1.status': 'under_review',
+      updatedAt: 't2',
+    });
+    await assertFails(coordApproveBatch.commit());
+
+    const leaderApproveBatch = writeBatch(leaderDb);
+    leaderApproveBatch.update(doc(leaderDb, 'task_submissions', 'sub_mem1'), {
+      status: 'under_review',
+      reviewedByUid: 'leader1',
+      reviewedByName: 'Leader 1',
+      reviewNotes: 'Leader attempt.',
+      reviewedAt: 't2',
+      updatedAt: 't2',
+    });
+    leaderApproveBatch.update(doc(leaderDb, 'tasks', 't_phase5d'), {
+      'assigneeStates.mem1.status': 'under_review',
+      updatedAt: 't2',
+    });
+    await assertFails(leaderApproveBatch.commit());
+
+    await assertFails(
+      setDoc(doc(coordDb, 'credit_transactions', 'task_t_phase5d_mem1'), {
+        memberUid: 'mem1',
+        type: 'task_reward',
+        amount: 20,
+        taskId: 't_phase5d',
+        submissionId: 'sub_mem1',
+        issuedByUid: 'coord1',
+        createdAt: 't2',
+      }),
+    );
+
+    // Task-specific reviewer CAN read & atomically review non-self submission in scope, CANNOT self-approve own, CANNOT read unrelated submission
+    await assertSucceeds(getDoc(doc(scopedRevDb, 'task_submissions', 'sub_mem1')));
+    await assertFails(getDoc(doc(scopedRevDb, 'task_submissions', 'sub_unrelated')));
+
+    const selfRevBatch = writeBatch(scopedRevDb);
+    selfRevBatch.update(doc(scopedRevDb, 'task_submissions', 'sub_self_rev'), {
+      status: 'under_review',
+      reviewedByUid: 'scoped_rev',
+      reviewedByName: 'Scoped Reviewer',
+      reviewNotes: 'Self approval attempt.',
+      reviewedAt: 't2',
+      updatedAt: 't2',
+    });
+    selfRevBatch.update(doc(scopedRevDb, 'tasks', 't_phase5d'), {
+      'assigneeStates.scoped_rev.status': 'under_review',
+      updatedAt: 't2',
+    });
+    await assertFails(selfRevBatch.commit());
+
+    const validRevBatch = writeBatch(scopedRevDb);
+    validRevBatch.update(doc(scopedRevDb, 'task_submissions', 'sub_mem1'), {
+      status: 'under_review',
+      reviewedByUid: 'scoped_rev',
+      reviewedByName: 'Scoped Reviewer',
+      reviewNotes: 'Inspecting draft.',
+      reviewedAt: 't2',
+      updatedAt: 't2',
+    });
+    validRevBatch.update(doc(scopedRevDb, 'tasks', 't_phase5d'), {
+      'assigneeStates.mem1.status': 'under_review',
+      updatedAt: 't2',
+    });
+    await assertSucceeds(validRevBatch.commit());
+    expect(adminDb).toBeDefined();
   });
 });

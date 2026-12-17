@@ -17,6 +17,7 @@ import { getInitialStage } from '@/config/defaultWorkflows';
 import {
   buildProjectAggregateSummary,
   computeProjectProgress,
+  syncProjectProgressSummaryTransactional,
   validateTaskDependencies,
 } from '@/services/db/projects.repo';
 import {
@@ -61,27 +62,17 @@ function deriveProjectParticipantLists(
 }
 
 export async function syncProjectProgressSummary(projectId: string): Promise<void> {
-  const cleanId = projectId.trim();
-  if (!cleanId) return;
-  const { db } = getFirebaseClient();
-  const projRef = doc(db, COLLECTIONS.PROJECTS, cleanId);
-  const [projSnap, tasksSnap] = await Promise.all([
-    getDoc(projRef),
-    getDocs(query(collection(db, COLLECTIONS.TASKS), where('projectId', '==', cleanId))),
-  ]);
-  if (!projSnap.exists()) return;
-  const projData = projSnap.data() as SocietyProject;
-  if (projData.status === 'archived') return;
-
-  const projectTasks = tasksSnap.docs.map((d) => ({
-    id: d.id,
-    ...(d.data() as Omit<SocietyTask, 'id'>),
-  }));
-  const now = new Date().toISOString();
-  const progressSummary = buildProjectAggregateSummary(projData, projectTasks, now);
-  await updateDoc(projRef, {
-    progressSummary,
-    updatedAt: now,
+  const user = getCallerIdentity();
+  const callerCtx = await getCallerAuthContextSpark(user.uid);
+  const hasGlobalProjectTaskAccess = Boolean(
+    callerCtx.permissions['projects.manage'] ||
+      callerCtx.permissions['tasks.manage'] ||
+      callerCtx.permissions['submissions.review'],
+  );
+  await syncProjectProgressSummaryTransactional({
+    projectId,
+    callerUid: user.uid,
+    hasGlobalProjectTaskAccess,
   });
 }
 

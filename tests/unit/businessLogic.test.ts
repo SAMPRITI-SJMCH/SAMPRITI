@@ -1,5 +1,18 @@
 import { describe, expect, it } from 'vitest';
 import { computeEffectiveEventStatus } from '@/services/db/events.repo';
+import {
+  evaluateReviewAttentionStatus,
+  evaluateTaskDeadlineStatus,
+  getCalendarDayNumber,
+  isValidTimezone,
+} from '@/utils/deadlineEngine';
+import {
+  buildMyDayFeed,
+  canCallerReviewSubmission,
+  canCallerReviewTask,
+  computePersonalWorkspaceStats,
+  hasAnyReviewResponsibility,
+} from '@/utils/workspaceHelpers';
 import { validateAttachmentFile } from '@/services/storage/storage.service';
 import { DEFAULT_CREDIT_POLICY, DEFAULT_PORTAL_CONFIG } from '@/services/db/admin.repo';
 import { COLLECTIONS, toIsoString } from '@/services/db/collections';
@@ -1117,7 +1130,20 @@ describe('Phase 5C Project Management Engine — Dependencies, Progress & Newsle
     );
     expect(unavailableReport.overallAvailable).toBe(false);
     expect(unavailableReport.overallSource).toBe('unavailable_scoped');
+    expect(unavailableReport.overallStale).toBe(true);
     expect(unavailableReport.myWork.percent).toBe(50);
+
+    // Part A: Detects stale aggregate when a visible task is updated newer than summary.updatedAt
+    const newerTasks = memberScopedTasks.map((t, i) =>
+      i === 1 ? { ...t, updatedAt: '2026-12-19T10:00:00Z' } : t,
+    );
+    const staleReport = computeProjectProgress(projectWithSummary, newerTasks, [], [], {
+      canViewAllProjectTasks: false,
+      viewerUid: 'mem1',
+    });
+    expect(staleReport.overallAvailable).toBe(true);
+    expect(staleReport.overallStale).toBe(true);
+    expect(staleReport.staleReason).toBeTruthy();
   });
 
   it('formats project dates deterministically as DD MMM YYYY and humanizes Firestore errors', () => {
@@ -1131,5 +1157,228 @@ describe('Phase 5C Project Management Engine — Dependencies, Progress & Newsle
     expect(formatted.friendlyMessage).not.toContain('L1536');
     expect(formatted.friendlyMessage).not.toContain('assignedTo');
     expect(formatted.technicalDetails).toContain('L1536');
+  });
+});
+
+describe('Phase 5D.1 Daily Workspace, Deadline Intelligence, Scoped Review & Dashboard Config', () => {
+  it('evaluates Asia/Kolkata midnight boundary and never penalizes approved, pending-review, or blocked tasks', () => {
+    expect(isValidTimezone('Asia/Kolkata')).toBe(true);
+    expect(isValidTimezone('Mars/Olympus_Mons')).toBe(false);
+
+    // 2026-12-20T18:29:00Z is 2026-12-20 23:59 IST; +2m is 2026-12-21 00:01 IST
+    const beforeIstMidnight = Date.parse('2026-12-20T18:29:00.000Z');
+    const afterIstMidnight = Date.parse('2026-12-20T18:31:00.000Z');
+    expect(getCalendarDayNumber(afterIstMidnight, 'Asia/Kolkata')).toBe(
+      (getCalendarDayNumber(beforeIstMidnight, 'Asia/Kolkata') || 0) + 1,
+    );
+
+    const deadlineIso = '2026-12-20T12:00:00.000Z'; // 20 Dec 2026 in IST
+    const dueToday = evaluateTaskDeadlineStatus({
+      deadline: deadlineIso,
+      status: 'assigned',
+      timeZone: 'Asia/Kolkata',
+      nowMs: beforeIstMidnight,
+    });
+    expect(dueToday.bucket).toBe('due_today');
+    expect(dueToday.isDueToday).toBe(true);
+    expect(dueToday.isOverdueForMember).toBe(false);
+
+    const overdueNextMorning = evaluateTaskDeadlineStatus({
+      deadline: deadlineIso,
+      status: 'assigned',
+      timeZone: 'Asia/Kolkata',
+      nowMs: afterIstMidnight,
+    });
+    expect(overdueNextMorning.bucket).toBe('overdue');
+    expect(overdueNextMorning.isOverdueForMember).toBe(true);
+    expect(overdueNextMorning.label).toBe('Overdue by 1 Day');
+
+    // Submitted / awaiting review past deadline is NOT overdue for the member
+    const pendingReview = evaluateTaskDeadlineStatus({
+      deadline: deadlineIso,
+      status: 'submitted',
+      timeZone: 'Asia/Kolkata',
+      nowMs: afterIstMidnight,
+    });
+    expect(pendingReview.bucket).toBe('awaiting_review');
+    expect(pendingReview.isOverdueForMember).toBe(false);
+
+    // Blocked prerequisite task is NOT counted overdue
+    const blocked = evaluateTaskDeadlineStatus({
+      deadline: deadlineIso,
+      status: 'assigned',
+      blockedByDependencies: true,
+      timeZone: 'Asia/Kolkata',
+      nowMs: afterIstMidnight,
+    });
+    expect(blocked.bucket).toBe('blocked');
+    expect(blocked.isOverdueForMember).toBe(false);
+
+    // Approved task shows completion label instead of overdue
+    const approvedLate = evaluateTaskDeadlineStatus({
+      deadline: deadlineIso,
+      status: 'approved',
+      completedAt: '2026-12-21T09:00:00.000Z',
+      timeZone: 'Asia/Kolkata',
+      nowMs: afterIstMidnight,
+    });
+    expect(approvedLate.bucket).toBe('completed_late');
+    expect(approvedLate.isOverdueForMember).toBe(false);
+
+    // Reviewer SLA aging escalates at >= 3 days
+    const attn = evaluateReviewAttentionStatus({
+      submittedAt: '2026-12-17T08:00:00.000Z',
+      slaDays: 3,
+      timeZone: 'Asia/Kolkata',
+      nowMs: afterIstMidnight,
+    });
+    expect(attn.isEscalated).toBe(true);
+    expect(attn.ageDays).toBeGreaterThanOrEqual(3);
+  });
+
+  it('deduplicates My Day queue, separates session vs lifetime credits, and strictly enforces reviewer boundaries', () => {
+    const nowMs = Date.parse('2026-12-20T10:00:00.000Z');
+    const overdueRevisionTask = {
+      id: 't_ov_rev',
+      title: 'Draft Citations',
+      description: 'desc',
+      projectId: 'p1',
+      leaderUid: 'leader_no_review',
+      reviewerUids: ['scoped_rev'],
+      assignedTo: ['mem1'],
+      createdByUid: 'admin1',
+      priority: 'urgent' as const,
+      deadline: '2026-12-18T12:00:00.000Z',
+      creditValue: 20,
+      attachments: [],
+      assigneeStates: {
+        mem1: {
+          uid: 'mem1',
+          status: 'revision_required' as const,
+          updatedAt: '2026-12-19T12:00:00.000Z',
+          history: [],
+        },
+      },
+      sessionId: '2026-2027',
+      createdAt: '2026-12-15T00:00:00Z',
+      updatedAt: '2026-12-19T12:00:00Z',
+    };
+
+    const completedTask = {
+      ...overdueRevisionTask,
+      id: 't_done',
+      title: 'Done Task',
+      assigneeStates: {
+        mem1: {
+          uid: 'mem1',
+          status: 'approved' as const,
+          updatedAt: '2026-12-19T12:00:00.000Z',
+          reviewedAt: '2026-12-19T12:00:00.000Z',
+          creditsAwarded: 20,
+          history: [],
+        },
+      },
+    };
+
+    const feed = buildMyDayFeed({
+      uid: 'mem1',
+      myTasks: [overdueRevisionTask, completedTask],
+      allTasks: [overdueRevisionTask, completedTask],
+      submissions: [],
+      projects: [],
+      events: [],
+      effectiveRole: 'member',
+      hasGlobalReviewPerm: false,
+      timeZone: 'Asia/Kolkata',
+      nowMs,
+    });
+    // t_ov_rev MUST appear only ONCE (in overdue, never duplicated into revision_requested)
+    expect(feed.filter((item) => item.id === 'task_t_ov_rev')).toHaveLength(1);
+    expect(feed.find((item) => item.id === 'task_t_ov_rev')?.category).toBe('overdue');
+
+    const stats = computePersonalWorkspaceStats({
+      uid: 'mem1',
+      myTasks: [overdueRevisionTask, completedTask],
+      allTasks: [overdueRevisionTask, completedTask],
+      projects: [],
+      scopedCreditTransactions: [
+        {
+          id: 'tx1',
+          memberUid: 'mem1',
+          memberName: 'Member',
+          type: 'task_reward',
+          amount: 20,
+          reason: 'Task done',
+          issuedByUid: 'scoped_rev',
+          issuedByRole: 'member',
+          sessionId: '2026-2027',
+          createdAt: '2026-12-19T12:00:00Z',
+        },
+      ],
+      lifetimeCredits: 95,
+      timeZone: 'Asia/Kolkata',
+      nowMs,
+    });
+    expect(stats.activeAssignments).toBe(1);
+    expect(stats.completedAssignments).toBe(1);
+    expect(stats.pendingRevisions).toBe(1);
+    expect(stats.overdueAssignments).toBe(1);
+    expect(stats.sessionCredits).toBe(20);
+    expect(stats.lifetimeCredits).toBe(95);
+
+    const pendingSub = {
+      id: 'sub1',
+      taskId: 't_ov_rev',
+      taskTitle: 'Draft Citations',
+      memberUid: 'mem1',
+      memberName: 'Member',
+      taskLeaderUid: 'leader_no_review',
+      taskReviewerUids: ['scoped_rev'],
+      status: 'submitted' as const,
+      summary: 'Submitted summary text.',
+      attachments: [],
+      submittedAt: '2026-12-19T12:00:00Z',
+      updatedAt: '2026-12-19T12:00:00Z',
+    };
+
+    // Pure Team Leader / Coordinator / Ordinary Member CANNOT review without submissions.review or reviewerUids
+    expect(canCallerReviewSubmission(pendingSub, overdueRevisionTask, 'leader_no_review', 'member', false)).toBe(false);
+    expect(hasAnyReviewResponsibility([overdueRevisionTask], 'leader_no_review', 'member', false)).toBe(false);
+    // Task-specific reviewer CAN review task naming them, NOT unrelated tasks, and NEVER own submissions
+    expect(canCallerReviewSubmission(pendingSub, overdueRevisionTask, 'scoped_rev', 'member', false)).toBe(true);
+    expect(canCallerReviewTask({ reviewerUids: ['someone_else'] }, 'scoped_rev', 'member', false)).toBe(false);
+    expect(canCallerReviewSubmission({ ...pendingSub, memberUid: 'scoped_rev' }, overdueRevisionTask, 'scoped_rev', 'super_admin', true)).toBe(false);
+  });
+
+  it('hydrates legacy published configs safely with dashboardPreferences and preserves essential My Work navigation', () => {
+    const legacyLike = {
+      ...DEFAULT_PUBLISHED_CONFIG,
+      navigation: {
+        items: DEFAULT_PUBLISHED_CONFIG.navigation.items.filter((i) => i.moduleKey !== 'my_work' && i.moduleKey !== 'reviews'),
+      },
+      dashboardPreferences: undefined,
+    };
+    const hydrated = hydratePublishedConfig(legacyLike);
+    expect(hydrated.navigation.items.some((i) => i.moduleKey === 'my_work')).toBe(true);
+    expect(hydrated.navigation.items.some((i) => i.moduleKey === 'reviews')).toBe(true);
+    expect(hydrated.dashboardPreferences.operationalTimezone).toBe('Asia/Kolkata');
+
+    const badTimezoneDraft = createInitialDraftFromPublished({
+      ...hydrated,
+      dashboardPreferences: {
+        ...hydrated.dashboardPreferences,
+        operationalTimezone: 'Invalid/Timezone',
+      },
+    });
+    expect(() => validateConfigurationForPublish(badTimezoneDraft)).toThrow(/IANA timezone/i);
+
+    const badWindowDraft = createInitialDraftFromPublished({
+      ...hydrated,
+      dashboardPreferences: {
+        ...hydrated.dashboardPreferences,
+        upcomingDeadlineWindowDays: 99,
+      },
+    });
+    expect(() => validateConfigurationForPublish(badWindowDraft)).toThrow(/deadline window/i);
   });
 });

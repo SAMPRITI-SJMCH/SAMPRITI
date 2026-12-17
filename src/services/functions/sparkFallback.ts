@@ -40,8 +40,8 @@ import {
   withWorkflowRuleIndex,
 } from '@/config/defaultWorkflows';
 import {
-  buildProjectAggregateSummary,
   isTaskFullyApproved,
+  syncProjectProgressSummaryTransactional,
   validateTaskDependencies,
 } from '@/services/db/projects.repo';
 import { assertRoleStatusChangeAllowed } from '@/services/functions/governanceGuards';
@@ -369,30 +369,19 @@ async function recalculateMemberStatsSpark(uid: string): Promise<void> {
   });
 }
 
-async function syncProjectAggregateSpark(projectId: string, nowIso = new Date().toISOString()): Promise<void> {
-  const cleanId = projectId.trim();
-  if (!cleanId) return;
+async function syncProjectAggregateSpark(
+  projectId: string,
+  callerUid: string,
+  hasGlobalProjectTaskAccess: boolean,
+): Promise<void> {
   try {
-    const { db } = getFirebaseClient();
-    const projRef = doc(db, COLLECTIONS.PROJECTS, cleanId);
-    const [projSnap, projTasksSnap] = await Promise.all([
-      getDoc(projRef),
-      getDocs(query(collection(db, COLLECTIONS.TASKS), where('projectId', '==', cleanId))),
-    ]);
-    if (!projSnap.exists() || projSnap.data().status === 'archived') return;
-    const pModel = projSnap.data() as {
-      teams?: Array<{ teamId: string; teamName: string; leaderUid: string; memberUids: string[] }>;
-    };
-    const tModels = projTasksSnap.docs.map((d) => ({
-      id: d.id,
-      ...(d.data() as Record<string, unknown>),
-    })) as Array<import('@/types/domain').SocietyTask>;
-    await updateDoc(projRef, {
-      progressSummary: buildProjectAggregateSummary({ teams: pModel.teams || [] }, tModels, nowIso),
-      updatedAt: nowIso,
+    await syncProjectProgressSummaryTransactional({
+      projectId,
+      callerUid,
+      hasGlobalProjectTaskAccess,
     });
   } catch (err) {
-    console.error('[SAMPRITI Project Aggregate Sync]', cleanId, err);
+    console.error('[SAMPRITI Project Aggregate Sync]', projectId, err);
   }
 }
 
@@ -650,6 +639,27 @@ export const sparkBackendApi = {
       { merge: true },
     );
     return { success: true };
+  },
+
+  async saveMyWorkspacePrefs(payload: {
+    preferredMyWorkLayout?: 'list' | 'kanban';
+    preferredDashboardTab?: 'daily' | 'society';
+  }) {
+    const user = getCallerIdentity();
+    const { db } = getFirebaseClient();
+    const now = new Date().toISOString();
+    const cleanPrefs: Record<string, unknown> = {};
+    if (payload.preferredMyWorkLayout === 'list' || payload.preferredMyWorkLayout === 'kanban') {
+      cleanPrefs.preferredMyWorkLayout = payload.preferredMyWorkLayout;
+    }
+    if (payload.preferredDashboardTab === 'daily' || payload.preferredDashboardTab === 'society') {
+      cleanPrefs.preferredDashboardTab = payload.preferredDashboardTab;
+    }
+    await updateDoc(doc(db, COLLECTIONS.MEMBERS, user.uid), {
+      workspacePrefs: cleanPrefs,
+      updatedAt: now,
+    });
+    return { success: true, workspacePrefs: cleanPrefs };
   },
 
   async reviewEnrollmentRequest(payload: {
@@ -1505,7 +1515,11 @@ export const sparkBackendApi = {
       ...(dependsOnTaskIds.length > 0 ? { dependsOnTaskIds } : {}),
       isRequiredForCompletion,
       ...(subtasks ? { subtasks } : {}),
-      ...(existingData?.taskCompleted ? { taskCompleted: true } : {}),
+      taskCompleted:
+        assignedTo.length > 0 &&
+        assignedTo.every(
+          (u) => (assigneeStates[u] as { status?: string } | undefined)?.status === 'approved',
+        ),
       teamId: payload.teamId || '',
       teamName,
       leaderUid,
@@ -1569,17 +1583,25 @@ export const sparkBackendApi = {
       targetId: ref.id,
       details: { title: payload.title, assignedTo, removedUids, teamName, leaderUid },
     });
+    const hasGlobalProjAccess = Boolean(
+      callerCtx.permissions['projects.manage'] ||
+        callerCtx.permissions['tasks.manage'] ||
+        callerCtx.permissions['submissions.review'],
+    );
     const projectIdsToSync = Array.from(
       new Set([projectIdTrimmed, String(existingData?.projectId || '')].filter(Boolean)),
     );
-    await Promise.all(projectIdsToSync.map((pid) => syncProjectAggregateSpark(pid, now)));
+    await Promise.all(
+      projectIdsToSync.map((pid) => syncProjectAggregateSpark(pid, user.uid, hasGlobalProjAccess)),
+    );
     return { taskId: ref.id };
   },
 
   async deleteTask(payload: { taskId: string }) {
     const user = getCallerIdentity();
     const { db } = getFirebaseClient();
-    const callerRole = await getCallerRole(user.uid);
+    const callerCtx = await getCallerAuthContextSpark(user.uid);
+    const callerRole = callerCtx.role;
     const ref = doc(db, COLLECTIONS.TASKS, payload.taskId);
     const snap = await getDoc(ref);
     const assignedTo: string[] = snap.exists() && Array.isArray(snap.data().assignedTo)
@@ -1589,7 +1611,15 @@ export const sparkBackendApi = {
     await deleteDoc(ref);
     await Promise.all(assignedTo.map((u) => recalculateMemberStatsSpark(u)));
     if (deletedProjectId) {
-      await syncProjectAggregateSpark(deletedProjectId);
+      await syncProjectAggregateSpark(
+        deletedProjectId,
+        user.uid,
+        Boolean(
+          callerCtx.permissions['projects.manage'] ||
+            callerCtx.permissions['tasks.manage'] ||
+            callerCtx.permissions['submissions.review'],
+        ),
+      );
     }
     await writeAudit({
       actorUid: user.uid,
@@ -1648,6 +1678,7 @@ export const sparkBackendApi = {
         : {}),
       [`assigneeStates.${user.uid}.updatedAt`]: now,
       [`assigneeStates.${user.uid}.history`]: history,
+      taskCompleted: false,
       updatedAt: now,
     });
     return { success: true };
@@ -2014,7 +2045,8 @@ export const sparkBackendApi = {
             ...(transactionId ? { [`assigneeStates.${memberUid}.creditAwardedTxId`]: transactionId } : {}),
           }
           : {}),
-        ...(payload.decision === 'approved' &&
+        taskCompleted:
+          payload.decision === 'approved' &&
           (() => {
             const assignees: string[] = Array.isArray(taskData.assignedTo)
               ? (taskData.assignedTo as string[])
@@ -2027,9 +2059,7 @@ export const sparkBackendApi = {
                   : (taskData.assigneeStates as Record<string, { status?: string }> | undefined)?.[aUid]?.status === 'approved',
               )
             );
-          })()
-          ? { taskCompleted: true }
-          : {}),
+          })(),
         updatedAt: now,
       });
 
@@ -2088,7 +2118,15 @@ export const sparkBackendApi = {
     });
 
     if (txResult.projectId) {
-      await syncProjectAggregateSpark(txResult.projectId);
+      await syncProjectAggregateSpark(
+        txResult.projectId,
+        user.uid,
+        Boolean(
+          callerCtx.permissions['projects.manage'] ||
+            callerCtx.permissions['tasks.manage'] ||
+            callerCtx.permissions['submissions.review'],
+        ),
+      );
     }
 
     await dispatchInAppNotifications({

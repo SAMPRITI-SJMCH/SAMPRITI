@@ -266,4 +266,20 @@ export const ADMINISTRATOR_HANDBOOK_ARTICLES: HandbookArticle[] = [
       'Current system boundaries: public registration stays disabled (false), Storage uploads in live production depend on bucket billing, and sampriti.live wiring is pending Stage 3.',
     ],
   },
+  {
+    id: 'daily-workspace',
+    title: '18. Daily Workspace, My Work & Review Inbox',
+    category: 'Portal Operations',
+    studioSection: 'branding',
+    summary: 'Customizing My Daily Workspace, using List vs Kanban in My Work, understanding deadline buckets, and scoping Reviewer Inbox access.',
+    steps: [
+      'Members land on Dashboard -> My Daily Workspace for a deduplicated priority feed (Overdue, Revisions Needed, Due Today, Pending Reviews, Prerequisites), clickable personal stats, and active My Projects.',
+      'Open My Work (/my-work) to filter tasks by view, project, team, priority, deadline, or academic session, toggle subtasks, or move cards cleanly between workflow-allowed Kanban stages.',
+      'Authorized Reviewers (Super Admin, holders of submissions.review, or explicitly appointed task reviewers) see Review Inbox (/reviews) with Pending, Newly Submitted, Resubmitted, Revision Follow-ups, and 3-Day Escalated queues.',
+      'Customize welcome text, operational timezone (default Asia/Kolkata), upcoming deadline window, and homepage section order under Admin Studio -> Branding & Navigation -> Dashboard & Member Workspace Layout.',
+    ],
+    cautions: [
+      'Team Leaders and Project Coordinators NEVER gain approval or credit-award rights automatically; only explicit reviewer designation or submissions.review permission grants Review Inbox actions, and self-approval is always blocked.',
+    ],
+  },
 ];

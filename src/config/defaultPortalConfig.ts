@@ -1,11 +1,49 @@
 import { DEFAULT_CREDIT_POLICY, DEFAULT_PORTAL_CONFIG } from '@/services/db/admin.repo';
+import { DEFAULT_OPERATIONAL_TIMEZONE, isValidTimezone } from '@/utils/deadlineEngine';
 import type {
   CreditPolicySettings,
+  DashboardConfigSettings,
+  DashboardSectionKey,
   DraftPortalConfiguration,
   InstitutionalDesignationConfig,
   PortalConfigSettings,
   PublishedPortalConfiguration,
 } from '@/types/domain';
+
+export const DEFAULT_DASHBOARD_SECTION_ORDER: DashboardSectionKey[] = [
+  'welcome',
+  'my_day',
+  'stats',
+  'my_projects',
+  'quick_actions',
+  'announcements',
+  'society_overview',
+];
+
+export const DEFAULT_DASHBOARD_PREFERENCES: DashboardConfigSettings = {
+  welcomeMessage: '',
+  operationalTimezone: DEFAULT_OPERATIONAL_TIMEZONE,
+  upcomingDeadlineWindowDays: 7,
+  recentAnnouncementCount: 4,
+  defaultMyWorkLayout: 'list',
+  sectionOrder: [...DEFAULT_DASHBOARD_SECTION_ORDER],
+  visibleSections: {
+    welcome: true,
+    my_day: true,
+    stats: true,
+    my_projects: true,
+    quick_actions: true,
+    announcements: true,
+    society_overview: true,
+  },
+  quickActions: {
+    showMemberShortcuts: true,
+    showReviewerShortcuts: true,
+    showLeaderShortcuts: true,
+    showCoordinatorShortcuts: true,
+    showAdminShortcuts: true,
+  },
+};
 
 export const DEFAULT_DESIGNATION_ITEMS: InstitutionalDesignationConfig[] = [
   {
@@ -175,18 +213,21 @@ export const DEFAULT_PUBLISHED_CONFIG: PublishedPortalConfiguration = {
   navigation: {
     items: [
       { moduleKey: 'dashboard', label: 'Dashboard', route: '/', visible: true, minTier: 'member', sortOrder: 1 },
-      { moduleKey: 'events', label: 'Events & Activities', route: '/events', visible: true, minTier: 'member', sortOrder: 2 },
-      { moduleKey: 'tasks', label: 'Task Management', route: '/tasks', visible: true, minTier: 'member', sortOrder: 3 },
-      { moduleKey: 'projects', label: 'Projects', route: '/projects', visible: true, minTier: 'member', sortOrder: 4 },
-      { moduleKey: 'members', label: 'Member Directory', route: '/members', visible: true, minTier: 'member', sortOrder: 5 },
-      { moduleKey: 'profile', label: 'My Profile', route: '/members/__self__', visible: true, minTier: 'member', sortOrder: 6 },
-      { moduleKey: 'credits', label: 'Performance & Credits', route: '/credits', visible: true, minTier: 'member', sortOrder: 7 },
-      { moduleKey: 'leaderboard', label: 'Leaderboard', route: '/leaderboard', visible: true, minTier: 'member', sortOrder: 8 },
-      { moduleKey: 'announcements', label: 'Announcements', route: '/announcements', visible: true, minTier: 'member', sortOrder: 9 },
-      { moduleKey: 'notifications', label: 'Notifications', route: '/notifications', visible: true, minTier: 'member', sortOrder: 10 },
-      { moduleKey: 'admin', label: 'Admin Studio', route: '/admin', visible: true, minTier: 'secretary', sortOrder: 11 },
+      { moduleKey: 'my_work', label: 'My Work', route: '/my-work', visible: true, minTier: 'member', sortOrder: 2 },
+      { moduleKey: 'reviews', label: 'Review Inbox', route: '/reviews', visible: true, minTier: 'member', sortOrder: 3 },
+      { moduleKey: 'events', label: 'Events & Activities', route: '/events', visible: true, minTier: 'member', sortOrder: 4 },
+      { moduleKey: 'tasks', label: 'Task Management', route: '/tasks', visible: true, minTier: 'member', sortOrder: 5 },
+      { moduleKey: 'projects', label: 'Projects', route: '/projects', visible: true, minTier: 'member', sortOrder: 6 },
+      { moduleKey: 'members', label: 'Member Directory', route: '/members', visible: true, minTier: 'member', sortOrder: 7 },
+      { moduleKey: 'profile', label: 'My Profile', route: '/members/__self__', visible: true, minTier: 'member', sortOrder: 8 },
+      { moduleKey: 'credits', label: 'Performance & Credits', route: '/credits', visible: true, minTier: 'member', sortOrder: 9 },
+      { moduleKey: 'leaderboard', label: 'Leaderboard', route: '/leaderboard', visible: true, minTier: 'member', sortOrder: 10 },
+      { moduleKey: 'announcements', label: 'Announcements', route: '/announcements', visible: true, minTier: 'member', sortOrder: 11 },
+      { moduleKey: 'notifications', label: 'Notifications', route: '/notifications', visible: true, minTier: 'member', sortOrder: 12 },
+      { moduleKey: 'admin', label: 'Admin Studio', route: '/admin', visible: true, minTier: 'secretary', sortOrder: 13 },
     ],
   },
+  dashboardPreferences: DEFAULT_DASHBOARD_PREFERENCES,
 };
 
 export function hydratePublishedConfig(
@@ -316,6 +357,30 @@ export function hydratePublishedConfig(
           Array.isArray(rawPublished.navigation?.items) && rawPublished.navigation.items.length > 0
             ? [...rawPublished.navigation.items]
             : [...base.navigation.items];
+        if (!rawItems.some((item) => item.moduleKey === 'my_work')) {
+          const dashIdx = rawItems.findIndex((item) => item.moduleKey === 'dashboard');
+          const myWorkNav = {
+            moduleKey: 'my_work' as const,
+            label: 'My Work',
+            route: '/my-work',
+            visible: true,
+            minTier: 'member' as const,
+            sortOrder: 2,
+          };
+          rawItems.splice(dashIdx >= 0 ? dashIdx + 1 : 0, 0, myWorkNav);
+        }
+        if (!rawItems.some((item) => item.moduleKey === 'reviews')) {
+          const myWorkIdx = rawItems.findIndex((item) => item.moduleKey === 'my_work');
+          const reviewsNav = {
+            moduleKey: 'reviews' as const,
+            label: 'Review Inbox',
+            route: '/reviews',
+            visible: true,
+            minTier: 'member' as const,
+            sortOrder: 3,
+          };
+          rawItems.splice(myWorkIdx >= 0 ? myWorkIdx + 1 : 1, 0, reviewsNav);
+        }
         if (!rawItems.some((item) => item.moduleKey === 'projects')) {
           const idx = rawItems.findIndex((item) => item.moduleKey === 'tasks');
           const projectsNav = {
@@ -324,7 +389,7 @@ export function hydratePublishedConfig(
             route: '/projects',
             visible: true,
             minTier: 'member' as const,
-            sortOrder: 4,
+            sortOrder: 6,
           };
           if (idx >= 0) {
             rawItems.splice(idx + 1, 0, projectsNav);
@@ -335,6 +400,42 @@ export function hydratePublishedConfig(
         return rawItems;
       })(),
     },
+    dashboardPreferences: (() => {
+      const rawDash = rawPublished.dashboardPreferences;
+      const incomingOrder = Array.isArray(rawDash?.sectionOrder)
+        ? rawDash!.sectionOrder.filter((k): k is DashboardSectionKey =>
+            DEFAULT_DASHBOARD_SECTION_ORDER.includes(k),
+          )
+        : [];
+      const completeOrder = [
+        ...incomingOrder,
+        ...DEFAULT_DASHBOARD_SECTION_ORDER.filter((k) => !incomingOrder.includes(k)),
+      ];
+      return {
+        ...DEFAULT_DASHBOARD_PREFERENCES,
+        ...(rawDash || {}),
+        operationalTimezone: isValidTimezone(rawDash?.operationalTimezone)
+          ? rawDash!.operationalTimezone
+          : DEFAULT_DASHBOARD_PREFERENCES.operationalTimezone,
+        upcomingDeadlineWindowDays: Number.isFinite(rawDash?.upcomingDeadlineWindowDays)
+          ? Math.min(30, Math.max(1, Number(rawDash!.upcomingDeadlineWindowDays)))
+          : DEFAULT_DASHBOARD_PREFERENCES.upcomingDeadlineWindowDays,
+        recentAnnouncementCount: Number.isFinite(rawDash?.recentAnnouncementCount)
+          ? Math.min(12, Math.max(1, Number(rawDash!.recentAnnouncementCount)))
+          : DEFAULT_DASHBOARD_PREFERENCES.recentAnnouncementCount,
+        defaultMyWorkLayout:
+          rawDash?.defaultMyWorkLayout === 'kanban' ? 'kanban' : 'list',
+        sectionOrder: completeOrder,
+        visibleSections: {
+          ...DEFAULT_DASHBOARD_PREFERENCES.visibleSections,
+          ...(rawDash?.visibleSections || {}),
+        },
+        quickActions: {
+          ...DEFAULT_DASHBOARD_PREFERENCES.quickActions,
+          ...(rawDash?.quickActions || {}),
+        },
+      };
+    })(),
   };
 }
 
@@ -416,12 +517,32 @@ export function validateConfigurationForPublish(cfg: PublishedPortalConfiguratio
   if (!cfg.taxonomy.announcementCategories.some((c) => c.enabled)) {
     throw new Error('At least one announcement category must remain enabled.');
   }
-  const essentialModules = ['dashboard', 'members', 'admin'] as const;
+  const essentialModules = ['dashboard', 'my_work', 'members', 'admin'] as const;
   for (const mod of essentialModules) {
     if (!cfg.navigation.items.some((i) => i.moduleKey === mod && i.visible)) {
       throw new Error(
-        `Essential module "${mod}" cannot be hidden so recovery, enrollment approvals, and administration remain accessible.`,
+        `Essential module "${mod}" cannot be hidden so daily workspace, recovery, enrollment approvals, and administration remain accessible.`,
       );
+    }
+  }
+  if (cfg.dashboardPreferences) {
+    const dp = cfg.dashboardPreferences;
+    if (!isValidTimezone(dp.operationalTimezone)) {
+      throw new Error('Dashboard operational timezone must be a valid IANA timezone (e.g., Asia/Kolkata).');
+    }
+    if (
+      !Number.isFinite(dp.upcomingDeadlineWindowDays) ||
+      dp.upcomingDeadlineWindowDays < 1 ||
+      dp.upcomingDeadlineWindowDays > 30
+    ) {
+      throw new Error('Upcoming deadline window must be between 1 and 30 days.');
+    }
+    if (
+      !Number.isFinite(dp.recentAnnouncementCount) ||
+      dp.recentAnnouncementCount < 1 ||
+      dp.recentAnnouncementCount > 12
+    ) {
+      throw new Error('Recent announcement count must be between 1 and 12.');
     }
   }
 }

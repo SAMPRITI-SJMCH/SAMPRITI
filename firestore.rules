@@ -472,6 +472,7 @@ service cloud.firestore {
     function validProjectProgressSummary(summary) {
       return summary is map
         && summary.keys().hasAll([
+          'revision',
           'totalTasks',
           'requiredTasks',
           'completedRequiredTasks',
@@ -479,6 +480,7 @@ service cloud.firestore {
           'teamAggregates',
           'updatedAt'
         ])
+        && summary.revision is int && summary.revision >= 1
         && summary.totalTasks is int && summary.totalTasks >= 0
         && summary.requiredTasks is int && summary.requiredTasks >= 0
         && summary.completedRequiredTasks is int && summary.completedRequiredTasks >= 0
@@ -486,6 +488,19 @@ service cloud.firestore {
         && summary.blockedTasks is int && summary.blockedTasks >= 0
         && summary.teamAggregates is map
         && summary.updatedAt is string;
+    }
+
+    function validProjectProgressRevision(oldData, newData) {
+      return !newData.diff(oldData).affectedKeys().hasAny(['progressSummary'])
+        || (
+          validProjectProgressSummary(newData.progressSummary)
+          && (
+            !('progressSummary' in oldData)
+            || !(oldData.progressSummary is map)
+            || !('revision' in oldData.progressSummary)
+            || newData.progressSummary.revision > oldData.progressSummary.revision
+          )
+        );
     }
 
     function taskPrimaryPrerequisiteMet(tData) {
@@ -2279,11 +2294,21 @@ service cloud.firestore {
         && request.resource.data.id == projectId
         && request.resource.data.title is string && request.resource.data.title.size() >= 2
         && request.resource.data.status in ['draft', 'planned', 'active']
+        && request.resource.data.coordinatorUids is list
+        && request.resource.data.teams is list
+        && request.resource.data.leaderUids is list
+        && request.resource.data.participantMemberUids is list
+        && (!('progressSummary' in request.resource.data) || validProjectProgressSummary(request.resource.data.progressSummary))
         && (!('sessionId' in request.resource.data) || sessionNotArchived(request.resource.data.sessionId));
 
       allow update: if (!('sessionId' in resource.data) || sessionNotArchived(resource.data.sessionId))
         && resource.data.status != 'archived'
         && request.resource.data.id == projectId
+        && request.resource.data.coordinatorUids is list
+        && request.resource.data.teams is list
+        && request.resource.data.leaderUids is list
+        && request.resource.data.participantMemberUids is list
+        && validProjectProgressRevision(resource.data, request.resource.data)
         && (
           (
             hasPermission('projects.manage')

@@ -1,9 +1,15 @@
 import React, { useState } from 'react';
-import { ArrowDown, ArrowUp, ImagePlus, Info, Palette, Upload } from 'lucide-react';
+import { ArrowDown, ArrowUp, ImagePlus, Info, LayoutDashboard, Palette, Upload } from 'lucide-react';
 import { useAuth } from '@/contexts/AuthContext';
 import { STORAGE_UPLOADS_ENABLED } from '@/config/firebase.config';
+import { DEFAULT_DASHBOARD_PREFERENCES } from '@/config/defaultPortalConfig';
 import { uploadBrandingLogo } from '@/services/storage/storage.service';
-import type { DraftPortalConfiguration, NavigationItemConfig } from '@/types/domain';
+import type {
+  DashboardConfigSettings,
+  DashboardSectionKey,
+  DraftPortalConfiguration,
+  NavigationItemConfig,
+} from '@/types/domain';
 
 interface BrandingNavigationTabProps {
   draft: DraftPortalConfiguration;
@@ -409,6 +415,7 @@ export const BrandingNavigationTab: React.FC<BrandingNavigationTabProps> = ({
                   const isEssential =
                     item.moduleKey === 'admin' ||
                     item.moduleKey === 'dashboard' ||
+                    item.moduleKey === 'my_work' ||
                     item.moduleKey === 'members';
                   return (
                     <label
@@ -470,6 +477,242 @@ export const BrandingNavigationTab: React.FC<BrandingNavigationTabProps> = ({
             </div>
           ))}
         </div>
+      </div>
+
+      {/* Dashboard & Member Workspace Preferences (No-Code Configuration) */}
+      <div className="portal-card p-6 space-y-5">
+        <div className="flex items-center gap-2">
+          <LayoutDashboard className="h-5 w-5 text-navy-800" />
+          <div>
+            <h2 className="font-serif text-xl font-bold text-navy-900">
+              Dashboard &amp; Member Workspace Layout
+            </h2>
+            <p className="text-xs text-slate-600">
+              Configure section visibility, ordering, welcome message, operational timezone, deadline
+              lookahead window, quick actions, and default My Work view without touching source code.
+            </p>
+          </div>
+        </div>
+
+        {(() => {
+          const dashPrefs: DashboardConfigSettings = {
+            ...DEFAULT_DASHBOARD_PREFERENCES,
+            ...(draft.dashboardPreferences || {}),
+            visibleSections: {
+              ...DEFAULT_DASHBOARD_PREFERENCES.visibleSections,
+              ...(draft.dashboardPreferences?.visibleSections || {}),
+            },
+            quickActions: {
+              ...DEFAULT_DASHBOARD_PREFERENCES.quickActions,
+              ...(draft.dashboardPreferences?.quickActions || {}),
+            },
+          };
+          const updateDash = (updater: (cur: DashboardConfigSettings) => DashboardConfigSettings) => {
+            onChangeDraft(
+              (prev) => ({
+                ...prev,
+                dashboardPreferences: updater({
+                  ...DEFAULT_DASHBOARD_PREFERENCES,
+                  ...(prev.dashboardPreferences || {}),
+                  visibleSections: {
+                    ...DEFAULT_DASHBOARD_PREFERENCES.visibleSections,
+                    ...(prev.dashboardPreferences?.visibleSections || {}),
+                  },
+                  quickActions: {
+                    ...DEFAULT_DASHBOARD_PREFERENCES.quickActions,
+                    ...(prev.dashboardPreferences?.quickActions || {}),
+                  },
+                }),
+              }),
+              'dashboardPreferences',
+            );
+          };
+          const sectionLabels: Record<DashboardSectionKey, string> = {
+            welcome: 'Personalized Welcome Banner',
+            my_day: 'My Day (Prioritized Action Queue)',
+            stats: 'Personal Statistics Cards',
+            my_projects: 'My Active Projects',
+            quick_actions: 'Permission-Aware Quick Actions',
+            announcements: 'Recent Society Announcements',
+            society_overview: 'Society Overview & Analytics Tab',
+          };
+          const moveSection = (index: number, delta: -1 | 1) => {
+            const target = index + delta;
+            if (target < 0 || target >= dashPrefs.sectionOrder.length) return;
+            const copy = [...dashPrefs.sectionOrder];
+            const tmp = copy[index];
+            copy[index] = copy[target];
+            copy[target] = tmp;
+            updateDash((cur) => ({ ...cur, sectionOrder: copy }));
+          };
+
+          return (
+            <div className="space-y-5 text-xs">
+              <div className="grid grid-cols-1 sm:grid-cols-2 lg:grid-cols-4 gap-4">
+                <div className="sm:col-span-2">
+                  <label className="font-semibold uppercase text-navy-800">
+                    Custom Welcome Subtitle (Optional)
+                  </label>
+                  <input
+                    value={dashPrefs.welcomeMessage || ''}
+                    onChange={(e) => updateDash((cur) => ({ ...cur, welcomeMessage: e.target.value }))}
+                    placeholder="Optional society notice or daily focus note"
+                    className="input-field mt-1"
+                  />
+                </div>
+                <div>
+                  <label className="font-semibold uppercase text-navy-800">
+                    Operational Timezone
+                  </label>
+                  <input
+                    value={dashPrefs.operationalTimezone}
+                    onChange={(e) =>
+                      updateDash((cur) => ({ ...cur, operationalTimezone: e.target.value }))
+                    }
+                    placeholder="Asia/Kolkata"
+                    className="input-field mt-1"
+                  />
+                </div>
+                <div>
+                  <label className="font-semibold uppercase text-navy-800">
+                    Default My Work Layout
+                  </label>
+                  <select
+                    value={dashPrefs.defaultMyWorkLayout}
+                    onChange={(e) =>
+                      updateDash((cur) => ({
+                        ...cur,
+                        defaultMyWorkLayout: e.target.value === 'kanban' ? 'kanban' : 'list',
+                      }))
+                    }
+                    className="input-field mt-1"
+                  >
+                    <option value="list">Comfortable List View</option>
+                    <option value="kanban">Personal Kanban View</option>
+                  </select>
+                </div>
+                <div>
+                  <label className="font-semibold uppercase text-navy-800">
+                    Upcoming Deadline Window (Days)
+                  </label>
+                  <input
+                    type="number"
+                    min={1}
+                    max={30}
+                    value={dashPrefs.upcomingDeadlineWindowDays}
+                    onChange={(e) =>
+                      updateDash((cur) => ({
+                        ...cur,
+                        upcomingDeadlineWindowDays: Number(e.target.value) || 7,
+                      }))
+                    }
+                    className="input-field mt-1"
+                  />
+                </div>
+                <div>
+                  <label className="font-semibold uppercase text-navy-800">
+                    Recent Announcements Shown
+                  </label>
+                  <input
+                    type="number"
+                    min={1}
+                    max={12}
+                    value={dashPrefs.recentAnnouncementCount}
+                    onChange={(e) =>
+                      updateDash((cur) => ({
+                        ...cur,
+                        recentAnnouncementCount: Number(e.target.value) || 4,
+                      }))
+                    }
+                    className="input-field mt-1"
+                  />
+                </div>
+              </div>
+
+              <div className="grid grid-cols-1 lg:grid-cols-2 gap-5">
+                <div className="space-y-2">
+                  <p className="font-bold uppercase text-navy-800">Dashboard Section Visibility &amp; Order</p>
+                  {dashPrefs.sectionOrder.map((key, idx) => (
+                    <div
+                      key={key}
+                      className="flex items-center justify-between gap-3 rounded-xl border border-beige-200 bg-beige-50/70 px-3.5 py-2"
+                    >
+                      <label className="flex items-center gap-2 font-medium text-navy-900">
+                        <input
+                          type="checkbox"
+                          checked={Boolean(dashPrefs.visibleSections[key])}
+                          onChange={(e) =>
+                            updateDash((cur) => ({
+                              ...cur,
+                              visibleSections: {
+                                ...cur.visibleSections,
+                                [key]: e.target.checked,
+                              },
+                            }))
+                          }
+                        />
+                        <span>{sectionLabels[key]}</span>
+                      </label>
+                      <div className="flex items-center gap-1">
+                        <button
+                          type="button"
+                          disabled={idx === 0}
+                          onClick={() => moveSection(idx, -1)}
+                          aria-label={`Move ${sectionLabels[key]} up`}
+                          className="rounded-lg border border-beige-300 bg-white p-1 text-navy-800 hover:bg-beige-100 disabled:opacity-40"
+                        >
+                          <ArrowUp className="h-3.5 w-3.5" />
+                        </button>
+                        <button
+                          type="button"
+                          disabled={idx === dashPrefs.sectionOrder.length - 1}
+                          onClick={() => moveSection(idx, 1)}
+                          aria-label={`Move ${sectionLabels[key]} down`}
+                          className="rounded-lg border border-beige-300 bg-white p-1 text-navy-800 hover:bg-beige-100 disabled:opacity-40"
+                        >
+                          <ArrowDown className="h-3.5 w-3.5" />
+                        </button>
+                      </div>
+                    </div>
+                  ))}
+                </div>
+
+                <div className="space-y-2">
+                  <p className="font-bold uppercase text-navy-800">Quick Action Shortcut Groups</p>
+                  {(
+                    [
+                      ['showMemberShortcuts', 'Regular Member Shortcuts (My Work, Submit, Projects, Events)'],
+                      ['showReviewerShortcuts', 'Reviewer Shortcuts (Review Inbox, Pending & Follow-ups)'],
+                      ['showLeaderShortcuts', 'Team Leader Shortcuts (Led Teams & Progress)'],
+                      ['showCoordinatorShortcuts', 'Project Coordinator Shortcuts (Workspaces, Milestones, Updates)'],
+                      ['showAdminShortcuts', 'Secretary & Super Admin Shortcuts (Studio, Governance, System Health)'],
+                    ] as const
+                  ).map(([field, label]) => (
+                    <label
+                      key={field}
+                      className="flex items-center gap-2 rounded-xl border border-beige-200 bg-beige-50/70 px-3.5 py-2.5 text-navy-900"
+                    >
+                      <input
+                        type="checkbox"
+                        checked={Boolean(dashPrefs.quickActions[field])}
+                        onChange={(e) =>
+                          updateDash((cur) => ({
+                            ...cur,
+                            quickActions: {
+                              ...cur.quickActions,
+                              [field]: e.target.checked,
+                            },
+                          }))
+                        }
+                      />
+                      <span>{label}</span>
+                    </label>
+                  ))}
+                </div>
+              </div>
+            </div>
+          );
+        })()}
       </div>
     </div>
   );

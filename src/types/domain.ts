@@ -82,6 +82,11 @@ export interface MemberStats {
   lastCreditTxId?: string;
 }
 
+export interface MemberWorkspacePreferences {
+  preferredMyWorkLayout?: 'list' | 'kanban';
+  preferredDashboardTab?: 'daily' | 'society';
+}
+
 export interface MemberProfile {
   uid: string;
   name: string;
@@ -96,6 +101,7 @@ export interface MemberProfile {
   bio?: string;
   avatarUrl?: string;
   avatarStoragePath?: string;
+  workspacePrefs?: MemberWorkspacePreferences;
   joinedAt: string;
   status: MemberStatus;
   stats: MemberStats;
@@ -642,6 +648,8 @@ export interface AnnouncementCategoryConfig {
 
 export type PortalModuleKey =
   | 'dashboard'
+  | 'my_work'
+  | 'reviews'
   | 'events'
   | 'tasks'
   | 'projects'
@@ -652,6 +660,32 @@ export type PortalModuleKey =
   | 'announcements'
   | 'notifications'
   | 'admin';
+
+export type DashboardSectionKey =
+  | 'welcome'
+  | 'my_day'
+  | 'stats'
+  | 'my_projects'
+  | 'quick_actions'
+  | 'announcements'
+  | 'society_overview';
+
+export interface DashboardConfigSettings {
+  welcomeMessage?: string;
+  operationalTimezone: string;
+  upcomingDeadlineWindowDays: number;
+  recentAnnouncementCount: number;
+  defaultMyWorkLayout: 'list' | 'kanban';
+  sectionOrder: DashboardSectionKey[];
+  visibleSections: Record<DashboardSectionKey, boolean>;
+  quickActions: {
+    showMemberShortcuts: boolean;
+    showReviewerShortcuts: boolean;
+    showLeaderShortcuts: boolean;
+    showCoordinatorShortcuts: boolean;
+    showAdminShortcuts: boolean;
+  };
+}
 
 export interface NavigationItemConfig {
   moduleKey: PortalModuleKey;
@@ -731,6 +765,7 @@ export interface PublishedPortalConfiguration {
   navigation: {
     items: NavigationItemConfig[];
   };
+  dashboardPreferences?: DashboardConfigSettings;
 }
 
 export interface DraftPortalConfiguration extends PublishedPortalConfiguration {
@@ -1992,6 +2027,7 @@ export interface ProjectTeamAggregateProgress {
 }
 
 export interface ProjectAggregateSummary {
+  revision?: number;
   totalTasks: number;
   requiredTasks: number;
   completedRequiredTasks: number;
