@@ -43,6 +43,76 @@ export function resolveNotificationPrefs(
   };
 }
 
+const ALLOWED_INTERNAL_PREFIXES = new Set([
+  '',
+  'my-work',
+  'reviews',
+  'events',
+  'tasks',
+  'projects',
+  'members',
+  'profile',
+  'credits',
+  'leaderboard',
+  'announcements',
+  'notifications',
+  'calendar',
+  'admin',
+  'website-preview',
+]);
+
+/**
+ * Validates and sanitizes internal application navigation routes, rejecting protocol-relative URLs (`//...`),
+ * backslashes (`/\...`), external origins, unsafe schemes, path traversal (`..`), control characters, and unknown prefixes.
+ */
+export function sanitizeInternalRoute(rawRoute: unknown, fallback = '/'): string {
+  if (typeof rawRoute !== 'string') return fallback;
+  const trimmed = rawRoute.trim();
+  if (!trimmed || !trimmed.startsWith('/')) return fallback;
+  if (trimmed.startsWith('//') || trimmed.startsWith('/\\')) return fallback;
+  if (/[\x00-\x1f\s\\]/.test(trimmed)) return fallback;
+  const lower = trimmed.toLowerCase();
+  if (
+    lower.includes('..') ||
+    lower.includes('%2f') ||
+    lower.includes('%5c') ||
+    lower.includes('javascript:') ||
+    lower.includes('data:') ||
+    lower.includes('@')
+  ) {
+    return fallback;
+  }
+  const [pathOnly, queryPart] = trimmed.split('?');
+  if (queryPart && !/^[a-zA-Z0-9_=&.-]+$/.test(queryPart)) return fallback;
+  if (pathOnly === '/') return trimmed;
+  if (!/^\/[a-zA-Z0-9_-]+(\/[a-zA-Z0-9_-]+)*$/.test(pathOnly)) return fallback;
+  const firstSegment = pathOnly.slice(1).split('/')[0] || '';
+  if (!ALLOWED_INTERNAL_PREFIXES.has(firstSegment)) return fallback;
+  return trimmed;
+}
+
+/**
+ * Validates optional external meeting links (`https://` only) or internal routes.
+ */
+export function sanitizeMeetingUrl(rawUrl: unknown): string | undefined {
+  if (typeof rawUrl !== 'string') return undefined;
+  const trimmed = rawUrl.trim();
+  if (!trimmed) return undefined;
+  if (trimmed.startsWith('/')) {
+    const clean = sanitizeInternalRoute(trimmed, '');
+    return clean || undefined;
+  }
+  try {
+    const parsed = new URL(trimmed);
+    if (parsed.protocol === 'https:' && parsed.hostname) {
+      return parsed.toString();
+    }
+    return undefined;
+  } catch {
+    return undefined;
+  }
+}
+
 export function inferNotificationCategory(
   type: NotificationType | string,
   explicitCategory?: NotificationCategory,
@@ -56,7 +126,13 @@ export function inferNotificationCategory(
       return 'announcements';
     case 'event_update':
     case 'competition_result':
+    case 'calendar_reminder':
+    case 'schedule_updated':
+    case 'schedule_cancelled':
+    case 'schedule_invited':
       return 'events';
+    case 'reminder_due':
+      return 'tasks';
     case 'credit_adjusted':
       return 'credits';
     case 'role_changed':
@@ -108,7 +184,11 @@ export function inferNotificationPriority(
     n.type === 'review_requested' ||
     n.type === 'submission_received' ||
     n.type === 'mention' ||
-    n.type === 'project_announcement'
+    n.type === 'project_announcement' ||
+    n.type === 'schedule_updated' ||
+    n.type === 'schedule_cancelled' ||
+    n.type === 'schedule_invited' ||
+    n.type === 'reminder_due'
   ) {
     return 'high';
   }

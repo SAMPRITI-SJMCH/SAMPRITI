@@ -8,6 +8,7 @@ import {
 import type {
   CreditTransaction,
   MemberProfile,
+  PersonalReminder,
   SocietyEvent,
   SocietyProject,
   SocietyTask,
@@ -211,6 +212,7 @@ export function buildMyDayFeed(params: {
   submissions: TaskSubmission[];
   projects: SocietyProject[];
   events: SocietyEvent[];
+  personalReminders?: PersonalReminder[];
   effectiveRole: UserRole;
   hasGlobalReviewPerm: boolean;
   timeZone?: string | null;
@@ -224,6 +226,7 @@ export function buildMyDayFeed(params: {
     submissions,
     projects,
     events,
+    personalReminders = [],
     effectiveRole,
     hasGlobalReviewPerm,
   } = params;
@@ -400,6 +403,39 @@ export function buildMyDayFeed(params: {
       statusLabel: evt.status === 'ongoing' ? 'Ongoing' : 'Upcoming',
       actionLabel: 'View Event',
       actionRoute: `/events?event=${encodeURIComponent(evt.id)}`,
+    });
+  }
+
+  // Personal Reminders owned exclusively by uid
+  for (const rem of personalReminders) {
+    if (rem.ownerUid !== uid || rem.completed) continue;
+    if (rem.snoozedUntil && new Date(rem.snoozedUntil).getTime() > nowMs) continue;
+    const dl = evaluateTaskDeadlineStatus({
+      deadline: rem.startAt,
+      status: 'assigned',
+      timeZone: tz,
+      upcomingWindowDays: windowDays,
+      nowMs,
+    });
+    if (!dl.isOverdueForMember && !dl.isDueToday && !dl.isDueSoon) continue;
+    const targetBucket: MyDayCategory = dl.isOverdueForMember
+      ? 'overdue'
+      : dl.isDueToday
+        ? 'due_today'
+        : 'due_soon';
+    buckets[targetBucket].push({
+      id: `rem_${rem.id}`,
+      category: targetBucket,
+      categoryLabel: 'Personal Reminder',
+      title: rem.title,
+      contextLabel: rem.notes ? `Private Note: ${rem.notes.slice(0, 60)}` : 'Private Personal Reminder',
+      deadlineLabel: dl.label,
+      deadlineTone: dl.tone,
+      formattedDate: dl.formattedDate,
+      statusLabel: rem.allDay ? 'All Day' : rem.dueTime || 'Scheduled',
+      priority: rem.priority,
+      actionLabel: 'Open Calendar',
+      actionRoute: '/calendar',
     });
   }
 

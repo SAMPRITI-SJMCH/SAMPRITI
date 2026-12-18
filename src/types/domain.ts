@@ -10,6 +10,7 @@ export type PermissionKey =
   | 'submissions.review'
   | 'credits.award'
   | 'announcements.manage'
+  | 'calendar.manage'
   | 'config.edit_draft'
   | 'cms.content.edit'
   | 'cms.pages.manage'
@@ -86,6 +87,9 @@ export interface MemberStats {
 export interface MemberWorkspacePreferences {
   preferredMyWorkLayout?: 'list' | 'kanban';
   preferredDashboardTab?: 'daily' | 'society';
+  preferredCalendarView?: CalendarViewMode;
+  preferredCalendarScope?: CalendarScope;
+  preferredCalendarFirstDay?: 0 | 1;
 }
 
 export interface MemberNotificationPreferences {
@@ -591,6 +595,11 @@ export type NotificationType =
   | 'announcement_required'
   | 'event_update'
   | 'competition_result'
+  | 'calendar_reminder'
+  | 'schedule_updated'
+  | 'schedule_cancelled'
+  | 'schedule_invited'
+  | 'reminder_due'
   | 'role_changed'
   | 'governance';
 
@@ -742,6 +751,7 @@ export type PortalModuleKey =
   | 'events'
   | 'tasks'
   | 'projects'
+  | 'calendar'
   | 'members'
   | 'profile'
   | 'credits'
@@ -753,6 +763,7 @@ export type PortalModuleKey =
 export type DashboardSectionKey =
   | 'welcome'
   | 'my_day'
+  | 'upcoming_schedule'
   | 'stats'
   | 'my_projects'
   | 'quick_actions'
@@ -855,6 +866,7 @@ export interface PublishedPortalConfiguration {
     items: NavigationItemConfig[];
   };
   dashboardPreferences?: DashboardConfigSettings;
+  calendarConfig?: CalendarConfigSettings;
 }
 
 export interface DraftPortalConfiguration extends PublishedPortalConfiguration {
@@ -2236,4 +2248,229 @@ export interface ProjectTemplate {
   createdByUid: string;
   createdAt: string;
   updatedAt: string;
+}
+
+// =========================================================
+// Phase 5D.2B — Unified Calendar, Recurrence, Reminders & Academic Planning
+// =========================================================
+
+export type CalendarViewMode = 'month' | 'week' | 'day' | 'agenda';
+
+export type CalendarScope =
+  | 'my_calendar'
+  | 'society_calendar'
+  | 'project_calendar'
+  | 'team_calendar'
+  | 'leadership_calendar';
+
+export type CalendarEventVisibility =
+  | 'all_members'
+  | 'team_and_project'
+  | 'leadership_only'
+  | 'selected_participants';
+
+export type CalendarEventStatus =
+  | 'draft'
+  | 'published'
+  | 'rescheduled'
+  | 'cancelled'
+  | 'archived';
+
+export type RecurrenceFrequency = 'daily' | 'weekly' | 'monthly' | 'yearly';
+
+export interface RecurrenceRule {
+  freq: RecurrenceFrequency;
+  interval: number;
+  /** 0 = Sunday .. 6 = Saturday */
+  weekdays?: number[];
+  endType: 'never' | 'date' | 'count';
+  endDate?: string;
+  maxOccurrences?: number;
+}
+
+export interface RecurrenceExceptionEntry {
+  action: 'cancelled' | 'modified';
+  title?: string;
+  startAt?: string;
+  endAt?: string;
+  location?: string;
+  notes?: string;
+  reason?: string;
+  updatedAt?: string;
+}
+
+export interface CalendarHistoryEntry {
+  action: 'created' | 'updated' | 'rescheduled' | 'cancelled' | 'archived' | 'series_split';
+  actorUid: string;
+  actorName: string;
+  note?: string;
+  timestamp: string;
+}
+
+/**
+ * Clean Phase 5D.2C integration stub allowing calendar schedules to link to formal meetings later
+ * without implementing full meeting minutes or attendance management in Phase 5D.2B.
+ */
+export interface CalendarMeetingIntegrationHook {
+  meetingId?: string;
+  agendaStatus?: 'none' | 'planned' | 'linked';
+}
+
+export interface CalendarEventRecord {
+  id: string;
+  title: string;
+  description: string;
+  category: string;
+  color: string;
+  startAt: string;
+  endAt: string;
+  allDay: boolean;
+  isMultiDay: boolean;
+  timezone: string;
+  location?: string;
+  meetingUrl?: string;
+  priority: TaskPriority;
+  organizerUid: string;
+  organizerName: string;
+  participantUids: string[];
+  projectId?: string;
+  projectTitle?: string;
+  teamId?: string;
+  teamName?: string;
+  visibility: CalendarEventVisibility;
+  status: CalendarEventStatus;
+  reminderIntervalsMinutes: number[];
+  recurrence?: RecurrenceRule | null;
+  exceptions?: Record<string, RecurrenceExceptionEntry>;
+  parentSeriesId?: string;
+  sessionId?: string;
+  sessionLabel?: string;
+  meetingRef?: CalendarMeetingIntegrationHook;
+  history: CalendarHistoryEntry[];
+  createdByUid: string;
+  createdAt: string;
+  updatedAt: string;
+}
+
+export interface PersonalReminder {
+  id: string;
+  ownerUid: string;
+  title: string;
+  notes?: string;
+  dueDate: string;
+  dueTime?: string;
+  startAt: string;
+  allDay: boolean;
+  priority: TaskPriority;
+  completed: boolean;
+  completedAt?: string;
+  snoozedUntil?: string;
+  recurrence?: RecurrenceRule | null;
+  exceptions?: Record<string, RecurrenceExceptionEntry>;
+  reminderIntervalsMinutes: number[];
+  sessionId?: string;
+  createdAt: string;
+  updatedAt: string;
+}
+
+export type AcademicPolicyKind =
+  | 'exam_period'
+  | 'holiday'
+  | 'college_event'
+  | 'restricted_window'
+  | 'publication_window';
+
+export interface AcademicRestrictionPolicy {
+  id: string;
+  title: string;
+  kind: AcademicPolicyKind;
+  startDate: string;
+  endDate: string;
+  severity: 'advisory' | 'restricted';
+  targetBatches: string[];
+  notes?: string;
+  enabled: boolean;
+}
+
+export interface CalendarCategoryConfig {
+  id: string;
+  label: string;
+  color: string;
+  enabled: boolean;
+  sortOrder: number;
+}
+
+export interface CalendarConfigSettings {
+  defaultView: CalendarViewMode;
+  firstDayOfWeek: 0 | 1;
+  defaultReminderIntervals: number[];
+  defaultVisibility: CalendarEventVisibility;
+  allowCoordinatorProjectScheduling: boolean;
+  locations: string[];
+  categories: CalendarCategoryConfig[];
+  academicPolicies: AcademicRestrictionPolicy[];
+}
+
+export type CalendarSourceType =
+  | 'task_deadline'
+  | 'revision_deadline'
+  | 'review_responsibility'
+  | 'project_start'
+  | 'project_target'
+  | 'project_milestone'
+  | 'society_event'
+  | 'registration_window'
+  | 'competition_round'
+  | 'judging_window'
+  | 'publication_release'
+  | 'announcement_deadline'
+  | 'academic_session'
+  | 'academic_policy'
+  | 'custom_schedule'
+  | 'personal_reminder';
+
+export interface UnifiedCalendarItem {
+  id: string;
+  sourceId: string;
+  occurrenceDateKey?: string;
+  isRecurringInstance?: boolean;
+  sourceType: CalendarSourceType;
+  title: string;
+  description?: string;
+  category: string;
+  color: string;
+  startAt: string;
+  endAt: string;
+  allDay: boolean;
+  isMultiDay: boolean;
+  timezone: string;
+  location?: string;
+  meetingUrl?: string;
+  priority: TaskPriority;
+  statusLabel: string;
+  isCompleted: boolean;
+  isCancelledOrArchived: boolean;
+  visibilityLabel: string;
+  scopeTags: CalendarScope[];
+  projectId?: string;
+  projectTitle?: string;
+  teamId?: string;
+  teamName?: string;
+  eventId?: string;
+  sessionId?: string;
+  sessionLabel?: string;
+  organizerName?: string;
+  participantUids?: string[];
+  actionRoute: string;
+  editableCustomEvent?: CalendarEventRecord;
+  editableReminder?: PersonalReminder;
+}
+
+export interface CalendarConflictWarning {
+  id: string;
+  kind: 'schedule_overlap' | 'workload_warning' | 'academic_restriction' | 'dependency_warning';
+  severity: 'warning' | 'critical';
+  title: string;
+  details: string;
+  conflictingItemId?: string;
 }

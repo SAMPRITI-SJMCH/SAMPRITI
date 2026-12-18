@@ -159,6 +159,7 @@ service cloud.firestore {
           || (('submissions.review' in rData.permissions) && rData.permissions['submissions.review'] == true)
           || (('events.manage' in rData.permissions) && rData.permissions['events.manage'] == true)
           || (('announcements.manage' in rData.permissions) && rData.permissions['announcements.manage'] == true)
+          || (('calendar.manage' in rData.permissions) && rData.permissions['calendar.manage'] == true)
           || (('credits.award' in rData.permissions) && rData.permissions['credits.award'] == true)
           || (('projects.manage' in rData.permissions) && rData.permissions['projects.manage'] == true)
           || (('member_directory.manage' in rData.permissions) && rData.permissions['member_directory.manage'] == true)
@@ -167,10 +168,19 @@ service cloud.firestore {
         );
     }
 
+    function validInternalActionRoute(route) {
+      return route is string
+        && (
+          route == '/'
+          || route.matches('^/(my-work|reviews|events|tasks|projects|members|profile|credits|leaderboard|announcements|notifications|calendar|admin|website-preview)(/[a-zA-Z0-9_-]+)*(\\?[a-zA-Z0-9_=&.-]+)?$')
+        );
+    }
+
     function customRoleNotificationTypeAllowed(mData, nType) {
       return !(nType in ['governance'])
         && (nType != 'credit_adjusted' || memberHasAnyPerm2(mData, 'credits.award', 'submissions.review'))
         && (!(nType in ['announcement', 'announcement_required']) || memberHasPerm(mData, 'announcements.manage'))
+        && (!(nType in ['calendar_reminder', 'schedule_updated', 'schedule_cancelled', 'schedule_invited']) || memberHasAnyPerm2(mData, 'calendar.manage', 'projects.manage'))
         && (nType != 'role_changed' || memberHasAnyPerm2(mData, 'member_directory.manage', 'membership.approve'));
     }
 
@@ -207,7 +217,7 @@ service cloud.firestore {
         && (!('actorUid' in request.resource.data) || request.resource.data.actorUid == request.auth.uid)
         && (
           !('actionRoute' in request.resource.data)
-          || (request.resource.data.actionRoute is string && request.resource.data.actionRoute.matches('^/.*'))
+          || validInternalActionRoute(request.resource.data.actionRoute)
         )
         && (
           mData.role in ['super_admin', 'secretary']
@@ -267,6 +277,7 @@ service cloud.firestore {
           || (action in ['project.created', 'project.updated', 'project.completed', 'project.archived', 'project.duplicated', 'project.milestone_updated', 'project.template_saved'] && ('projects.manage' in rData.permissions) && rData.permissions['projects.manage'] == true)
           || (action in ['credit.adjusted', 'competition.credits_released'] && ('credits.award' in rData.permissions) && rData.permissions['credits.award'] == true)
           || (action in ['announcement.published', 'announcement.deleted'] && ('announcements.manage' in rData.permissions) && rData.permissions['announcements.manage'] == true)
+          || (action in ['calendar.created', 'calendar.updated', 'calendar.rescheduled', 'calendar.cancelled', 'calendar.archived', 'calendar.series_split'] && ('calendar.manage' in rData.permissions) && rData.permissions['calendar.manage'] == true)
           || (action in ['member.invite_created', 'member.invite_deleted'] && ('member_directory.manage' in rData.permissions) && rData.permissions['member_directory.manage'] == true)
           || (action in ['enrollment.approved', 'enrollment.rejected'] && ('membership.approve' in rData.permissions) && rData.permissions['membership.approve'] == true)
           || (action in ['config.draft_saved', 'workflow.draft_saved'] && ('config.edit_draft' in rData.permissions) && rData.permissions['config.edit_draft'] == true)
@@ -2577,6 +2588,123 @@ service cloud.firestore {
         && request.resource.data.id == templateId
         && request.resource.data.status in ['draft', 'published', 'archived'];
       allow delete: if isSuperAdmin();
+    }
+
+    // =========================================================
+    // Phase 5D.2B — Calendar Schedules & Strictly Private Personal Reminders
+    // =========================================================
+
+    function validOptionalMeetingUrl(data) {
+      return !('meetingUrl' in data)
+        || data.meetingUrl == ''
+        || (data.meetingUrl is string && (data.meetingUrl.matches('^https://[^\\s]+$') || validInternalActionRoute(data.meetingUrl)));
+    }
+
+    match /calendar_events/{eventId} {
+      allow read: if hasPermission('calendar.manage')
+        || (
+          isActiveMember()
+          && (
+            (('createdByUid' in resource.data) && resource.data.createdByUid == request.auth.uid)
+            || (('organizerUid' in resource.data) && resource.data.organizerUid == request.auth.uid)
+            || (
+              ('status' in resource.data)
+              && resource.data.status in ['published', 'rescheduled', 'cancelled', 'archived']
+              && (
+                (('participantUids' in resource.data) && (request.auth.uid in resource.data.participantUids))
+                || (
+                  ('visibility' in resource.data)
+                  && (
+                    resource.data.visibility == 'all_members'
+                    || (
+                      resource.data.visibility == 'team_and_project'
+                      && ('projectId' in resource.data)
+                      && resource.data.projectId is string
+                      && projectExists(resource.data.projectId)
+                      && isProjectParticipantData(projectData(resource.data.projectId))
+                    )
+                    || (
+                      resource.data.visibility == 'leadership_only'
+                      && (
+                        memberDocData(request.auth.uid).role in ['super_admin', 'secretary']
+                        || (
+                          ('projectId' in resource.data)
+                          && resource.data.projectId is string
+                          && projectExists(resource.data.projectId)
+                          && (
+                            isProjectCoordinatorData(projectData(resource.data.projectId))
+                            || isProjectLeaderData(projectData(resource.data.projectId))
+                          )
+                        )
+                      )
+                    )
+                  )
+                )
+              )
+            )
+          )
+        );
+
+      allow create: if isActiveMember()
+        && request.resource.data.id == eventId
+        && request.resource.data.createdByUid == request.auth.uid
+        && request.resource.data.status in ['draft', 'published', 'rescheduled', 'cancelled', 'archived']
+        && request.resource.data.visibility in ['all_members', 'team_and_project', 'leadership_only', 'selected_participants']
+        && request.resource.data.priority in ['low', 'medium', 'high', 'urgent']
+        && validOptionalMeetingUrl(request.resource.data)
+        && (!('sessionId' in request.resource.data) || sessionNotArchived(request.resource.data.sessionId))
+        && (
+          hasPermission('calendar.manage')
+          || (
+            request.resource.data.visibility == 'team_and_project'
+            && ('projectId' in request.resource.data)
+            && projectExists(request.resource.data.projectId)
+            && projectNotArchivedData(projectData(request.resource.data.projectId))
+            && isProjectCoordinatorData(projectData(request.resource.data.projectId))
+          )
+        );
+
+      allow update: if isActiveMember()
+        && request.resource.data.id == eventId
+        && request.resource.data.createdByUid == resource.data.createdByUid
+        && resource.data.status != 'archived'
+        && request.resource.data.status in ['draft', 'published', 'rescheduled', 'cancelled', 'archived']
+        && request.resource.data.visibility in ['all_members', 'team_and_project', 'leadership_only', 'selected_participants']
+        && request.resource.data.priority in ['low', 'medium', 'high', 'urgent']
+        && validOptionalMeetingUrl(request.resource.data)
+        && (!('sessionId' in resource.data) || sessionNotArchived(resource.data.sessionId))
+        && (
+          hasPermission('calendar.manage')
+          || (
+            resource.data.visibility == 'team_and_project'
+            && request.resource.data.visibility == 'team_and_project'
+            && ('projectId' in resource.data)
+            && request.resource.data.projectId == resource.data.projectId
+            && projectExists(resource.data.projectId)
+            && projectNotArchivedData(projectData(resource.data.projectId))
+            && isProjectCoordinatorData(projectData(resource.data.projectId))
+          )
+        );
+
+      allow delete: if isSuperAdmin()
+        && resource.data.status != 'archived'
+        && (!('sessionId' in resource.data) || sessionNotArchived(resource.data.sessionId));
+    }
+
+    match /personal_reminders/{reminderId} {
+      allow read: if isActiveMember() && resource.data.ownerUid == request.auth.uid;
+      allow create: if isActiveMember()
+        && request.resource.data.id == reminderId
+        && request.resource.data.ownerUid == request.auth.uid
+        && request.resource.data.priority in ['low', 'medium', 'high', 'urgent']
+        && request.resource.data.completed is bool;
+      allow update: if isActiveMember()
+        && resource.data.ownerUid == request.auth.uid
+        && request.resource.data.ownerUid == request.auth.uid
+        && request.resource.data.id == reminderId
+        && request.resource.data.priority in ['low', 'medium', 'high', 'urgent']
+        && request.resource.data.completed is bool;
+      allow delete: if isActiveMember() && resource.data.ownerUid == request.auth.uid;
     }
   }
 }

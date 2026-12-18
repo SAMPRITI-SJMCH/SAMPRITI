@@ -2,7 +2,7 @@
 
 > This handbook is also built directly into **Administration Studio → System & Recovery → Admin Handbook** (with contextual **Handbook Guide** links across all Admin Studio tabs).
 
-## Topics Covered (19 Plain-Language Guides)
+## Topics Covered (20 Plain-Language Guides)
 1. **Getting Started with Administration Studio:** Navigating left-rail sections; Draft → Preview → Publish workflow for Branding/Taxonomy/Credits vs direct governance sections.
 2. **Member Management & Invite-Only Access:** Issuing lowercase email invitations, approving enrollment requests, Super Admin direct sign-in, and private phone isolation (`members/{uid}/private/*`).
 3. **Dynamic Roles & Granular Permissions:** Designing custom roles with effective access preview; instant privilege revocation upon role archival; keeping `cms.publish` and `continuity.*` restricted unless explicitly delegated.
@@ -22,6 +22,7 @@
 17. **Institutional Maintenance & Asset Register:** Documenting domains, hosting, Firebase IDs, Git repo ownership, and renewals strictly without passwords or secrets.
 18. **Daily Workspace, My Work & Review Inbox:** Role-aware daily priorities (`My Day`), timezone-aware deadline badges (`Asia/Kolkata`), `/my-work` (Comfortable List & workflow-locked Personal Kanban), scoped `/reviews` Review Inbox (never automatically granted to Team Leaders or Coordinators, zero self-approval), and no-code Dashboard layout controls under Admin Studio → Branding & Navigation.
 19. **Notification Centre, @Mentions, Acknowledgements & Activity Feed:** Header Notification Bell dropdown (`99+` cap), `/notifications` chronological hub (`Today`, `Yesterday`, `Earlier This Week`, `Earlier This Month`, `Older`) with archive/restore and category filters, visibility-scoped `@mentions` in project discussions, audience-scoped & versioned required announcement acknowledgements with formula-safe CSV compliance export, separated `tasks.view_all` society-wide task visibility, My Profile Personal Notification Preferences, and scoped Dashboard/Project Recent Activity feeds.
+20. **Unified Calendar, Recurring Schedules & Private Personal Reminders:** Planning across Month, Week, Day, and Agenda views (`/calendar`) with persistent personal preferences, 5 calendar scopes (`My Calendar`, `Society Calendar`, `Project Calendar`, `Team Calendar`, and restricted `Leadership Calendar`), automatic duplicate-free derivation from tasks, projects, milestones, events, publications, announcements, and academic sessions, bounded recurring schedules (`daily`/`weekly`/`monthly`/`yearly`) with single-occurrence or series edits, advisory overlap/academic-window conflict warnings (`Admin Studio → Calendar & Scheduling`), strictly owner-isolated Private Personal Reminders (`ownerUid == uid`), and RFC 5545 `.ics` static snapshot exports.
 
 ---
 

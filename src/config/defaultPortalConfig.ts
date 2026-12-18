@@ -1,6 +1,7 @@
 import { DEFAULT_CREDIT_POLICY, DEFAULT_PORTAL_CONFIG } from '@/services/db/admin.repo';
 import { DEFAULT_OPERATIONAL_TIMEZONE, isValidTimezone } from '@/utils/deadlineEngine';
 import type {
+  CalendarConfigSettings,
   CreditPolicySettings,
   DashboardConfigSettings,
   DashboardSectionKey,
@@ -13,6 +14,7 @@ import type {
 export const DEFAULT_DASHBOARD_SECTION_ORDER: DashboardSectionKey[] = [
   'welcome',
   'my_day',
+  'upcoming_schedule',
   'stats',
   'my_projects',
   'quick_actions',
@@ -30,6 +32,7 @@ export const DEFAULT_DASHBOARD_PREFERENCES: DashboardConfigSettings = {
   visibleSections: {
     welcome: true,
     my_day: true,
+    upcoming_schedule: true,
     stats: true,
     my_projects: true,
     quick_actions: true,
@@ -134,6 +137,32 @@ export function deriveDesignationItemsFromStrings(list: string[]): Institutional
   }));
 }
 
+export const DEFAULT_CALENDAR_CONFIG: CalendarConfigSettings = {
+  defaultView: 'month',
+  firstDayOfWeek: 1,
+  defaultReminderIntervals: [1440, 60],
+  defaultVisibility: 'all_members',
+  allowCoordinatorProjectScheduling: true,
+  locations: [
+    'SJMCH Auditorium, Puri',
+    'Central Lecture Theatre',
+    'Library Seminar Hall',
+    'Editorial Desk Room',
+    'Online / Virtual Hall',
+  ],
+  categories: [
+    { id: 'society_activity', label: 'General Society Activity', color: '#102542', enabled: true, sortOrder: 1 },
+    { id: 'editorial_planning', label: 'Editorial Planning', color: '#312e81', enabled: true, sortOrder: 2 },
+    { id: 'publication_release', label: 'Publication Release', color: '#065f46', enabled: true, sortOrder: 3 },
+    { id: 'workshop', label: 'Workshop & Training', color: '#b45309', enabled: true, sortOrder: 4 },
+    { id: 'research_activity', label: 'Research Activity', color: '#0f766e', enabled: true, sortOrder: 5 },
+    { id: 'internal_deadline', label: 'Internal Deadline', color: '#9f1239', enabled: true, sortOrder: 6 },
+    { id: 'academic_holiday', label: 'Holiday / Academic Break', color: '#475569', enabled: true, sortOrder: 7 },
+    { id: 'exam_period', label: 'Examination Period', color: '#be123c', enabled: true, sortOrder: 8 },
+  ],
+  academicPolicies: [],
+};
+
 export const SAMPRITI_SOCIETY_ID = 'sampriti';
 
 export const DEFAULT_PUBLISHED_CONFIG: PublishedPortalConfiguration = {
@@ -218,16 +247,18 @@ export const DEFAULT_PUBLISHED_CONFIG: PublishedPortalConfiguration = {
       { moduleKey: 'events', label: 'Events & Activities', route: '/events', visible: true, minTier: 'member', sortOrder: 4 },
       { moduleKey: 'tasks', label: 'Task Management', route: '/tasks', visible: true, minTier: 'member', sortOrder: 5 },
       { moduleKey: 'projects', label: 'Projects', route: '/projects', visible: true, minTier: 'member', sortOrder: 6 },
-      { moduleKey: 'members', label: 'Member Directory', route: '/members', visible: true, minTier: 'member', sortOrder: 7 },
-      { moduleKey: 'profile', label: 'My Profile', route: '/members/__self__', visible: true, minTier: 'member', sortOrder: 8 },
-      { moduleKey: 'credits', label: 'Performance & Credits', route: '/credits', visible: true, minTier: 'member', sortOrder: 9 },
-      { moduleKey: 'leaderboard', label: 'Leaderboard', route: '/leaderboard', visible: true, minTier: 'member', sortOrder: 10 },
-      { moduleKey: 'announcements', label: 'Announcements', route: '/announcements', visible: true, minTier: 'member', sortOrder: 11 },
-      { moduleKey: 'notifications', label: 'Notifications', route: '/notifications', visible: true, minTier: 'member', sortOrder: 12 },
-      { moduleKey: 'admin', label: 'Admin Studio', route: '/admin', visible: true, minTier: 'secretary', sortOrder: 13 },
+      { moduleKey: 'calendar', label: 'Calendar', route: '/calendar', visible: true, minTier: 'member', sortOrder: 7 },
+      { moduleKey: 'members', label: 'Member Directory', route: '/members', visible: true, minTier: 'member', sortOrder: 8 },
+      { moduleKey: 'profile', label: 'My Profile', route: '/members/__self__', visible: true, minTier: 'member', sortOrder: 9 },
+      { moduleKey: 'credits', label: 'Performance & Credits', route: '/credits', visible: true, minTier: 'member', sortOrder: 10 },
+      { moduleKey: 'leaderboard', label: 'Leaderboard', route: '/leaderboard', visible: true, minTier: 'member', sortOrder: 11 },
+      { moduleKey: 'announcements', label: 'Announcements', route: '/announcements', visible: true, minTier: 'member', sortOrder: 12 },
+      { moduleKey: 'notifications', label: 'Notifications', route: '/notifications', visible: true, minTier: 'member', sortOrder: 13 },
+      { moduleKey: 'admin', label: 'Admin Studio', route: '/admin', visible: true, minTier: 'secretary', sortOrder: 14 },
     ],
   },
   dashboardPreferences: DEFAULT_DASHBOARD_PREFERENCES,
+  calendarConfig: DEFAULT_CALENDAR_CONFIG,
 };
 
 export function hydratePublishedConfig(
@@ -397,9 +428,46 @@ export function hydratePublishedConfig(
             rawItems.push(projectsNav);
           }
         }
+        if (!rawItems.some((item) => item.moduleKey === 'calendar')) {
+          const idx = rawItems.findIndex((item) => item.moduleKey === 'projects');
+          const calendarNav = {
+            moduleKey: 'calendar' as const,
+            label: 'Calendar',
+            route: '/calendar',
+            visible: true,
+            minTier: 'member' as const,
+            sortOrder: 7,
+          };
+          if (idx >= 0) {
+            rawItems.splice(idx + 1, 0, calendarNav);
+          } else {
+            rawItems.push(calendarNav);
+          }
+        }
         return rawItems;
       })(),
     },
+    calendarConfig: (() => {
+      const rawCal = rawPublished.calendarConfig;
+      return {
+        ...DEFAULT_CALENDAR_CONFIG,
+        ...(rawCal || {}),
+        firstDayOfWeek: rawCal?.firstDayOfWeek === 0 ? 0 : 1,
+        defaultReminderIntervals:
+          Array.isArray(rawCal?.defaultReminderIntervals) && rawCal!.defaultReminderIntervals.length > 0
+            ? rawCal!.defaultReminderIntervals
+            : DEFAULT_CALENDAR_CONFIG.defaultReminderIntervals,
+        locations:
+          Array.isArray(rawCal?.locations) && rawCal!.locations.length > 0
+            ? rawCal!.locations
+            : DEFAULT_CALENDAR_CONFIG.locations,
+        categories:
+          Array.isArray(rawCal?.categories) && rawCal!.categories.length > 0
+            ? rawCal!.categories
+            : DEFAULT_CALENDAR_CONFIG.categories,
+        academicPolicies: Array.isArray(rawCal?.academicPolicies) ? rawCal!.academicPolicies : [],
+      };
+    })(),
     dashboardPreferences: (() => {
       const rawDash = rawPublished.dashboardPreferences;
       const incomingOrder = Array.isArray(rawDash?.sectionOrder)
@@ -543,6 +611,25 @@ export function validateConfigurationForPublish(cfg: PublishedPortalConfiguratio
       dp.recentAnnouncementCount > 12
     ) {
       throw new Error('Recent announcement count must be between 1 and 12.');
+    }
+  }
+  if (cfg.calendarConfig) {
+    const cc = cfg.calendarConfig;
+    if (!cc.categories.some((c) => c.enabled)) {
+      throw new Error('At least one calendar category must remain enabled.');
+    }
+    for (const c of cc.categories) {
+      if (!HEX_COLOR_RE.test(c.color)) {
+        throw new Error(`Calendar category "${c.label}" color must be a valid 6-digit hex code.`);
+      }
+    }
+    for (const pol of cc.academicPolicies || []) {
+      if (!pol.title.trim() || !pol.startDate || !pol.endDate) {
+        throw new Error('Every academic policy window requires a title, start date, and end date.');
+      }
+      if (new Date(pol.endDate).getTime() < new Date(pol.startDate).getTime()) {
+        throw new Error(`Academic policy "${pol.title}" end date cannot precede its start date.`);
+      }
     }
   }
 }

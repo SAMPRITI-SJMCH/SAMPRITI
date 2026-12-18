@@ -49,6 +49,8 @@ export const COLLECTIONS = {
   PROJECT_MILESTONES: 'project_milestones',
   PROJECT_UPDATES: 'project_updates',
   PROJECT_TEMPLATES: 'project_templates',
+  CALENDAR_EVENTS: 'calendar_events',
+  PERSONAL_REMINDERS: 'personal_reminders',
   BACKUP_RECORDS: 'backup_records',
   RECOVERY_LOGS: 'recovery_logs',
   HANDOVER_RECORDS: 'handover_records',

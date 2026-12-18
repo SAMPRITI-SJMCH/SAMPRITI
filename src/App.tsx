@@ -26,6 +26,7 @@ import { MemberProfilePage } from '@/pages/MemberProfilePage';
 import { PerformanceCreditsPage } from '@/pages/PerformanceCreditsPage';
 import { LeaderboardPage } from '@/pages/LeaderboardPage';
 import { AnnouncementsPage } from '@/pages/AnnouncementsPage';
+import { CalendarPage } from '@/pages/CalendarPage';
 import { NotificationsPage } from '@/pages/NotificationsPage';
 import { AdminSettingsPage } from '@/pages/AdminSettingsPage';
 import { WebsitePreviewPage } from '@/pages/WebsitePreviewPage';
@@ -135,6 +136,7 @@ const ProtectedPortalRoutes: React.FC = () => {
           <Route path="/tasks" element={<TasksPage />} />
           <Route path="/projects" element={<ProjectsPage />} />
           <Route path="/projects/:projectId" element={<ProjectWorkspacePage />} />
+          <Route path="/calendar" element={<CalendarPage />} />
           <Route path="/members" element={<MembersDirectoryPage />} />
           <Route path="/members/:uid" element={<MemberProfilePage />} />
           <Route path="/credits" element={<PerformanceCreditsPage />} />

@@ -530,6 +530,7 @@ export const BrandingNavigationTab: React.FC<BrandingNavigationTabProps> = ({
           const sectionLabels: Record<DashboardSectionKey, string> = {
             welcome: 'Personalized Welcome Banner',
             my_day: 'My Day (Prioritized Action Queue)',
+            upcoming_schedule: 'Upcoming Schedule (Today / Tomorrow / 7d Calendar Widget)',
             stats: 'Personal Statistics Cards',
             my_projects: 'My Active Projects',
             quick_actions: 'Permission-Aware Quick Actions',

@@ -41,6 +41,7 @@ const MODULE_ICONS: Record<PortalModuleKey, React.ReactNode> = {
   events: <CalendarDays className="h-4 w-4" />,
   tasks: <CheckSquare className="h-4 w-4" />,
   projects: <FolderKanban className="h-4 w-4" />,
+  calendar: <CalendarDays className="h-4 w-4" />,
   members: <Users className="h-4 w-4" />,
   profile: <UserCircle className="h-4 w-4" />,
   credits: <Award className="h-4 w-4" />,

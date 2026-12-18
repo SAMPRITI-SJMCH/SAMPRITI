@@ -47,6 +47,37 @@ function mapMemberDoc(id: string, data: Record<string, unknown>): MemberProfile 
                 : (data.workspacePrefs as Record<string, unknown>).preferredDashboardTab === 'daily'
                   ? 'daily'
                   : undefined,
+            preferredCalendarView: ['month', 'week', 'day', 'agenda'].includes(
+              String((data.workspacePrefs as Record<string, unknown>).preferredCalendarView || ''),
+            )
+              ? ((data.workspacePrefs as Record<string, unknown>).preferredCalendarView as
+                  | 'month'
+                  | 'week'
+                  | 'day'
+                  | 'agenda')
+              : undefined,
+            preferredCalendarScope: [
+              'my_calendar',
+              'society_calendar',
+              'project_calendar',
+              'team_calendar',
+              'leadership_calendar',
+            ].includes(
+              String((data.workspacePrefs as Record<string, unknown>).preferredCalendarScope || ''),
+            )
+              ? ((data.workspacePrefs as Record<string, unknown>).preferredCalendarScope as
+                  | 'my_calendar'
+                  | 'society_calendar'
+                  | 'project_calendar'
+                  | 'team_calendar'
+                  | 'leadership_calendar')
+              : undefined,
+            preferredCalendarFirstDay:
+              (data.workspacePrefs as Record<string, unknown>).preferredCalendarFirstDay === 0
+                ? 0
+                : (data.workspacePrefs as Record<string, unknown>).preferredCalendarFirstDay === 1
+                  ? 1
+                  : undefined,
           }
         : undefined,
     notificationPrefs:

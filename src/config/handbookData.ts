@@ -7,7 +7,7 @@ export interface HandbookArticle {
     | 'Events, Competitions & Credits'
     | 'Website CMS & Media'
     | 'Maintenance & Limitations';
-  studioSection: 'overview' | 'branding' | 'members' | 'sessions' | 'events' | 'workflows' | 'website' | 'system';
+  studioSection: 'overview' | 'branding' | 'calendar' | 'members' | 'sessions' | 'events' | 'workflows' | 'website' | 'system';
   summary: string;
   steps: string[];
   cautions: string[];
@@ -297,6 +297,24 @@ export const ADMINISTRATOR_HANDBOOK_ARTICLES: HandbookArticle[] = [
     ],
     cautions: [
       'Under Firebase Spark mode, in-app persisted action alerts and live computed deadline/acknowledgement reminders work automatically; scheduled background offline Web Push digests remain deferred until Cloud Functions are enabled.',
+    ],
+  },
+  {
+    id: 'calendar-scheduling',
+    title: '20. Unified Calendar, Recurring Schedules & Private Personal Reminders',
+    category: 'Portal Operations',
+    studioSection: 'calendar',
+    summary: 'Planning across Month/Week/Day/Agenda views, managing recurring schedules and academic restriction windows, exporting .ics snapshots, and protecting private personal reminders.',
+    steps: [
+      'Open Calendar (/calendar) to switch between Month, Week, Day, and Agenda views, filter by scope (My Calendar, Society Calendar, Project Calendar, Team Calendar, and Leadership Calendar for authorized leads), or toggle Sunday/Monday first day of week.',
+      'Authorized Secretary / Schedule Managers (calendar.manage) and active Project Coordinators (for their own project team scope) can create society schedules, configure bounded recurrences (daily, weekly, monthly, yearly), and cancel or edit single occurrences or entire series.',
+      'Advisory Conflict & Academic Window warnings highlight overlapping room bookings, concurrent team schedules, same-day competing deadlines, and Examination Period / Holiday windows configured under Admin Studio -> Calendar & Scheduling.',
+      'Any active member can create Private Personal Reminders (strictly owner-isolated via ownerUid == uid in Firestore rules), complete or snooze them, and view them inside My Calendar and My Day.',
+      'Use Add to Calendar (.ics) to download standard RFC 5545 point-in-time snapshots for external apps without auto-syncing future portal changes.',
+    ],
+    cautions: [
+      'Conflict checks only inspect schedules visible to your role (private personal reminders and restricted leadership calendars remain confidential), and room overlap warnings are advisory rather than transactional locks.',
+      'Downloaded .ics files are static point-in-time snapshots; future reschedules in SAMPRITI require re-downloading.',
     ],
   },
 ];

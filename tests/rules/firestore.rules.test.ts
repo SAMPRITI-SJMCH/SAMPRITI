@@ -3946,4 +3946,327 @@ describe('17. Phase 5C Multi-Team Projects, Scoped Coordinators, Dependencies, V
       }),
     );
   });
+
+  it('Phase 5D.2B: enforces hardened internal notification routes, scoped calendar_events, immediate revocation, and strict owner-only personal_reminders', async () => {
+    const adminDb = testEnv.authenticatedContext('admin1', { email: 'admin@sampriti.org', email_verified: true }).firestore();
+    const secDb = testEnv.authenticatedContext('sec1', { email: 'sec@sampriti.org', email_verified: true }).firestore();
+    const coordDb = testEnv.authenticatedContext('coord1', { email: 'coord1@sampriti.org', email_verified: true }).firestore();
+    const mem1Db = testEnv.authenticatedContext('mem1', { email: 'mem1@sampriti.org', email_verified: true }).firestore();
+    const mem2Db = testEnv.authenticatedContext('mem2', { email: 'mem2@sampriti.org', email_verified: true }).firestore();
+    const calMgrDb = testEnv.authenticatedContext('cal_mgr', { email: 'calmgr@sampriti.org', email_verified: true }).firestore();
+
+    await testEnv.withSecurityRulesDisabled(async (ctx) => {
+      const db = ctx.firestore();
+      await Promise.all([
+        setDoc(doc(db, 'members', 'admin1'), makeMember('admin1', 'super_admin', 'admin@sampriti.org')),
+        setDoc(doc(db, 'members', 'sec1'), makeMember('sec1', 'secretary', 'sec@sampriti.org')),
+        setDoc(doc(db, 'members', 'coord1'), makeMember('coord1', 'member', 'coord1@sampriti.org')),
+        setDoc(doc(db, 'members', 'mem1'), makeMember('mem1', 'member', 'mem1@sampriti.org')),
+        setDoc(doc(db, 'members', 'mem2'), makeMember('mem2', 'member', 'mem2@sampriti.org')),
+        setDoc(doc(db, 'role_definitions', 'cal_scheduler'), {
+          id: 'cal_scheduler',
+          name: 'Schedule Manager',
+          status: 'active',
+          permissions: { 'calendar.manage': true },
+        }),
+        setDoc(doc(db, 'members', 'cal_mgr'), {
+          ...makeMember('cal_mgr', 'member', 'calmgr@sampriti.org'),
+          customRoleId: 'cal_scheduler',
+        }),
+        setDoc(doc(db, 'projects', 'proj_active_cal'), {
+          id: 'proj_active_cal',
+          title: 'Active Winter Newsletter',
+          status: 'active',
+          coordinatorUids: ['coord1'],
+          leaderUids: ['mem1'],
+          participantMemberUids: ['coord1', 'mem1'],
+          teams: [{ teamId: 'tm_ed', teamName: 'Editorial', leaderUid: 'mem1', memberUids: ['mem1'] }],
+        }),
+        setDoc(doc(db, 'projects', 'proj_arch_cal'), {
+          id: 'proj_arch_cal',
+          title: 'Archived Last Term Project',
+          status: 'archived',
+          coordinatorUids: ['coord1'],
+          leaderUids: [],
+          participantMemberUids: ['coord1'],
+          teams: [],
+        }),
+        setDoc(doc(db, 'calendar_events', 'ce_draft_sec'), {
+          id: 'ce_draft_sec',
+          title: 'Secret Draft Meeting',
+          category: 'editorial_planning',
+          status: 'draft',
+          visibility: 'all_members',
+          priority: 'medium',
+          startAt: '2026-12-22T10:00:00Z',
+          endAt: '2026-12-22T11:00:00Z',
+          allDay: false,
+          organizerUid: 'sec1',
+          participantUids: ['sec1'],
+          createdByUid: 'sec1',
+        }),
+        setDoc(doc(db, 'calendar_events', 'ce_leader_only'), {
+          id: 'ce_leader_only',
+          title: 'Leadership Governance Briefing',
+          category: 'society_activity',
+          status: 'published',
+          visibility: 'leadership_only',
+          priority: 'urgent',
+          startAt: '2026-12-23T10:00:00Z',
+          endAt: '2026-12-23T11:00:00Z',
+          allDay: false,
+          organizerUid: 'admin1',
+          participantUids: ['admin1', 'sec1'],
+          createdByUid: 'admin1',
+        }),
+        setDoc(doc(db, 'calendar_events', 'ce_team_proj'), {
+          id: 'ce_team_proj',
+          title: 'Active Project Editorial Sync',
+          category: 'editorial_planning',
+          status: 'published',
+          visibility: 'team_and_project',
+          priority: 'high',
+          projectId: 'proj_active_cal',
+          startAt: '2026-12-24T10:00:00Z',
+          endAt: '2026-12-24T11:00:00Z',
+          allDay: false,
+          organizerUid: 'coord1',
+          participantUids: ['coord1', 'mem1'],
+          createdByUid: 'coord1',
+        }),
+        setDoc(doc(db, 'calendar_events', 'ce_locked_arch'), {
+          id: 'ce_locked_arch',
+          title: 'Archived Term Schedule',
+          category: 'society_activity',
+          status: 'archived',
+          visibility: 'all_members',
+          priority: 'low',
+          startAt: '2025-12-24T10:00:00Z',
+          endAt: '2025-12-24T11:00:00Z',
+          allDay: false,
+          organizerUid: 'admin1',
+          participantUids: [],
+          createdByUid: 'admin1',
+        }),
+        setDoc(doc(db, 'personal_reminders', 'rem_mem2_private'), {
+          id: 'rem_mem2_private',
+          ownerUid: 'mem2',
+          title: 'Confidential Exam Revision Note',
+          priority: 'high',
+          completed: false,
+          startAt: '2026-12-25T18:00:00Z',
+        }),
+      ]);
+    });
+
+    // 1. Hardened internal notification actionRoute rejection vs safe route allowance
+    for (const unsafeRoute of ['//evil.com', '/\\evil.com', 'https://evil.com/phish', '/tasks/../admin', '/calendar/%2f%2fevil.com', 'javascript:alert(1)']) {
+      await assertFails(
+        setDoc(doc(adminDb, 'notifications', `bad_route_${unsafeRoute.replace(/[^a-z0-9]/gi, '_')}`), {
+          id: `bad_route_${unsafeRoute.replace(/[^a-z0-9]/gi, '_')}`,
+          recipientUid: 'mem1',
+          type: 'calendar_reminder',
+          category: 'events',
+          priority: 'normal',
+          actorUid: 'admin1',
+          actorName: 'Admin',
+          title: 'Bad route test',
+          body: 'Should fail validation',
+          actionRoute: unsafeRoute,
+          read: false,
+          archived: false,
+          createdAt: 't1',
+        }),
+      );
+    }
+    await assertSucceeds(
+      setDoc(doc(adminDb, 'notifications', 'good_cal_route_1'), {
+        id: 'good_cal_route_1',
+        recipientUid: 'mem1',
+        type: 'calendar_reminder',
+        category: 'events',
+        priority: 'normal',
+        actorUid: 'admin1',
+        actorName: 'Admin',
+        title: 'Upcoming Editorial Sync',
+        body: 'Safe route validation test',
+        actionRoute: '/calendar?date=2026-12-22',
+        read: false,
+        archived: false,
+        createdAt: 't1',
+      }),
+    );
+
+    // 2. Calendar Event Draft Isolation, Leadership & Project Visibility Scoping
+    await assertFails(getDoc(doc(mem1Db, 'calendar_events', 'ce_draft_sec')));
+    await assertFails(getDoc(doc(coordDb, 'calendar_events', 'ce_draft_sec')));
+    await assertSucceeds(getDoc(doc(secDb, 'calendar_events', 'ce_draft_sec')));
+    await assertSucceeds(getDoc(doc(adminDb, 'calendar_events', 'ce_draft_sec')));
+
+    await assertFails(getDoc(doc(mem2Db, 'calendar_events', 'ce_leader_only')));
+    await assertSucceeds(getDoc(doc(secDb, 'calendar_events', 'ce_leader_only')));
+    await assertSucceeds(getDoc(doc(adminDb, 'calendar_events', 'ce_leader_only')));
+
+    await assertSucceeds(getDoc(doc(mem1Db, 'calendar_events', 'ce_team_proj')));
+    await assertFails(getDoc(doc(mem2Db, 'calendar_events', 'ce_team_proj')));
+
+    // Execute actual client subscription list queries (all_members, participant, organizer, createdBy, project) for standard member
+    await assertSucceeds(
+      getDocs(
+        query(
+          collection(mem2Db, 'calendar_events'),
+          where('visibility', '==', 'all_members'),
+          where('status', 'in', ['published', 'rescheduled', 'cancelled', 'archived']),
+        ),
+      ),
+    );
+    await assertSucceeds(
+      getDocs(
+        query(
+          collection(mem2Db, 'calendar_events'),
+          where('participantUids', 'array-contains', 'mem2'),
+          where('status', 'in', ['published', 'rescheduled', 'cancelled', 'archived']),
+        ),
+      ),
+    );
+    await assertSucceeds(
+      getDocs(query(collection(mem2Db, 'calendar_events'), where('organizerUid', '==', 'mem2'))),
+    );
+    await assertSucceeds(
+      getDocs(query(collection(mem2Db, 'calendar_events'), where('createdByUid', '==', 'mem2'))),
+    );
+    await assertSucceeds(
+      getDocs(
+        query(
+          collection(mem1Db, 'calendar_events'),
+          where('visibility', '==', 'team_and_project'),
+          where('projectId', 'in', ['proj_active_cal']),
+          where('status', 'in', ['published', 'rescheduled', 'cancelled', 'archived']),
+        ),
+      ),
+    );
+
+    // 3. Coordinator Scoped Creation & Unsafe URL Rejection
+    await assertFails(
+      setDoc(doc(mem2Db, 'calendar_events', 'ce_unauth_mem'), {
+        id: 'ce_unauth_mem',
+        title: 'Unauthorized Schedule',
+        status: 'published',
+        visibility: 'all_members',
+        priority: 'low',
+        createdByUid: 'mem2',
+      }),
+    );
+    await assertFails(
+      setDoc(doc(coordDb, 'calendar_events', 'ce_coord_wide_denied'), {
+        id: 'ce_coord_wide_denied',
+        title: 'Illegal Society-Wide by Coord',
+        status: 'published',
+        visibility: 'all_members',
+        priority: 'medium',
+        projectId: 'proj_active_cal',
+        createdByUid: 'coord1',
+      }),
+    );
+    await assertFails(
+      setDoc(doc(coordDb, 'calendar_events', 'ce_coord_arch_denied'), {
+        id: 'ce_coord_arch_denied',
+        title: 'Illegal Archived Project Event',
+        status: 'published',
+        visibility: 'team_and_project',
+        priority: 'medium',
+        projectId: 'proj_arch_cal',
+        createdByUid: 'coord1',
+      }),
+    );
+    await assertFails(
+      setDoc(doc(coordDb, 'calendar_events', 'ce_coord_bad_url'), {
+        id: 'ce_coord_bad_url',
+        title: 'Bad Meeting URL',
+        status: 'published',
+        visibility: 'team_and_project',
+        priority: 'medium',
+        projectId: 'proj_active_cal',
+        meetingUrl: 'javascript:alert(1)',
+        createdByUid: 'coord1',
+      }),
+    );
+    await assertSucceeds(
+      setDoc(doc(coordDb, 'calendar_events', 'ce_coord_valid'), {
+        id: 'ce_coord_valid',
+        title: 'Valid Project Meeting',
+        status: 'published',
+        visibility: 'team_and_project',
+        priority: 'high',
+        projectId: 'proj_active_cal',
+        meetingUrl: 'https://meet.sampriti.live/winter-sync',
+        createdByUid: 'coord1',
+      }),
+    );
+
+    // 4. Archived Schedule Immutability + Immediate Custom Role Revocation
+    await assertFails(
+      updateDoc(doc(adminDb, 'calendar_events', 'ce_locked_arch'), {
+        title: 'Mutated Archived Schedule',
+      }),
+    );
+    await assertSucceeds(
+      setDoc(doc(calMgrDb, 'calendar_events', 'ce_mgr_1'), {
+        id: 'ce_mgr_1',
+        title: 'Schedule Manager Created Event',
+        status: 'published',
+        visibility: 'all_members',
+        priority: 'medium',
+        createdByUid: 'cal_mgr',
+      }),
+    );
+    await assertSucceeds(
+      updateDoc(doc(adminDb, 'role_definitions', 'cal_scheduler'), {
+        status: 'archived',
+      }),
+    );
+    await assertFails(
+      setDoc(doc(calMgrDb, 'calendar_events', 'ce_mgr_2_revoked'), {
+        id: 'ce_mgr_2_revoked',
+        title: 'Should Fail After Immediate Role Archive',
+        status: 'published',
+        visibility: 'all_members',
+        priority: 'medium',
+        createdByUid: 'cal_mgr',
+      }),
+    );
+
+    // 5. Strict Owner-Only Personal Reminders Isolation (Admins, Secretaries, Coordinators, Peers ALL DENIED)
+    await assertSucceeds(getDoc(doc(mem2Db, 'personal_reminders', 'rem_mem2_private')));
+    await assertFails(getDoc(doc(adminDb, 'personal_reminders', 'rem_mem2_private')));
+    await assertFails(getDoc(doc(secDb, 'personal_reminders', 'rem_mem2_private')));
+    await assertFails(getDoc(doc(coordDb, 'personal_reminders', 'rem_mem2_private')));
+    await assertFails(getDoc(doc(mem1Db, 'personal_reminders', 'rem_mem2_private')));
+    await assertFails(
+      getDocs(query(collection(adminDb, 'personal_reminders'), where('ownerUid', '==', 'mem2'))),
+    );
+    await assertFails(
+      updateDoc(doc(adminDb, 'personal_reminders', 'rem_mem2_private'), { completed: true }),
+    );
+    await assertFails(deleteDoc(doc(adminDb, 'personal_reminders', 'rem_mem2_private')));
+    // Anti-forgery check: mem2 cannot create a reminder for admin1
+    await assertFails(
+      setDoc(doc(mem2Db, 'personal_reminders', 'rem_spoof_admin'), {
+        id: 'rem_spoof_admin',
+        ownerUid: 'admin1',
+        title: 'Spoofed Reminder',
+        priority: 'low',
+        completed: false,
+      }),
+    );
+    await assertSucceeds(
+      setDoc(doc(mem2Db, 'personal_reminders', 'rem_mem2_own_2'), {
+        id: 'rem_mem2_own_2',
+        ownerUid: 'mem2',
+        title: 'Own Created Reminder',
+        priority: 'medium',
+        completed: false,
+      }),
+    );
+  });
 });

@@ -39,7 +39,7 @@ interface SystemContinuityWorkspaceProps {
   onSuccess: (msg: string) => void;
   onError: (msg: string) => void;
   onActionEnd: () => void;
-  onNavigateSection: (section: 'overview' | 'branding' | 'members' | 'sessions' | 'events' | 'workflows' | 'website' | 'system') => void;
+  onNavigateSection: (section: 'overview' | 'branding' | 'calendar' | 'members' | 'sessions' | 'events' | 'workflows' | 'website' | 'system') => void;
   onRollbackConfigVersion: (ver: ConfigurationVersion) => void;
 }
 

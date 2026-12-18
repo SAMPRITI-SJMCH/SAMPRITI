@@ -55,7 +55,19 @@ import {
   groupNotificationsChronologically,
   isAnnouncementVisibleToMember,
   notificationMatchesPreferences,
+  sanitizeInternalRoute,
+  sanitizeMeetingUrl,
 } from '@/utils/notificationEngine';
+import {
+  MAX_RECURRENCE_EXPANSION,
+  buildDerivedCalendarNotifications,
+  buildIcsExport,
+  deriveUnifiedCalendarItems,
+  detectScheduleConflicts,
+  expandRecurringOccurrences,
+  filterUnifiedCalendarItems,
+} from '@/utils/calendarEngine';
+import { DEFAULT_CALENDAR_CONFIG } from '@/config/defaultPortalConfig';
 import {
   STARTER_EVENT_TEMPLATES,
   STARTER_JUDGING_RUBRICS,
@@ -1626,5 +1638,216 @@ describe('Phase 5D.1 Daily Workspace, Deadline Intelligence, Scoped Review & Das
     expect(feed.some((i) => i.id === 'act_upd_u_pub')).toBe(true);
     expect(feed.some((i) => i.id === 'act_upd_u_priv')).toBe(false);
     expect(feed.some((i) => i.id === 'act_tx_tx_other')).toBe(false);
+  });
+
+  it('Phase 5D.2B Part A: strictly validates internal navigation routes & meeting URLs', () => {
+    expect(sanitizeInternalRoute('/calendar?date=2026-12-20')).toBe('/calendar?date=2026-12-20');
+    expect(sanitizeInternalRoute('/projects/proj_winter_1')).toBe('/projects/proj_winter_1');
+    expect(sanitizeInternalRoute('//evil.com')).toBe('/');
+    expect(sanitizeInternalRoute('/\\evil.com')).toBe('/');
+    expect(sanitizeInternalRoute('https://evil.com/phish')).toBe('/');
+    expect(sanitizeInternalRoute('javascript:alert(1)')).toBe('/');
+    expect(sanitizeInternalRoute('/tasks/../admin')).toBe('/');
+    expect(sanitizeInternalRoute('/calendar/%2f%2fevil.com')).toBe('/');
+
+    expect(sanitizeMeetingUrl('https://meet.sampriti.live/room-a')).toBe('https://meet.sampriti.live/room-a');
+    expect(sanitizeMeetingUrl('/projects/proj_winter_1')).toBe('/projects/proj_winter_1');
+    expect(sanitizeMeetingUrl('http://insecure.example.com')).toBeUndefined();
+    expect(sanitizeMeetingUrl('javascript:alert(1)')).toBeUndefined();
+    expect(sanitizeMeetingUrl('//evil.com')).toBeUndefined();
+  });
+
+  it('Phase 5D.2B Part G: expands daily/weekly/monthly/yearly recurrences safely with month-end & leap-year clamping and bounded cap', () => {
+    const startJan31 = '2026-01-31T09:00:00.000Z';
+    const monthly = expandRecurringOccurrences({
+      startAt: startJan31,
+      endAt: '2026-01-31T10:00:00.000Z',
+      recurrence: { freq: 'monthly', interval: 1, endType: 'count', maxOccurrences: 3 },
+      timeZone: 'UTC',
+      rangeStartMs: new Date('2026-01-01T00:00:00Z').getTime(),
+      rangeEndMs: new Date('2026-05-01T00:00:00Z').getTime(),
+    });
+    expect(monthly.map((o) => o.dateKey)).toEqual(['2026-01-31', '2026-02-28', '2026-03-31']);
+
+    // Leap day Feb 29 2024 -> Feb 28 2025 yearly clamping
+    const leapYearly = expandRecurringOccurrences({
+      startAt: '2024-02-29T10:00:00.000Z',
+      endAt: '2024-02-29T11:00:00.000Z',
+      recurrence: { freq: 'yearly', interval: 1, endType: 'count', maxOccurrences: 2 },
+      timeZone: 'UTC',
+      rangeStartMs: new Date('2024-01-01T00:00:00Z').getTime(),
+      rangeEndMs: new Date('2026-01-01T00:00:00Z').getTime(),
+    });
+    expect(leapYearly.map((o) => o.dateKey)).toEqual(['2024-02-29', '2025-02-28']);
+
+    // Exceptions (cancelled & modified) + bounded cap (MAX_RECURRENCE_EXPANSION = 120)
+    const dailyCap = expandRecurringOccurrences({
+      startAt: '2026-03-01T08:00:00.000Z',
+      endAt: '2026-03-01T09:00:00.000Z',
+      recurrence: { freq: 'daily', interval: 1, endType: 'count', maxOccurrences: 500 },
+      exceptions: {
+        '2026-03-02': { action: 'cancelled' },
+        '2026-03-03': { action: 'modified', title: 'Moved Desk Sync', startAt: '2026-03-03T11:00:00.000Z' },
+      },
+      timeZone: 'UTC',
+      rangeStartMs: new Date('2026-03-01T00:00:00Z').getTime(),
+      rangeEndMs: new Date('2026-12-31T00:00:00Z').getTime(),
+    });
+    expect(dailyCap.length).toBeLessThanOrEqual(MAX_RECURRENCE_EXPANSION);
+    expect(dailyCap.some((o) => o.dateKey === '2026-03-02')).toBe(false);
+    expect(dailyCap.find((o) => o.dateKey === '2026-03-03')?.titleOverride).toBe('Moved Desk Sync');
+  });
+
+  it('Phase 5D.2B Parts C/F/H/J/K: derives scoped calendar, blocks unauthorized leadership/foreign reminders, detects conflicts, and generates RFC 5545 .ics snapshot', () => {
+    const baseMs = new Date('2026-12-20T00:00:00Z').getTime();
+    const myReminder: PersonalReminder = {
+      id: 'rem_me',
+      ownerUid: 'mem1',
+      title: 'Private Study Reminder',
+      dueDate: '2026-12-21',
+      dueTime: '10:00',
+      startAt: '2026-12-21T10:00:00Z',
+      allDay: false,
+      priority: 'medium',
+      completed: false,
+      reminderIntervalsMinutes: [60],
+      createdAt: '2026-12-18T00:00:00Z',
+      updatedAt: '2026-12-18T00:00:00Z',
+    };
+    const foreignReminder: PersonalReminder = {
+      ...myReminder,
+      id: 'rem_other',
+      ownerUid: 'other_user',
+      title: 'SECRET FOREIGN REMINDER',
+    };
+    const customEvt: CalendarEventRecord = {
+      id: 'ce_weekly',
+      title: 'Editorial Huddle',
+      description: 'Weekly editorial sync',
+      category: 'editorial_planning',
+      color: '#102542',
+      startAt: '2026-12-22T15:00:00Z',
+      endAt: '2026-12-22T16:00:00Z',
+      allDay: false,
+      isMultiDay: false,
+      timezone: 'UTC',
+      location: 'SJMCH Auditorium, Puri',
+      priority: 'high',
+      organizerUid: 'sec1',
+      organizerName: 'R. Mohanty',
+      participantUids: ['mem1'],
+      visibility: 'all_members',
+      status: 'published',
+      reminderIntervalsMinutes: [60],
+      recurrence: { freq: 'weekly', interval: 1, endType: 'count', maxOccurrences: 3 },
+      history: [],
+      createdByUid: 'sec1',
+      createdAt: '2026-12-18T00:00:00Z',
+      updatedAt: '2026-12-18T00:00:00Z',
+    };
+    const derived = deriveUnifiedCalendarItems({
+      uid: 'mem1',
+      role: 'member',
+      permissions: emptyPermissionMap(),
+      memberBatchOrDepartment: 'MBBS 2024',
+      tasks: [],
+      submissions: [],
+      projects: [],
+      milestones: [],
+      events: [],
+      publications: [],
+      announcements: [],
+      sessions: [],
+      teams: [],
+      customEvents: [customEvt],
+      personalReminders: [myReminder, foreignReminder],
+      calendarConfig: {
+        ...DEFAULT_CALENDAR_CONFIG,
+        academicPolicies: [
+          {
+            id: 'pol_exam',
+            title: 'Internal Exam Block',
+            kind: 'exam_period',
+            startDate: '2026-12-22',
+            endDate: '2026-12-23',
+            severity: 'restricted',
+            targetBatches: ['MBBS 2024'],
+            enabled: true,
+          },
+        ],
+      },
+      timeZone: 'UTC',
+      rangeStartMs: baseMs,
+      rangeEndMs: baseMs + 30 * 86_400_000,
+    });
+
+    // Foreign private reminder NEVER leaks into derived items
+    expect(derived.some((i) => i.title.includes('SECRET FOREIGN REMINDER'))).toBe(false);
+    expect(derived.some((i) => i.id.startsWith('cal_rem_rem_me'))).toBe(true);
+
+    // Filter falls back safely from unauthorized leadership_calendar to my_calendar
+    const safeFiltered = filterUnifiedCalendarItems(derived, {
+      scope: 'leadership_calendar',
+      canAccessLeadership: false,
+      showCompleted: false,
+      showCancelled: false,
+    });
+    expect(safeFiltered.every((i) => i.scopeTags.includes('my_calendar'))).toBe(true);
+
+    // Conflict detector flags room overlap + academic restriction simultaneously
+    const conflicts = detectScheduleConflicts({
+      candidate: {
+        title: 'Duplicate Auditorium Booking',
+        startAt: '2026-12-22T15:15:00Z',
+        endAt: '2026-12-22T16:15:00Z',
+        location: 'SJMCH Auditorium, Puri',
+      },
+      existingItems: derived,
+      academicPolicies: [
+        {
+          id: 'pol_exam',
+          title: 'Internal Exam Block',
+          kind: 'exam_period',
+          startDate: '2026-12-22',
+          endDate: '2026-12-23',
+          severity: 'restricted',
+          targetBatches: ['MBBS 2024'],
+          enabled: true,
+        },
+      ],
+      projects: [],
+      tasks: [],
+      timeZone: 'UTC',
+    });
+    expect(conflicts.some((c) => c.kind === 'academic_restriction' && c.severity === 'critical')).toBe(true);
+    expect(conflicts.some((c) => c.kind === 'schedule_overlap' && c.severity === 'critical')).toBe(true);
+
+    // Derived calendar notifications respect Tier-2 window
+    const calNotifs = buildDerivedCalendarNotifications({
+      uid: 'mem1',
+      items: derived,
+      nowMs: new Date('2026-12-21T09:15:00Z').getTime(),
+    });
+    expect(calNotifs.some((n) => n.sourceId === 'rem_me')).toBe(true);
+
+    // ICS export validates CRLF, RRULE, static snapshot notice, and excludes foreign private reminders
+    const ics = buildIcsExport({
+      calendarName: 'SAMPRITI Member Schedule',
+      items: [
+        ...derived,
+        {
+          ...derived[0],
+          id: 'leak_attempt',
+          editableReminder: foreignReminder,
+          title: 'SHOULD NOT EXPORT',
+        },
+      ],
+      callerUid: 'mem1',
+      portalBaseUrl: 'https://portal.sampriti.live',
+    });
+    expect(ics).toContain('BEGIN:VCALENDAR\r\n');
+    expect(ics).toContain('RRULE:FREQ=WEEKLY;INTERVAL=1;COUNT=3\r\n');
+    expect(ics).toContain('Static snapshot exported from SAMPRITI Portal (future edits do not auto-sync)');
+    expect(ics).not.toContain('SHOULD NOT EXPORT');
   });
 });

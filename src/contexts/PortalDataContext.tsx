@@ -8,7 +8,14 @@ import {
   subscribeMemberInvites,
 } from '@/services/db/members.repo';
 import { subscribeEvents } from '@/services/db/events.repo';
-import { subscribeProjectTemplates, subscribeProjects } from '@/services/db/projects.repo';
+import { subscribeProjectTemplates, subscribeProjects, subscribeVisibleProjectMilestones } from '@/services/db/projects.repo';
+import { subscribeCalendarEvents, subscribePersonalReminders } from '@/services/db/calendar.repo';
+import { DEFAULT_CALENDAR_CONFIG } from '@/config/defaultPortalConfig';
+import {
+  buildDerivedCalendarNotifications,
+  deriveUnifiedCalendarItems,
+} from '@/utils/calendarEngine';
+import { DEFAULT_OPERATIONAL_TIMEZONE } from '@/utils/deadlineEngine';
 import { subscribeTasks, subscribeTaskSubmissions, subscribeTeams } from '@/services/db/tasks.repo';
 import { subscribeCreditTransactions } from '@/services/db/credits.repo';
 import { subscribeAnnouncements, subscribeAnnouncementAcknowledgements } from '@/services/db/announcements.repo';
@@ -170,6 +177,9 @@ interface PortalDataContextValue {
   announcements: SocietyAnnouncement[];
   scopedAnnouncements: SocietyAnnouncement[];
   announcementAcknowledgements: AnnouncementAcknowledgement[];
+  visibleMilestones: import('@/types/domain').ProjectMilestone[];
+  calendarEvents: import('@/types/domain').CalendarEventRecord[];
+  personalReminders: import('@/types/domain').PersonalReminder[];
   notifications: PortalNotification[];
   persistedNotifications: PortalNotification[];
   derivedNotifications: PortalNotification[];
@@ -191,7 +201,7 @@ const PortalDataContext = createContext<PortalDataContextValue | null>(null);
 
 export const PortalDataProvider: React.FC<{ children: React.ReactNode }> = ({ children }) => {
   const { gateState, identity, effectiveRole, profile } = useAuth();
-  const { creditPolicy, portalConfig } = useConfiguration();
+  const { config, creditPolicy, portalConfig } = useConfiguration();
 
   const [members, setMembers] = useState<MemberProfile[]>([]);
   const [roleDefinitions, setRoleDefinitions] = useState<CustomRoleDefinition[]>([]);
@@ -240,6 +250,9 @@ export const PortalDataProvider: React.FC<{ children: React.ReactNode }> = ({ ch
   const [announcementAcknowledgements, setAnnouncementAcknowledgements] = useState<
     AnnouncementAcknowledgement[]
   >([]);
+  const [visibleMilestones, setVisibleMilestones] = useState<import('@/types/domain').ProjectMilestone[]>([]);
+  const [calendarEvents, setCalendarEvents] = useState<import('@/types/domain').CalendarEventRecord[]>([]);
+  const [personalReminders, setPersonalReminders] = useState<import('@/types/domain').PersonalReminder[]>([]);
   const [persistedNotifications, setPersistedNotifications] = useState<PortalNotification[]>([]);
   const [auditLogs, setAuditLogs] = useState<AuditLogEntry[]>([]);
   const [backupRecords, setBackupRecords] = useState<BackupRecord[]>([]);
@@ -292,6 +305,9 @@ export const PortalDataProvider: React.FC<{ children: React.ReactNode }> = ({ ch
       setTeams([]);
       setAnnouncements([]);
       setAnnouncementAcknowledgements([]);
+      setVisibleMilestones([]);
+      setCalendarEvents([]);
+      setPersonalReminders([]);
       setPersistedNotifications([]);
       setAuditLogs([]);
       setDataErrors([]);
@@ -377,6 +393,7 @@ export const PortalDataProvider: React.FC<{ children: React.ReactNode }> = ({ ch
   );
   const canReadAllCredits = Boolean(myPermissions['credits.award']);
   const canManageAnnouncements = Boolean(myPermissions['announcements.manage']);
+  const canManageCalendar = Boolean(myPermissions['calendar.manage']);
   const canReadDirectoryAdmin = Boolean(
     myPermissions['member_directory.manage'] || myPermissions['membership.approve'],
   );
@@ -599,6 +616,9 @@ export const PortalDataProvider: React.FC<{ children: React.ReactNode }> = ({ ch
     if (gateState !== 'authenticated' || !identityUid) {
       setAnnouncements([]);
       setAnnouncementAcknowledgements([]);
+      setVisibleMilestones([]);
+      setCalendarEvents([]);
+      setPersonalReminders([]);
       return;
     }
     const projectIds = memberProjectIdsKey ? memberProjectIdsKey.split(',').filter(Boolean) : [];
@@ -613,15 +633,41 @@ export const PortalDataProvider: React.FC<{ children: React.ReactNode }> = ({ ch
       setAnnouncementAcknowledgements,
       () => setAnnouncementAcknowledgements([]),
     );
+    const unsubMs = subscribeVisibleProjectMilestones(
+      canReadAllProjects,
+      projectIds,
+      setVisibleMilestones,
+      () => setVisibleMilestones([]),
+    );
+    const unsubCal = subscribeCalendarEvents(
+      {
+        canManageAll: canManageCalendar,
+        uid: identityUid,
+        role: effectiveRole,
+        projectIds,
+      },
+      setCalendarEvents,
+      pushError('calendar_events'),
+    );
+    const unsubRem = subscribePersonalReminders(
+      identityUid,
+      setPersonalReminders,
+      pushError('personal_reminders'),
+    );
     return () => {
       unsubAnn();
       unsubAck();
+      unsubMs();
+      unsubCal();
+      unsubRem();
     };
   }, [
     gateState,
     identityUid,
     effectiveRole,
     canManageAnnouncements,
+    canManageCalendar,
+    canReadAllProjects,
     memberProjectIdsKey,
     syncGeneration,
     pushError,
@@ -697,7 +743,7 @@ export const PortalDataProvider: React.FC<{ children: React.ReactNode }> = ({ ch
 
   const derivedNotifications = useMemo(() => {
     if (gateState !== 'authenticated' || !identityUid) return [];
-    return buildDerivedNotifications({
+    const baseDerived = buildDerivedNotifications({
       uid: identityUid,
       tasks: scopedTasks,
       submissions,
@@ -705,13 +751,57 @@ export const PortalDataProvider: React.FC<{ children: React.ReactNode }> = ({ ch
       acknowledgements: announcementAcknowledgements,
       isStaffReviewer: Boolean(myPermissions['submissions.review']),
     });
+    const calCfg = config.calendarConfig || DEFAULT_CALENDAR_CONFIG;
+    const nowMs = Date.now();
+    const calItems = deriveUnifiedCalendarItems({
+      uid: identityUid,
+      role: effectiveRole,
+      permissions: myPermissions,
+      memberBatchOrDepartment: profile?.batchOrDepartment,
+      tasks: scopedTasks,
+      submissions,
+      projects: scopedProjects,
+      milestones: visibleMilestones,
+      events: scopedEvents,
+      publications,
+      announcements: scopedAnnouncements,
+      sessions,
+      teams,
+      customEvents: calendarEvents,
+      personalReminders,
+      calendarConfig: calCfg,
+      timeZone: config.dashboardPreferences?.operationalTimezone || DEFAULT_OPERATIONAL_TIMEZONE,
+      rangeStartMs: nowMs - 3 * 86_400_000,
+      rangeEndMs: nowMs + 14 * 86_400_000,
+    });
+    const calDerived = buildDerivedCalendarNotifications({
+      uid: identityUid,
+      items: calItems,
+      defaultIntervalsMinutes: calCfg.defaultReminderIntervals,
+      nowMs,
+    });
+    return [...baseDerived, ...calDerived].sort((a, b) =>
+      (b.createdAt || '').localeCompare(a.createdAt || ''),
+    );
   }, [
     gateState,
     identityUid,
+    effectiveRole,
+    profile?.batchOrDepartment,
     scopedTasks,
     submissions,
     scopedAnnouncements,
     announcementAcknowledgements,
+    scopedProjects,
+    visibleMilestones,
+    scopedEvents,
+    publications,
+    sessions,
+    teams,
+    calendarEvents,
+    personalReminders,
+    config.calendarConfig,
+    config.dashboardPreferences?.operationalTimezone,
     myPermissions,
   ]);
 
@@ -790,6 +880,9 @@ export const PortalDataProvider: React.FC<{ children: React.ReactNode }> = ({ ch
         announcements,
         scopedAnnouncements,
         announcementAcknowledgements,
+        visibleMilestones,
+        calendarEvents,
+        personalReminders,
         notifications,
         persistedNotifications,
         derivedNotifications,

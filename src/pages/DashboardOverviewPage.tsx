@@ -63,7 +63,15 @@ import {
   resolvePreferredDisplayName,
   type MyDayCategory,
 } from '@/utils/workspaceHelpers';
-import { DEFAULT_DASHBOARD_PREFERENCES } from '@/config/defaultPortalConfig';
+import {
+  DEFAULT_CALENDAR_CONFIG,
+  DEFAULT_DASHBOARD_PREFERENCES,
+} from '@/config/defaultPortalConfig';
+import {
+  deriveUnifiedCalendarItems,
+  getDateKeyInTimezone,
+  shiftDateKeyDays,
+} from '@/utils/calendarEngine';
 import { backendApi } from '@/services/functions/backendApi';
 import { ProjectStatusBadge } from '@/components/projects/ProjectWorkspaceTabs';
 import {
@@ -100,6 +108,12 @@ export const DashboardOverviewPage: React.FC = () => {
     scopedCreditTransactions: creditTransactions,
     scopedAnnouncements: announcements,
     announcementAcknowledgements,
+    visibleMilestones,
+    publications,
+    sessions,
+    teams,
+    calendarEvents,
+    personalReminders,
     myPermissions,
     auditLogs,
     selectedSession,
@@ -249,6 +263,7 @@ export const DashboardOverviewPage: React.FC = () => {
         submissions,
         projects,
         events,
+        personalReminders,
         effectiveRole,
         hasGlobalReviewPerm,
         timeZone,
@@ -261,12 +276,85 @@ export const DashboardOverviewPage: React.FC = () => {
       submissions,
       projects,
       events,
+      personalReminders,
       effectiveRole,
       hasGlobalReviewPerm,
       timeZone,
       dashPrefs.upcomingDeadlineWindowDays,
     ],
   );
+
+  const upcomingScheduleWidget = useMemo(() => {
+    const nowMs = Date.now();
+    const calCfg = config.calendarConfig || DEFAULT_CALENDAR_CONFIG;
+    const allCal = deriveUnifiedCalendarItems({
+      uid,
+      role: effectiveRole,
+      permissions: myPermissions,
+      memberBatchOrDepartment: profile?.batchOrDepartment,
+      tasks,
+      submissions,
+      projects,
+      milestones: visibleMilestones,
+      events,
+      publications,
+      announcements,
+      sessions,
+      teams,
+      customEvents: calendarEvents,
+      personalReminders,
+      calendarConfig: calCfg,
+      timeZone,
+      rangeStartMs: nowMs - 86_400_000,
+      rangeEndMs: nowMs + 8 * 86_400_000,
+    });
+    // Exclude identical assigned task_deadline cards already surfaced in My Day to prevent clutter
+    const myDayTaskIds = new Set(
+      myDayItems
+        .filter((i) => i.id.startsWith('task_') || i.id.startsWith('rev_'))
+        .map((i) => i.id.replace(/^(task_|rev_)/, '')),
+    );
+    const filtered = allCal.filter(
+      (item) =>
+        !item.isCompleted &&
+        !item.isCancelledOrArchived &&
+        !(
+          (item.sourceType === 'task_deadline' || item.sourceType === 'revision_deadline') &&
+          myDayTaskIds.has(item.sourceId)
+        ),
+    );
+    const todayKey = getDateKeyInTimezone(nowMs, timeZone);
+    const tomorrowKey = shiftDateKeyDays(todayKey, 1);
+    const todayItems = filtered.filter((i) => getDateKeyInTimezone(i.startAt, timeZone) === todayKey).slice(0, 4);
+    const tomorrowItems = filtered.filter((i) => getDateKeyInTimezone(i.startAt, timeZone) === tomorrowKey).slice(0, 4);
+    const next7Items = filtered
+      .filter((i) => {
+        const dk = getDateKeyInTimezone(i.startAt, timeZone);
+        return dk > tomorrowKey && dk <= shiftDateKeyDays(todayKey, 7);
+      })
+      .slice(0, 6);
+    const milestoneItems = filtered.filter((i) => i.sourceType === 'project_milestone').slice(0, 4);
+    return { todayItems, tomorrowItems, next7Items, milestoneItems, totalCount: filtered.length };
+  }, [
+    uid,
+    effectiveRole,
+    myPermissions,
+    profile?.batchOrDepartment,
+    config.calendarConfig,
+    tasks,
+    submissions,
+    projects,
+    visibleMilestones,
+    events,
+    publications,
+    announcements,
+    sessions,
+    teams,
+    calendarEvents,
+    personalReminders,
+    timeZone,
+    myDayItems,
+  ]);
 
   const filteredMyDay = useMemo(() => {
     if (myDayFilter === 'all') return myDayItems;
@@ -722,6 +810,72 @@ export const DashboardOverviewPage: React.FC = () => {
                       <span>{item.actionLabel}</span>
                       <ArrowRight className="h-3.5 w-3.5" />
                     </Link>
+                  </div>
+                ))}
+              </div>
+            )}
+          </section>
+        );
+
+      case 'upcoming_schedule':
+        return (
+          <section key="upcoming_schedule" className="portal-card p-6 space-y-4">
+            <div className="flex flex-wrap items-center justify-between gap-3">
+              <div>
+                <h2 className="scroll-mt-28 font-serif text-xl font-bold text-navy-900 flex items-center gap-2">
+                  <CalendarDays className="h-5 w-5 text-navy-800" />
+                  Upcoming Schedule (Next 7 Days)
+                </h2>
+                <p className="text-xs text-slate-600">
+                  Society events, project milestones, planning sessions, academic periods, and reminders beyond your My Day task queue.
+                </p>
+              </div>
+              <Link to="/calendar" className="btn-secondary text-xs shrink-0">
+                View Full Calendar →
+              </Link>
+            </div>
+
+            {upcomingScheduleWidget.totalCount === 0 ? (
+              <p className="text-xs text-slate-500">
+                No upcoming milestones, society schedules, or reminders inside the next 7 days.
+              </p>
+            ) : (
+              <div className="grid grid-cols-1 md:grid-cols-3 gap-4 text-xs">
+                {(
+                  [
+                    ['Today', upcomingScheduleWidget.todayItems],
+                    ['Tomorrow', upcomingScheduleWidget.tomorrowItems],
+                    ['Next 7 Days', upcomingScheduleWidget.next7Items],
+                  ] as const
+                ).map(([bucketTitle, bucketItems]) => (
+                  <div
+                    key={bucketTitle}
+                    className="rounded-xl border border-beige-200 bg-beige-50/70 p-4 space-y-2.5"
+                  >
+                    <p className="font-bold uppercase tracking-wider text-navy-900 text-[11px]">
+                      {bucketTitle} ({bucketItems.length})
+                    </p>
+                    {bucketItems.length === 0 ? (
+                      <p className="text-slate-400 italic">No entries</p>
+                    ) : (
+                      <ul className="space-y-2">
+                        {bucketItems.map((item) => (
+                          <li key={item.id}>
+                            <Link
+                              to={item.actionRoute || '/calendar'}
+                              style={{ borderLeftColor: item.color }}
+                              className="block rounded-lg border border-beige-200 border-l-4 bg-white px-2.5 py-2 hover:bg-beige-50 transition"
+                            >
+                              <p className="font-semibold text-navy-900 truncate">{item.title}</p>
+                              <p className="text-[10px] text-slate-500 mt-0.5 truncate">
+                                {formatDateInTimezone(item.startAt, timeZone)} •{' '}
+                                {item.sourceType.replace(/_/g, ' ')}
+                              </p>
+                            </Link>
+                          </li>
+                        ))}
+                      </ul>
+                    )}
                   </div>
                 ))}
               </div>

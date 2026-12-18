@@ -6,6 +6,7 @@ import { stage24Api } from '@/services/functions/stage24Api';
 import { stage25Api } from '@/services/functions/stage25Api';
 import { stage26Api } from '@/services/functions/stage26Api';
 import { stage5cProjectsApi } from '@/services/functions/stage5cProjectsApi';
+import { stage5d2bCalendarApi } from '@/services/functions/stage5d2bCalendarApi';
 import type {
   AttachmentRef,
   CreditPolicySettings,
@@ -356,12 +357,21 @@ const cloudFunctionsApi = {
   saveMyWorkspacePrefs: (payload: {
     preferredMyWorkLayout?: 'list' | 'kanban';
     preferredDashboardTab?: 'daily' | 'society';
+    preferredCalendarView?: 'month' | 'week' | 'day' | 'agenda';
+    preferredCalendarScope?:
+      | 'my_calendar'
+      | 'society_calendar'
+      | 'project_calendar'
+      | 'team_calendar'
+      | 'leadership_calendar';
+    preferredCalendarFirstDay?: 0 | 1;
   }) => sparkBackendApi.saveMyWorkspacePrefs(payload),
 
   ...stage24Api,
   ...stage25Api,
   ...stage26Api,
   ...stage5cProjectsApi,
+  ...stage5d2bCalendarApi,
 };
 
 const combinedSparkApi = {
@@ -370,6 +380,7 @@ const combinedSparkApi = {
   ...stage25Api,
   ...stage26Api,
   ...stage5cProjectsApi,
+  ...stage5d2bCalendarApi,
 };
 
 export const backendApi = USE_CLOUD_FUNCTIONS ? cloudFunctionsApi : combinedSparkApi;

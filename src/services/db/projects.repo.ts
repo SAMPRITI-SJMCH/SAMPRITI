@@ -225,6 +225,64 @@ export function subscribeProjectMilestonesForProject(
   );
 }
 
+/**
+ * Subscribes strictly to milestones belonging to projects visible to the caller (`projects.manage` / `tasks.manage`
+ * vs chunked `projectId in [...]` queries). Never installs unrestricted listeners.
+ */
+export function subscribeVisibleProjectMilestones(
+  canReadAllProjects: boolean,
+  projectIds: string[],
+  onData: (milestones: ProjectMilestone[]) => void,
+  onError?: (err: Error) => void,
+): Unsubscribe {
+  const { db } = getFirebaseClient();
+  const baseRef = collection(db, COLLECTIONS.PROJECT_MILESTONES);
+  if (canReadAllProjects) {
+    return onSnapshot(
+      baseRef,
+      (snap) => {
+        onData(
+          snap.docs
+            .map((d) => mapMilestoneDoc(d.id, d.data() as Record<string, unknown>))
+            .sort((a, b) => (a.dueDate || '').localeCompare(b.dueDate || '')),
+        );
+      },
+      (err) => onError?.(err),
+    );
+  }
+  const uniqueIds = Array.from(new Set(projectIds.filter(Boolean)));
+  if (uniqueIds.length === 0) {
+    onData([]);
+    return () => {};
+  }
+  const buckets = new Map<string, ProjectMilestone[]>();
+  const emit = () => {
+    const merged = new Map<string, ProjectMilestone>();
+    for (const list of buckets.values()) {
+      for (const m of list) merged.set(m.id, m);
+    }
+    onData(Array.from(merged.values()).sort((a, b) => (a.dueDate || '').localeCompare(b.dueDate || '')));
+  };
+  const unsubs: Unsubscribe[] = [];
+  for (let i = 0; i < uniqueIds.length; i += 10) {
+    const chunk = uniqueIds.slice(i, i + 10);
+    unsubs.push(
+      onSnapshot(
+        query(baseRef, where('projectId', 'in', chunk)),
+        (snap) => {
+          buckets.set(
+            `ms_${i}`,
+            snap.docs.map((d) => mapMilestoneDoc(d.id, d.data() as Record<string, unknown>)),
+          );
+          emit();
+        },
+        (err) => onError?.(err),
+      ),
+    );
+  }
+  return () => unsubs.forEach((u) => u());
+}
+
 export function subscribeProjectUpdatesForProject(
   projectId: string,
   canReadRestrictedUpdates: boolean,

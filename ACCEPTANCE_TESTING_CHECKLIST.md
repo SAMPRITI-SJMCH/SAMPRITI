@@ -267,6 +267,29 @@
 - Open **My Profile -> Personal Notification Preferences**: toggle off optional category (`Events & Competitions`), save, reload to confirm persisted opt-out, and verify mandatory security/governance, revision, escalation, and required-acknowledgement notifications remain locked enabled.
 - Inspect Dashboard **Recent Activity Feed** and Project Overview **Project Recent Activity** across `ordinary.demo` and `coordinator.demo` to confirm coordinators-only handoff notes, third-party credit entries, and `audit_logs` remain strictly isolated.
 
+---
+
+## Phase 5D.2B Verification — Unified Calendar & Scheduling Engine
+
+### 1. Hardened Notification Route Validation & Navigation Safety
+- Confirm `sanitizeInternalRoute` and Firestore `validInternalActionRoute` reject `//evil.com`, `/\evil.com`, `https://evil.com`, `javascript:alert(1)`, `/tasks/../admin`, and encoded traversal paths while permitting valid internal portal routes such as `/calendar?date=2026-12-20`.
+
+### 2. Dedicated Calendar Module (`/calendar`), Layouts & Scopes
+- Open `/calendar` from the sidebar and verify **Month**, **Week**, **Day**, and **Agenda** layouts, **Today** / **Prev** / **Next**, date jump picker, search, Sunday/Monday first-day-of-week toggle, and reload persistence of personal preferences (`workspacePrefs`).
+- Verify all 5 scopes: `My Calendar`, `Society Calendar`, `Project Calendar`, `Team Calendar`, and restricted `Leadership Calendar` (absent for ordinary members without leadership/coordinator/manager permissions), plus project, category, priority, session, completed, and cancelled filters.
+
+### 3. Automatic Derivation, Custom Schedules, Recurrence & Conflict Advisories
+- Verify live duplicate-free derivation from authorized tasks, project starts/targets, project milestones, events/registration windows/rounds/judging, publications, announcement acknowledgement deadlines, academic sessions, and academic policies.
+- Create/edit custom society/project schedules (`calendar_events`), test bounded recurring series (`daily`, `weekly`, `monthly`, `yearly`), cancel or modify a single occurrence (`this_occurrence`) vs `this_and_future` / `entire_series`, and verify advisory warnings for overlapping venues (`SJMCH Auditorium, Puri`) and active academic policy windows (`2nd Prof Internal Assessments`).
+
+### 4. Owner-Only Personal Reminders (`personal_reminders`) & `.ics` Snapshot Export
+- Create, complete, snooze, and reload-verify a Private Personal Reminder as `member.demo`; confirm `superadmin.demo`, `secretary.demo`, `coordinator.demo`, `scoped_reviewer.demo`, `reviewer.demo`, and `ordinary.demo` cannot read or query another user's private reminders in the UI or via direct Firestore SDK requests.
+- Trigger **Add to Calendar (.ics)** (`My Calendar`, `Authorized Society Calendar`, `Filtered`, `Single`) and confirm RFC 5545 `.ics` download with static point-in-time snapshot disclosure.
+
+### 5. Admin Studio `Calendar & Scheduling` & Dashboard `Upcoming Schedule`
+- Open **Admin Studio -> Calendar & Scheduling** (`/admin/calendar`), modify defaults/locations/categories/academic policies, save draft, and publish cleanly.
+- Confirm `/` Dashboard displays **Upcoming Schedule (Next 7 Days)** without duplicating task deadline cards already shown in **My Day**.
+
 
 
 

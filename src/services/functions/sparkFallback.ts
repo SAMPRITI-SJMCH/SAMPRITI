@@ -50,6 +50,7 @@ import {
   inferNotificationCategory,
   inferNotificationPriority,
   resolveNotificationPrefs,
+  sanitizeInternalRoute,
 } from '@/utils/notificationEngine';
 import { assertRoleStatusChangeAllowed } from '@/services/functions/governanceGuards';
 import type {
@@ -296,7 +297,7 @@ export async function dispatchInAppNotifications(params: {
     priority: params.priority,
     isMandatory: params.isMandatory,
   });
-  const safeRoute = params.actionRoute.startsWith('/') ? params.actionRoute : '/';
+  const safeRoute = sanitizeInternalRoute(params.actionRoute, '/');
 
   for (let i = 0; i < unique.length; i += 400) {
     const chunk = unique.slice(i, i + 400);
@@ -686,22 +687,52 @@ export const sparkBackendApi = {
   async saveMyWorkspacePrefs(payload: {
     preferredMyWorkLayout?: 'list' | 'kanban';
     preferredDashboardTab?: 'daily' | 'society';
+    preferredCalendarView?: 'month' | 'week' | 'day' | 'agenda';
+    preferredCalendarScope?:
+      | 'my_calendar'
+      | 'society_calendar'
+      | 'project_calendar'
+      | 'team_calendar'
+      | 'leadership_calendar';
+    preferredCalendarFirstDay?: 0 | 1;
   }) {
     const user = getCallerIdentity();
     const { db } = getFirebaseClient();
     const now = new Date().toISOString();
-    const cleanPrefs: Record<string, unknown> = {};
+    const memberRef = doc(db, COLLECTIONS.MEMBERS, user.uid);
+    const snap = await getDoc(memberRef).catch(() => null);
+    const existingPrefs =
+      snap && snap.exists() && snap.data().workspacePrefs && typeof snap.data().workspacePrefs === 'object'
+        ? { ...(snap.data().workspacePrefs as Record<string, unknown>) }
+        : {};
     if (payload.preferredMyWorkLayout === 'list' || payload.preferredMyWorkLayout === 'kanban') {
-      cleanPrefs.preferredMyWorkLayout = payload.preferredMyWorkLayout;
+      existingPrefs.preferredMyWorkLayout = payload.preferredMyWorkLayout;
     }
     if (payload.preferredDashboardTab === 'daily' || payload.preferredDashboardTab === 'society') {
-      cleanPrefs.preferredDashboardTab = payload.preferredDashboardTab;
+      existingPrefs.preferredDashboardTab = payload.preferredDashboardTab;
     }
-    await updateDoc(doc(db, COLLECTIONS.MEMBERS, user.uid), {
-      workspacePrefs: cleanPrefs,
+    if (
+      payload.preferredCalendarView &&
+      ['month', 'week', 'day', 'agenda'].includes(payload.preferredCalendarView)
+    ) {
+      existingPrefs.preferredCalendarView = payload.preferredCalendarView;
+    }
+    if (
+      payload.preferredCalendarScope &&
+      ['my_calendar', 'society_calendar', 'project_calendar', 'team_calendar', 'leadership_calendar'].includes(
+        payload.preferredCalendarScope,
+      )
+    ) {
+      existingPrefs.preferredCalendarScope = payload.preferredCalendarScope;
+    }
+    if (payload.preferredCalendarFirstDay === 0 || payload.preferredCalendarFirstDay === 1) {
+      existingPrefs.preferredCalendarFirstDay = payload.preferredCalendarFirstDay;
+    }
+    await updateDoc(memberRef, {
+      workspacePrefs: existingPrefs,
       updatedAt: now,
     });
-    return { success: true, workspacePrefs: cleanPrefs };
+    return { success: true, workspacePrefs: existingPrefs };
   },
 
   async saveNotificationPreferences(payload: {
@@ -1671,7 +1702,7 @@ export const sparkBackendApi = {
         title: `Deadline Updated: ${payload.title}`,
         body: `New deadline set to ${new Date(payload.deadline).toLocaleDateString('en-IN')}.`,
         actionRoute: effectiveProjectId ? `/projects/${effectiveProjectId}` : '/my-work',
-      }).catch(() => {});
+      }).catch(() => { });
     }
     await writeAudit({
       actorUid: user.uid,
@@ -1724,7 +1755,7 @@ export const sparkBackendApi = {
         title: `Task Cancelled: ${deletedTitle}`,
         body: 'An assigned task was removed by administration.',
         actionRoute: '/my-work',
-      }).catch(() => {});
+      }).catch(() => { });
     }
     if (deletedProjectId) {
       await syncProjectAggregateSpark(
@@ -2009,7 +2040,7 @@ export const sparkBackendApi = {
       title: `Submission Ready: ${submitResult.taskTitle}`,
       body: `${submitResult.memberName} submitted work for review.`,
       actionRoute: '/reviews',
-    }).catch(() => {});
+    }).catch(() => { });
 
     return { submissionId: subRef.id };
   },

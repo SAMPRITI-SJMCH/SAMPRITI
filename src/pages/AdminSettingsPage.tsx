@@ -39,6 +39,7 @@ import { WorkflowDesignerTab } from '@/components/admin/WorkflowDesignerTab';
 import { EventCompetitionStudioTab } from '@/components/admin/EventCompetitionStudioTab';
 import { FormBuilderTab } from '@/components/admin/FormBuilderTab';
 import { JudgingResultsStudioTab } from '@/components/admin/JudgingResultsStudioTab';
+import { CalendarConfigTab } from '@/components/admin/CalendarConfigTab';
 import { WebsiteStudioWorkspace } from '@/components/admin/website/WebsiteStudioWorkspace';
 import { SystemContinuityWorkspace } from '@/components/admin/continuity/SystemContinuityWorkspace';
 import { ConfirmActionModal } from '@/components/admin/ConfirmActionModal';
@@ -48,6 +49,7 @@ import type { ConfigurationVersion, DraftPortalConfiguration } from '@/types/dom
 type StudioSection =
   | 'overview'
   | 'branding'
+  | 'calendar'
   | 'members'
   | 'sessions'
   | 'events'
@@ -76,6 +78,13 @@ const STUDIO_NAV_ITEMS: Array<{
     route: '/admin/branding',
     icon: <Palette className="h-4 w-4" />,
     subtitle: 'Identity, logo upload & menu',
+  },
+  {
+    id: 'calendar',
+    label: 'Calendar & Scheduling',
+    route: '/admin/calendar',
+    icon: <CalendarClock className="h-4 w-4" />,
+    subtitle: 'Views, rooms & academic windows',
   },
   {
     id: 'members',
@@ -178,6 +187,7 @@ export const AdminSettingsPage: React.FC = () => {
   const currentSection: StudioSection = useMemo(() => {
     const seg = location.pathname.replace(/^\/admin\/?/, '').split('/')[0];
     if (seg === 'branding') return 'branding';
+    if (seg === 'calendar') return 'calendar';
     if (seg === 'members' || seg === 'roles') return 'members';
     if (seg === 'sessions') return 'sessions';
     if (seg === 'events-config' || seg === 'taxonomy') return 'events';
@@ -210,6 +220,7 @@ export const AdminSettingsPage: React.FC = () => {
     sessions: 'academic-sessions',
     events: 'events-competitions',
     workflows: 'tasks-workflows',
+    calendar: 'calendar-scheduling',
     website: 'website-pages',
     system: 'backup-recovery',
   };
@@ -372,6 +383,7 @@ export const AdminSettingsPage: React.FC = () => {
 
   const showPublishingToolbar =
     currentSection === 'branding' ||
+    currentSection === 'calendar' ||
     (currentSection === 'members' && membersSubTab === 'designations') ||
     (currentSection === 'events' && eventsSubTab === 'taxonomy') ||
     (currentSection === 'workflows' && workflowSubTab === 'policy');
@@ -765,6 +777,11 @@ export const AdminSettingsPage: React.FC = () => {
           {/* APPEARANCE & BRANDING */}
           {currentSection === 'branding' && (
             <BrandingNavigationTab draft={localDraft} onChangeDraft={updateLocalDraft} />
+          )}
+
+          {/* CALENDAR & SCHEDULING */}
+          {currentSection === 'calendar' && (
+            <CalendarConfigTab draft={localDraft} onChangeDraft={updateLocalDraft} />
           )}
 
           {/* MEMBERS & GOVERNANCE */}
