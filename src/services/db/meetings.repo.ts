@@ -186,9 +186,10 @@ export function subscribeMeetings(
     );
   }
 
+  // 13 status alternatives × two projects stays within 30 disjunctions.
   const projectIds = Array.from(new Set(params.projectIds.filter(Boolean)));
-  for (let i = 0; i < projectIds.length; i += 10) {
-    const chunk = projectIds.slice(i, i + 10);
+  for (let i = 0; i < projectIds.length; i += 2) {
+    const chunk = projectIds.slice(i, i + 2);
     unsubs.push(
       watch(
         `proj_${i}`,
@@ -325,7 +326,7 @@ export function subscribeMeetingDetailBundle(params: {
   if (params.canSeeAllRsvps) {
     unsubs.push(
       onSnapshot(
-        query(collection(db, COLLECTIONS.MEETING_RSVPS), where('meetingId', '==', params.meetingId), limit(200)),
+        query(collection(db, COLLECTIONS.MEETING_RSVPS), where('meetingId', '==', params.meetingId), limit(250)),
         (snap) => params.onRsvps(snap.docs.map((d) => ({ ...(d.data() as MeetingRsvpRecord), id: d.id }))),
         () => params.onRsvps([]),
       ),
@@ -343,7 +344,7 @@ export function subscribeMeetingDetailBundle(params: {
   if (params.canSeeAllAttendance) {
     unsubs.push(
       onSnapshot(
-        query(collection(db, COLLECTIONS.MEETING_ATTENDANCE), where('meetingId', '==', params.meetingId), limit(200)),
+        query(collection(db, COLLECTIONS.MEETING_ATTENDANCE), where('meetingId', '==', params.meetingId), limit(250)),
         (snap) => params.onAttendance(snap.docs.map((d) => ({ ...(d.data() as MeetingAttendanceRecord), id: d.id }))),
         () => params.onAttendance([]),
       ),

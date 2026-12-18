@@ -311,6 +311,13 @@
 - Record a resolution, convert an action item into a workflow task (**Convert to Task** with duplicate prevention), verify Calendar & Notification integration, and export A4 PDFs + formula-safe CSVs (`8. Official Documents`).
 - Open **Admin Studio -> Meetings & Rooms** (`/admin/meetings`) and verify no-code configuration of categories, room registry, QR window, and Minutes approval defaults.
 
+### Phase 5D.2C.1 local release gate
+
+- [x] Run all 32 cases using the [local browser acceptance guide](./BROWSER_ACCEPTANCE_GUIDE.md): nine fresh account contexts per viewport, zero unexpected browser errors, desktop mutations and mobile persistence.
+- [x] Verify the Secretary-to-ordinary account switch on the same page: the executive meeting entry disappears and ordinary meeting access remains; official exports stay denied to the ordinary account.
+- [x] Run typecheck, both builds, unit tests and the Firestore/Storage emulator rules suite against the same implementation revision.
+- [x] Record the [hardening findings and limits](./PHASE_5D_2C_1_SECURITY_HARDENING_REPORT.md). Emulator results do not establish deployed indexes, production OAuth, physical-device behavior, load capacity or full backup recoverability.
+
 
 
 

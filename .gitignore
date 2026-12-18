@@ -16,3 +16,10 @@ ui-debug.log
 *.serviceAccountKey*.json
 service-account*.json
 .firebase/
+
+/test-results/
+/playwright-report/
+/blob-report/
+/playwright/.auth/
+/.browser-tmp/
+*-debug.log

@@ -10,6 +10,8 @@ export default defineConfig({
   test: {
     environment: 'node',
     include: ['tests/**/*.test.ts'],
+    // Cold emulator rules compilation can exceed the default five seconds.
+    testTimeout: 30000,
     fileParallelism: false,
   },
 });

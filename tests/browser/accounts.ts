@@ -1,0 +1,36 @@
+import { test as base, expect, type Page } from '@playwright/test';
+
+export const accounts = ['superadmin','secretary','coordinator','member','scoped_reviewer','reviewer','ordinary','suspended','applicant'] as const;
+export type Account = typeof accounts[number];
+export const test = base.extend<{ guard: void }>({
+  guard: [async ({ context, page }, use) => {
+    const errors: string[] = [];
+    await context.routeWebSocket('**/*', socket => {
+      if (new URL(socket.url()).origin === 'ws://127.0.0.1:5198') socket.connectToServer();
+      else { errors.push('External socket blocked'); socket.close(); }
+    });
+    await context.route('**/*', route => {
+      const url = new URL(route.request().url());
+      if (url.protocol === 'http:' && url.hostname === '127.0.0.1' && ['5198','8080','9099','9199','5001'].includes(url.port))
+        return route.continue();
+      if (url.origin === 'https://fonts.googleapis.com') return route.fulfill({ contentType: 'text/css', body: '' });
+      if (/firebase|googleapis|sampriti\.live/.test(url.hostname) && !url.hostname.includes('fonts.'))
+        errors.push('External endpoint blocked: ' + url.hostname);
+      return route.abort();
+    });
+    page.on('pageerror', e => errors.push(e.message));
+    page.on('console', m => { if (m.type() === 'error') errors.push(m.text() + ' ' + m.location().url.split('?')[0]); });
+    await use();
+    expect(errors).toEqual([]);
+  }, { auto: true }],
+});
+export async function login(page: Page, account: Account, path = '/meetings') {
+  await page.goto(path);
+  await signIn(page, account);
+}
+
+export async function signIn(page: Page, account: Account) {
+  await page.locator('input[type=email]').fill(account + '.demo@sampriti.local');
+  await page.locator('input[type=password]').fill(process.env.SAMPRITI_TEST_PASSWORD!);
+  await page.locator('button[type=submit]').click();
+}

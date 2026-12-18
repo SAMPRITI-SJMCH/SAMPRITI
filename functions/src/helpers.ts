@@ -1,3 +1,4 @@
+import { activeMemberRole } from './authority';
 import { initializeApp, getApps } from 'firebase-admin/app';
 import { getAuth } from 'firebase-admin/auth';
 import { getFirestore } from 'firebase-admin/firestore';
@@ -84,23 +85,9 @@ export async function requireAuthenticatedCaller(
   }
 
   const uid = request.auth.uid;
-  const claimRole = request.auth.token.role as UserRole | undefined;
-  const memberSnap = await adminDb.collection(COLLECTIONS.MEMBERS).doc(uid).get();
-
-  let effectiveRole: UserRole | null =
-    claimRole === 'super_admin' || claimRole === 'secretary' || claimRole === 'member'
-      ? claimRole
-      : null;
-
-  if (memberSnap.exists) {
-    const memberData = memberSnap.data() || {};
-    if (memberData.status === 'suspended') {
-      throw new HttpsError('permission-denied', 'Your SAMPRITI portal membership is suspended.');
-    }
-    if (!effectiveRole && (memberData.role === 'super_admin' || memberData.role === 'secretary' || memberData.role === 'member')) {
-      effectiveRole = memberData.role;
-    }
-  }
+  // Claims are an identity cache, never a source of institutional authority.
+  const member = (await adminDb.collection(COLLECTIONS.MEMBERS).doc(uid).get()).data();
+  const effectiveRole = activeMemberRole(member);
 
   if (!effectiveRole) {
     throw new HttpsError(
@@ -118,7 +105,7 @@ export async function requireAuthenticatedCaller(
 
   return {
     uid,
-    email: String(request.auth.token.email || memberSnap.data()?.email || ''),
+    email: String(request.auth.token.email || member?.email || ''),
     role: effectiveRole,
   };
 }

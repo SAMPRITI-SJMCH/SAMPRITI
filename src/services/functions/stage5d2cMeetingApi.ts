@@ -4,13 +4,10 @@ import {
   collection,
   doc,
   getDoc,
-  getDocs,
-  query,
   runTransaction,
   serverTimestamp,
   setDoc,
   updateDoc,
-  where,
   writeBatch,
 } from 'firebase/firestore';
 import { getFirebaseClient } from '@/services/firebase/client';
@@ -72,12 +69,14 @@ async function allocateCounterRef(
   const safeCycle = (cycle || '2026-27').replace(/[^a-zA-Z0-9-]/g, '-');
   const counterId = `${prefix}_${safeCycle}`;
   const counterRef = doc(db, COLLECTIONS.MEETING_COUNTERS, counterId);
-  const seq = await runTransaction(db, async (tx) => {
+  const allocate = () => runTransaction(db, async (tx) => {
     const snap = await tx.get(counterRef);
     const nextSeq = snap.exists() ? Number((snap.data() as { nextSeq?: number }).nextSeq || 0) + 1 : 1;
     tx.set(counterRef, { nextSeq, updatedAt: new Date().toISOString() }, { merge: true });
     return nextSeq;
   });
+  // Avoid submitting a stale nextSeq when two dialogs race in the same browser.
+  const seq = navigator.locks ? await navigator.locks.request('meeting-counter:'+counterId, allocate) : await allocate();
   return formatMeetingReference(formatPattern, cycle, seq, prefix);
 }
 
@@ -124,10 +123,16 @@ export async function createOrProposeMeetingSpark(payload: {
   }
   const startMs = new Date(payload.startAt).getTime();
   const endMs = new Date(payload.endAt).getTime();
+  if (endMs - Math.floor(startMs / 1800000) * 1800000 > 24 * 1800000) throw new Error('Room window exceeds 24 slots.');
   if (Number.isNaN(startMs) || Number.isNaN(endMs) || endMs <= startMs) {
     throw new Error('Meeting end time must be after start time.');
   }
 
+  if (payload.minutesApprovalMode === 'committee' &&
+      (![2,3].includes(payload.minutesCommitteeUids?.length || 0) ||
+        new Set(payload.minutesCommitteeUids).size !== payload.minutesCommitteeUids?.length)) {
+    throw new Error('Select two or three distinct committee approvers.');
+  }
   const meetingId = `mtg_${Date.now()}_${Math.random().toString(36).slice(2, 7)}`;
   const now = new Date().toISOString();
   const referenceNumber = await allocateCounterRef(
@@ -138,50 +143,6 @@ export async function createOrProposeMeetingSpark(payload: {
   const status: MeetingStatus =
     payload.mode === 'schedule' ? 'scheduled' : payload.mode === 'draft' ? 'draft' : 'proposed';
   const dateKey = getDateKeyInTimezone(payload.startAt, payload.timezone) || payload.startAt.slice(0, 10);
-
-  // If booking a registered society room for a confirmed scheduled meeting, lock deterministic 30-min slots transactionally
-  if (payload.roomId && (payload.format === 'physical' || payload.format === 'hybrid')) {
-    const slots = computeDeterministicRoomSlots(payload.startAt, payload.endAt, payload.timezone);
-    const bookingStatus = status === 'scheduled' ? 'confirmed' : 'requested';
-    await runTransaction(db, async (tx) => {
-      const slotRefs = slots.map((s) =>
-        doc(db, COLLECTIONS.ROOM_BOOKINGS, `${payload.roomId}__${s.slotKey}`),
-      );
-      const snaps = await Promise.all(slotRefs.map((r) => tx.get(r)));
-      for (const snap of snaps) {
-        if (snap.exists()) {
-          const existing = snap.data() as { status?: string; meetingRef?: string; meetingId?: string };
-          if (existing.status === 'confirmed' && existing.meetingId !== meetingId) {
-            throw new Error(
-              `Room slot conflict with ${existing.meetingRef || 'an existing confirmed booking'}. Choose another slot or venue.`,
-            );
-          }
-        }
-      }
-      slots.forEach((s, idx) => {
-        tx.set(
-          slotRefs[idx],
-          stripUndefined({
-            id: `${payload.roomId}__${s.slotKey}`,
-            roomId: payload.roomId,
-            roomName: payload.venueName,
-            dateKey: s.dateKey,
-            slotKey: s.slotKey,
-            startAt: s.startAt,
-            endAt: s.endAt,
-            meetingId,
-            meetingRef: referenceNumber,
-            meetingTitle: payload.title.trim(),
-            status: bookingStatus,
-            requestedByUid: user.uid,
-            approvedByUid: bookingStatus === 'confirmed' ? user.uid : undefined,
-            createdAt: now,
-            updatedAt: now,
-          }),
-        );
-      });
-    });
-  }
 
   const record: MeetingRecord = stripUndefined({
     id: meetingId,
@@ -221,7 +182,7 @@ export async function createOrProposeMeetingSpark(payload: {
     sessionLabel: payload.sessionLabel || undefined,
     agendaPublished: status === 'scheduled' && payload.agendaItems.length > 0,
     agendaPublishedAt: status === 'scheduled' && payload.agendaItems.length > 0 ? now : undefined,
-    agendaItems: payload.agendaItems,
+    agendaItems: payload.agendaItems.map(item => stripUndefined({...item})),
     minutesApprovalMode: payload.minutesApprovalMode,
     minutesCommitteeUids: payload.minutesCommitteeUids,
     attendanceCreditPolicy: status === 'scheduled'
@@ -246,7 +207,54 @@ export async function createOrProposeMeetingSpark(payload: {
     updatedAt: now,
   });
 
-  await setDoc(doc(db, COLLECTIONS.MEETINGS, meetingId), record);
+  const meetingRef = doc(db, COLLECTIONS.MEETINGS, meetingId);
+  // If booking a registered society room for a confirmed scheduled meeting, lock deterministic 30-min slots transactionally
+  if (payload.roomId && (payload.format === 'physical' || payload.format === 'hybrid')) {
+    const slots = computeDeterministicRoomSlots(payload.startAt, payload.endAt, payload.timezone);
+    const bookingStatus = status === 'scheduled' ? 'confirmed' : 'requested';
+    await runTransaction(db, async (tx) => {
+      const slotRefs = slots.map((s) =>
+        doc(db, COLLECTIONS.ROOM_BOOKINGS, `${payload.roomId}__${s.slotKey}`),
+      );
+      const snaps = await Promise.all(slotRefs.map((r) => tx.get(r)));
+      for (const snap of snaps) {
+        if (snap.exists()) {
+          const existing = snap.data() as { status?: string; meetingRef?: string; meetingId?: string };
+          if (existing.status === 'confirmed' && existing.meetingId !== meetingId) {
+            throw new Error(
+              `Room slot conflict with ${existing.meetingRef || 'an existing confirmed booking'}. Choose another slot or venue.`,
+            );
+          }
+        }
+      }
+      slots.forEach((s, idx) => {
+        tx.set(
+          slotRefs[idx],
+          stripUndefined({
+            id: `${payload.roomId}__${s.slotKey}`,
+            roomId: payload.roomId,
+            roomName: payload.venueName,
+            dateKey: s.dateKey,
+            slotKey: s.slotKey,
+            startAt: s.startAt,
+            endAt: s.endAt,
+            meetingId,
+            meetingRef: referenceNumber,
+            meetingTitle: payload.visibility === 'all_members' ? payload.title.trim() : 'Reserved',
+            status: bookingStatus,
+            requestedByUid: user.uid,
+            approvedByUid: bookingStatus === 'confirmed' ? user.uid : undefined,
+            createdAt: now,
+            updatedAt: now,
+          }),
+        );
+      });
+      tx.set(meetingRef, record);
+    });
+  } else {
+    await setDoc(meetingRef, record);
+  }
+
 
   if (status === 'scheduled' && record.invitedUids.length > 0) {
     await dispatchInAppNotifications({
@@ -301,61 +309,14 @@ export async function transitionMeetingLifecycleSpark(payload: {
   const nextRoomId = payload.rescheduleRoomId !== undefined ? payload.rescheduleRoomId : cur.roomId;
   const nextVenue = payload.rescheduleVenueName || cur.venueName;
 
-  // Release old room bookings on cancel/reject/reschedule
-  if (payload.nextStatus === 'cancelled' || payload.nextStatus === 'rejected' || isReschedule) {
-    const oldBookings = await getDocs(
-      query(collection(db, COLLECTIONS.ROOM_BOOKINGS), where('meetingId', '==', cur.id)),
-    );
-    if (!oldBookings.empty) {
-      const batch = writeBatch(db);
-      oldBookings.docs.forEach((b) =>
-        batch.update(b.ref, { status: 'cancelled', updatedAt: now }),
-      );
-      await batch.commit();
-    }
-  }
-
-  // Re-lock room slots if scheduled/rescheduled into a room
-  if (
-    nextRoomId &&
-    (payload.nextStatus === 'scheduled' || isReschedule) &&
-    (cur.format === 'physical' || cur.format === 'hybrid')
-  ) {
-    const slots = computeDeterministicRoomSlots(nextStart, nextEnd, cur.timezone);
-    await runTransaction(db, async (tx) => {
-      const slotRefs = slots.map((s) =>
-        doc(db, COLLECTIONS.ROOM_BOOKINGS, `${nextRoomId}__${s.slotKey}`),
-      );
-      const snaps = await Promise.all(slotRefs.map((r) => tx.get(r)));
-      for (const sSnap of snaps) {
-        if (sSnap.exists()) {
-          const ex = sSnap.data() as { status?: string; meetingId?: string; meetingRef?: string };
-          if (ex.status === 'confirmed' && ex.meetingId !== cur.id) {
-            throw new Error(`Room conflict with ${ex.meetingRef || 'existing reservation'}.`);
-          }
-        }
-      }
-      slots.forEach((s, idx) => {
-        tx.set(slotRefs[idx], {
-          id: `${nextRoomId}__${s.slotKey}`,
-          roomId: nextRoomId,
-          roomName: nextVenue,
-          dateKey: s.dateKey,
-          slotKey: s.slotKey,
-          startAt: s.startAt,
-          endAt: s.endAt,
-          meetingId: cur.id,
-          meetingRef: cur.referenceNumber,
-          meetingTitle: cur.title,
-          status: 'confirmed',
-          requestedByUid: cur.proposedByUid,
-          approvedByUid: user.uid,
-          createdAt: now,
-          updatedAt: now,
-        });
-      });
-    });
-  }
+  // Read and replace the original reservation in one transaction with the meeting.
+  const release = ['cancelled','rejected'].includes(payload.nextStatus) || isReschedule;
+  const previous = release && cur.roomId
+    ? computeDeterministicRoomSlots(cur.startAt,cur.endAt,cur.timezone) : [];
+  const reserve = nextRoomId && (payload.nextStatus === 'scheduled' || isReschedule) && cur.format !== 'online';
+  const slots = reserve ? computeDeterministicRoomSlots(nextStart,nextEnd,cur.timezone) : [];
+  if (reserve && (!slots.length || new Date(slots[slots.length-1].endAt) < new Date(nextEnd)))
+    throw new Error('Invalid room window or more than 24 slots.');
 
   const nextAction: MeetingRecord['history'][number]['action'] = isReschedule
     ? 'rescheduled'
@@ -375,23 +336,36 @@ export async function transitionMeetingLifecycleSpark(payload: {
                   ? 'archived'
                   : 'changes_requested';
 
-  await updateDoc(
-    ref,
-    stripUndefined({
+  const deciding = ['proposed','awaiting_approval','changes_requested'].includes(cur.status);
+  await runTransaction(db, async tx => {
+    const latest = await tx.get(ref);
+    if (!latest.exists() || latest.data().updatedAt !== cur.updatedAt || latest.data().status !== cur.status)
+      throw new Error('Meeting changed. Refresh before continuing.');
+    const oldRefs = previous.map(s => doc(db,COLLECTIONS.ROOM_BOOKINGS,cur.roomId + '__' + s.slotKey));
+    const newRefs = slots.map(s => doc(db,COLLECTIONS.ROOM_BOOKINGS,nextRoomId + '__' + s.slotKey));
+    const old = await Promise.all(oldRefs.map(r => tx.get(r)));
+    const held = await Promise.all(newRefs.map(r => tx.get(r)));
+    old.forEach(s => {
+      if (s.data()?.meetingId === cur.id && !newRefs.some(r => r.id === s.id))
+        tx.update(s.ref,{ status:'cancelled', updatedAt:now });
+    });
+    held.forEach((s,i) => {
+      if (s.data()?.status === 'confirmed' && s.data()?.meetingId !== cur.id)
+        throw new Error('Room conflict with another confirmed reservation.');
+      tx.set(s.ref,{ ...slots[i], id:s.id, roomId:nextRoomId, roomName:nextVenue,
+        meetingId:cur.id, meetingRef:cur.referenceNumber,
+        meetingTitle:cur.visibility === 'all_members' ? cur.title : 'Reserved',
+        status:'confirmed', requestedByUid:cur.proposedByUid, approvedByUid:user.uid, createdAt:now, updatedAt:now });
+    });
+    tx.update(ref, stripUndefined({
       status: payload.nextStatus,
-      startAt: nextStart,
-      endAt: nextEnd,
-      scheduledDateKey: getDateKeyInTimezone(nextStart, cur.timezone) || cur.scheduledDateKey,
-      roomId: nextRoomId,
-      venueName: nextVenue,
-      approvedByUid:
-        payload.nextStatus === 'approved' || payload.nextStatus === 'scheduled' ? user.uid : cur.approvedByUid,
-      approvedByName:
-        payload.nextStatus === 'approved' || payload.nextStatus === 'scheduled'
-          ? payload.actorName
-          : cur.approvedByName,
-      approvalNote: payload.note?.trim() || cur.approvalNote,
-      rejectionReason: payload.nextStatus === 'rejected' ? payload.note?.trim() : cur.rejectionReason,
+      ...(isReschedule ? {startAt:nextStart, endAt:nextEnd,
+        scheduledDateKey:getDateKeyInTimezone(nextStart,cur.timezone) || cur.scheduledDateKey,
+        roomId:nextRoomId, venueName:nextVenue} : {}),
+      ...(deciding && ['approved','scheduled'].includes(payload.nextStatus)
+        ? {approvedByUid:user.uid, approvedByName:payload.actorName} : {}),
+      approvalNote: deciding ? payload.note?.trim() : undefined,
+      rejectionReason: payload.nextStatus === 'rejected' ? payload.note?.trim() : undefined,
       history: [
         ...(cur.history || []),
         stripUndefined({
@@ -403,8 +377,8 @@ export async function transitionMeetingLifecycleSpark(payload: {
         }),
       ],
       updatedAt: now,
-    }),
-  );
+    }));
+  });
 
   const notifRecipients = Array.from(new Set([...(cur.invitedUids || []), cur.proposedByUid])).filter(Boolean);
   if (payload.nextStatus === 'cancelled') {
@@ -491,12 +465,11 @@ export async function saveMeetingAgendaSpark(payload: {
   const now = new Date().toISOString();
 
   await updateDoc(ref, {
-    agendaItems: payload.agendaItems,
-    agendaPublished: payload.publishAgenda !== undefined ? payload.publishAgenda : cur.agendaPublished,
-    agendaPublishedAt: payload.publishAgenda ? now : cur.agendaPublishedAt || null,
-    history: payload.publishAgenda
-      ? [...(cur.history || []), { action: 'agenda_published', actorUid: user.uid, actorName: payload.actorName, timestamp: now }]
-      : cur.history || [],
+    agendaItems: payload.agendaItems.map(item => stripUndefined({...item})),
+    ...(payload.publishAgenda ? {
+      agendaPublished: true, agendaPublishedAt: now,
+      history: [...(cur.history || []), { action: 'agenda_published', actorUid: user.uid, actorName: payload.actorName, timestamp: now }],
+    } : {}),
     updatedAt: now,
   });
 
@@ -675,85 +648,70 @@ export async function releaseMeetingAttendanceCreditsSpark(payload: {
   if (payload.awards.length === 0) return { awardedCount: 0 };
 
   const meetingRef = doc(db, COLLECTIONS.MEETINGS, payload.meetingId);
-  const meetingSnap = await getDoc(meetingRef);
-  if (!meetingSnap.exists()) throw new Error('Meeting not found.');
-  const meeting = meetingSnap.data() as MeetingRecord;
-  if (meeting.attendanceStatus !== 'finalized') {
-    throw new Error('Attendance must be finalized before releasing attendance credits.');
-  }
-  if (!meeting.attendanceCreditPolicy.enabled) {
-    throw new Error('Attendance credits are disabled for this meeting.');
-  }
-
-  const now = new Date().toISOString();
-  const batch = writeBatch(db);
+  // Each recipient is a separate atomic unit. A retry skips already committed ledger IDs.
   let awardedCount = 0;
-
   for (const row of payload.awards) {
     if (row.uid === user.uid || row.amount <= 0) continue;
-    const txId = `mtg_att_${payload.meetingId}_${row.uid}`;
-    const existingTx = await getDoc(doc(db, COLLECTIONS.CREDIT_TRANSACTIONS, txId));
-    if (existingTx.exists()) continue;
-
+    const txId = 'mtg_att_' + payload.meetingId + '_' + row.uid;
+    const txRef = doc(db, COLLECTIONS.CREDIT_TRANSACTIONS, txId);
     const memRef = doc(db, COLLECTIONS.MEMBERS, row.uid);
-    const memSnap = await getDoc(memRef);
-    if (!memSnap.exists()) continue;
-    const memStats = ((memSnap.data() as { stats?: Record<string, number> }).stats || {});
-    const prevTotal = Number(memStats.totalCredits || 0);
-    const prevCompleted = Number(memStats.completedTasks || 0);
-    const prevPending = Number(memStats.pendingTasks || 0);
+    const applied = await runTransaction(db, async batch => {
+      const [meetingSnap, existingTx, memSnap] = await Promise.all([
+        batch.get(meetingRef), batch.get(txRef), batch.get(memRef),
+      ]);
+      if (existingTx.exists()) return false;
+      if (!meetingSnap.exists() || !memSnap.exists()) throw new Error('Meeting or recipient no longer exists.');
+      const meeting = meetingSnap.data() as MeetingRecord;
+      if (meeting.attendanceStatus !== 'finalized' || !meeting.attendanceCreditPolicy.enabled)
+        throw new Error('Finalized attendance with an enabled credit policy is required.');
+      const prevTotal = Number(memSnap.data().stats?.totalCredits || 0);
+      const now = new Date().toISOString();
+      batch.set(txRef, {
+        id: txId,
+        memberUid: row.uid,
+        type: 'meeting_attendance',
+        meetingId: payload.meetingId,
+        amount: row.amount,
+        reason: `Verified attendance: ${meeting.referenceNumber} — ${meeting.title}`,
+        sessionId: meeting.sessionId || null,
+        issuedByUid: user.uid,
+        issuedByRole: payload.actorRole,
+        createdAt: now,
+      });
 
-    batch.set(doc(db, COLLECTIONS.CREDIT_TRANSACTIONS, txId), {
-      id: txId,
-      memberUid: row.uid,
-      type: 'meeting_attendance',
-      meetingId: payload.meetingId,
-      amount: row.amount,
-      reason: `Verified attendance: ${meeting.referenceNumber} — ${meeting.title}`,
-      sessionId: meeting.sessionId || null,
-      issuedByUid: user.uid,
-      issuedByRole: payload.actorRole,
-      createdAt: now,
-    });
+      batch.update(memRef, {
+        'stats.totalCredits': prevTotal + row.amount,
+        'stats.lastCreditTxId': txId,
+        updatedAt: now,
+      });
 
-    batch.update(memRef, {
-      'stats.totalCredits': prevTotal + row.amount,
-      'stats.completedTasks': prevCompleted,
-      'stats.pendingTasks': prevPending,
-      'stats.lastCreditTxId': txId,
-      updatedAt: now,
+      batch.update(doc(db, COLLECTIONS.MEETING_ATTENDANCE, `${payload.meetingId}__${row.uid}`), {
+        creditsAwarded: row.amount,
+        creditTransactionId: txId,
+        updatedAt: now,
+      });
+      batch.update(meetingRef, {
+        'attendanceCreditPolicy.releasedAt': now,
+        'attendanceCreditPolicy.releasedByUid': user.uid,
+        'attendanceCreditPolicy.approvedByUid': user.uid,
+        'attendanceCreditPolicy.approvedByName': payload.actorName,
+        'attendanceCreditPolicy.approvedAt': now,
+        history: [
+          ...(meeting.history || []),
+          {
+            action: 'credits_released',
+            actorUid: user.uid,
+            actorName: payload.actorName,
+            note: 'Verified award: ' + txId,
+            timestamp: now,
+          },
+        ],
+        updatedAt: now,
+      });
+      return true;
     });
-
-    batch.update(doc(db, COLLECTIONS.MEETING_ATTENDANCE, `${payload.meetingId}__${row.uid}`), {
-      creditsAwarded: row.amount,
-      creditTransactionId: txId,
-      updatedAt: now,
-    });
-    awardedCount += 1;
+    if (applied) awardedCount++;
   }
-
-  if (awardedCount > 0) {
-    batch.update(meetingRef, {
-      'attendanceCreditPolicy.releasedAt': now,
-      'attendanceCreditPolicy.releasedByUid': user.uid,
-      'attendanceCreditPolicy.approvedByUid': user.uid,
-      'attendanceCreditPolicy.approvedByName': payload.actorName,
-      'attendanceCreditPolicy.approvedAt': now,
-      history: [
-        ...(meeting.history || []),
-        {
-          action: 'credits_released',
-          actorUid: user.uid,
-          actorName: payload.actorName,
-          note: `Released attendance credits to ${awardedCount} verified member(s).`,
-          timestamp: now,
-        },
-      ],
-      updatedAt: now,
-    });
-    await batch.commit();
-  }
-
   return { awardedCount };
 }
 
@@ -771,37 +729,24 @@ export async function saveMeetingMinutesDraftSpark(payload: {
 }): Promise<void> {
   const { user, db } = assertSignedIn();
   const minRef = doc(db, COLLECTIONS.MEETING_MINUTES, payload.meeting.id);
-  const liveSnap = await getDoc(minRef);
+  await runTransaction(db, async tx => {
+  const liveSnap = await tx.get(minRef);
   const live = liveSnap.exists() ? (liveSnap.data() as MeetingMinutesRecord) : null;
   if (live && live.status === 'finalized') {
     throw new Error('Finalized minutes cannot be edited directly. Create an authorized amendment version instead.');
   }
   if (
-    live &&
-    payload.expectedRevisionToken !== undefined &&
-    live.revisionToken !== payload.expectedRevisionToken
+    live?.revisionToken !== payload.expectedRevisionToken
   ) {
     throw new Error('Minutes were updated by another editor. Reload the latest draft before saving.');
   }
 
   const now = new Date().toISOString();
   const nextStatus = payload.submitForReview ? 'under_review' : 'draft';
-  const approvalSlots =
-    live?.approvalSlots?.length
-      ? payload.submitForReview
-        ? buildInitialApprovalSlots(
-            payload.meeting.minutesApprovalMode,
-            payload.meeting.minutesCommitteeUids,
-          )
-        : live.approvalSlots
-      : buildInitialApprovalSlots(
-          payload.meeting.minutesApprovalMode,
-          payload.meeting.minutesCommitteeUids,
-        );
-
-  await setDoc(
-    minRef,
-    stripUndefined({
+  const approvalSlots = buildInitialApprovalSlots(payload.meeting.minutesApprovalMode,payload.meeting.minutesCommitteeUids);
+  tx.set(minRef,stripUndefined({
+      amendmentReason:live?.amendmentReason,
+      supersedesVersion:live?.supersedesVersion,
       id: payload.meeting.id,
       meetingId: payload.meeting.id,
       currentVersion: live?.currentVersion || 1,
@@ -822,7 +767,7 @@ export async function saveMeetingMinutesDraftSpark(payload: {
   );
 
   if (payload.submitForReview) {
-    await updateDoc(doc(db, COLLECTIONS.MEETINGS, payload.meeting.id), {
+    tx.update(doc(db, COLLECTIONS.MEETINGS, payload.meeting.id), {
       minutesStatus: 'under_review',
       status:
         payload.meeting.status === 'completed' || payload.meeting.status === 'minutes_pending'
@@ -835,6 +780,7 @@ export async function saveMeetingMinutesDraftSpark(payload: {
       updatedAt: now,
     });
   }
+  });
 }
 
 export async function decideMeetingMinutesApprovalSpark(payload: {
@@ -848,82 +794,92 @@ export async function decideMeetingMinutesApprovalSpark(payload: {
   publishToAudience?: boolean;
 }): Promise<void> {
   const { user, db } = assertSignedIn();
-  const now = new Date().toISOString();
-  const res = applyMinutesApprovalDecision({
-    minutes: payload.minutes,
-    slotId: payload.slotId,
-    actorUid: user.uid,
-    actorName: payload.actorName,
-    actorRole: payload.actorRole,
-    decision: payload.decision,
-    note: payload.note,
-    nowIso: now,
-  });
+  const meetingRef = doc(db, COLLECTIONS.MEETINGS, payload.meeting.id);
+  const minutesRef = doc(db, COLLECTIONS.MEETING_MINUTES, payload.meeting.id);
+  const publication = await runTransaction(db, async (tx) => {
+    const [meetingSnap, minutesSnap] = await Promise.all([tx.get(meetingRef), tx.get(minutesRef)]);
+    if (!meetingSnap.exists() || !minutesSnap.exists()) {
+      throw new Error('Meeting or minutes no longer exist.');
+    }
+    const meeting = meetingSnap.data() as MeetingRecord;
+    const minutes = minutesSnap.data() as MeetingMinutesRecord;
+    if (minutes.revisionToken !== payload.minutes.revisionToken || minutes.status !== 'under_review') {
+      throw new Error('Minutes changed. Review the latest version before recording your decision.');
+    }
 
-  const batch = writeBatch(db);
-  batch.update(doc(db, COLLECTIONS.MEETING_MINUTES, payload.meeting.id), {
-    approvalSlots: res.updatedSlots,
-    status: res.nextStatus,
-    publishedToAudience: res.allApproved ? Boolean(payload.publishToAudience) : false,
-    publishedAt: res.allApproved && payload.publishToAudience ? now : null,
-    updatedAt: now,
-  });
+    const now = new Date().toISOString();
+    const decision = applyMinutesApprovalDecision({
+      minutes,
+      slotId: payload.slotId,
+      actorUid: user.uid,
+      actorName: payload.actorName,
+      actorRole: payload.actorRole,
+      decision: payload.decision,
+      note: payload.note,
+      nowIso: now,
+    });
+    const publish = decision.allApproved && Boolean(payload.publishToAudience);
+    tx.update(minutesRef, {
+      revisionToken: minutes.revisionToken + 1,
+      approvalSlots: decision.updatedSlots,
+      status: decision.nextStatus,
+      publishedToAudience: publish,
+      publishedAt: publish ? now : null,
+      updatedAt: now,
+    });
 
-  if (res.allApproved) {
-    const verId = `${payload.meeting.id}_v${payload.minutes.currentVersion}`;
-    batch.set(
-      doc(db, COLLECTIONS.MEETING_MINUTES_VERSIONS, verId),
-      stripUndefined({
-        id: verId,
-        meetingId: payload.meeting.id,
-        versionNumber: payload.minutes.currentVersion,
+    if (decision.allApproved) {
+      const versionId = `${meetingRef.id}_v${minutes.currentVersion}`;
+      tx.set(doc(db, COLLECTIONS.MEETING_MINUTES_VERSIONS, versionId), stripUndefined({
+        id: versionId,
+        meetingId: meetingRef.id,
+        versionNumber: minutes.currentVersion,
+        publishedToAudience: publish,
         status: 'finalized',
-        preparedByUid: payload.minutes.preparedByUid,
-        preparedByName: payload.minutes.preparedByName,
-        summary: payload.minutes.summary,
-        discussionNotes: payload.minutes.discussionNotes,
-        decisionsTaken: payload.minutes.decisionsTaken,
-        deferredMatters: payload.minutes.deferredMatters,
-        nextMeetingNotes: payload.minutes.nextMeetingNotes,
-        approvalSlots: res.updatedSlots,
-        amendmentReason: payload.minutes.amendmentReason,
+        preparedByUid: minutes.preparedByUid,
+        preparedByName: minutes.preparedByName,
+        summary: minutes.summary,
+        discussionNotes: minutes.discussionNotes,
+        decisionsTaken: minutes.decisionsTaken,
+        deferredMatters: minutes.deferredMatters,
+        nextMeetingNotes: minutes.nextMeetingNotes,
+        approvalSlots: decision.updatedSlots,
+        amendmentReason: minutes.amendmentReason,
         createdAt: now,
-      }),
-    );
-    batch.update(doc(db, COLLECTIONS.MEETINGS, payload.meeting.id), {
-      minutesStatus: 'finalized',
-      status: 'finalized',
-      history: [
-        ...(payload.meeting.history || []),
-        {
-          action: 'finalized',
-          actorUid: user.uid,
-          actorName: payload.actorName,
-          note: `Minutes v${payload.minutes.currentVersion} finalized.`,
-          timestamp: now,
-        },
-      ],
-      updatedAt: now,
-    });
-  } else {
-    batch.update(doc(db, COLLECTIONS.MEETINGS, payload.meeting.id), {
-      minutesStatus: res.nextStatus,
-      updatedAt: now,
-    });
-  }
-  await batch.commit();
+      }));
+      tx.update(meetingRef, {
+        minutesStatus: 'finalized',
+        status: 'finalized',
+        history: [
+          ...(meeting.history || []),
+          {
+            action: 'finalized',
+            actorUid: user.uid,
+            actorName: payload.actorName,
+            note: `Minutes v${minutes.currentVersion} finalized.`,
+            timestamp: now,
+          },
+        ],
+        updatedAt: now,
+      });
+    } else if (decision.nextStatus !== meeting.minutesStatus) {
+      tx.update(meetingRef, { minutesStatus: decision.nextStatus, updatedAt: now });
+    }
+    return publish ? { meeting, version: minutes.currentVersion } : null;
+  });
 
-  if (res.allApproved && payload.publishToAudience && payload.meeting.invitedUids.length > 0) {
+  if (publication && publication.meeting.invitedUids.length > 0) {
+    const { meeting, version } = publication;
     await dispatchInAppNotifications({
-      recipientUids: payload.meeting.invitedUids,
+      recipientUids: meeting.invitedUids,
       type: 'meeting_minutes_approved',
       category: 'events',
       priority: 'normal',
-      title: `Minutes Finalized: ${payload.meeting.referenceNumber}`,
-      body: `Official Minutes of Meeting v${payload.minutes.currentVersion} for "${payload.meeting.title}" are now available.`,
-      actionRoute: `/meetings/${payload.meeting.id}`,
+      title: `Minutes Finalized: ${meeting.referenceNumber}`,
+      body: `Official Minutes of Meeting v${version} for "${meeting.title}" are now available.`,
+      actionRoute: `/meetings/${meetingRef.id}`,
       sourceType: 'meeting',
-      sourceId: payload.meeting.id,
+      sourceId: meetingRef.id,
     });
   }
 }
@@ -944,9 +900,11 @@ export async function amendFinalizedMinutesSpark(payload: {
   }
   const now = new Date().toISOString();
   const nextVer = payload.minutes.currentVersion + 1;
-  await updateDoc(doc(db, COLLECTIONS.MEETING_MINUTES, payload.meeting.id), {
+  const amendment = writeBatch(db);
+  amendment.update(doc(db, COLLECTIONS.MEETING_MINUTES, payload.meeting.id), {
     currentVersion: nextVer,
     supersedesVersion: payload.minutes.currentVersion,
+    publishedAt: null,
     amendmentReason: payload.amendmentReason.trim(),
     revisionToken: payload.minutes.revisionToken + 1,
     status: 'under_review',
@@ -963,6 +921,8 @@ export async function amendFinalizedMinutesSpark(payload: {
     publishedToAudience: false,
     updatedAt: now,
   });
+  amendment.update(doc(db, COLLECTIONS.MEETINGS, payload.meeting.id), {status: 'minutes_under_review', minutesStatus: 'under_review', updatedAt:now});
+  await amendment.commit();
 }
 
 export async function saveMeetingResolutionSpark(payload: {
@@ -1096,7 +1056,8 @@ export async function convertActionItemToTaskSpark(payload: {
 }): Promise<string> {
   const { user, db } = assertSignedIn();
   const actRef = doc(db, COLLECTIONS.MEETING_ACTION_ITEMS, payload.actionItem.id);
-  const actSnap = await getDoc(actRef);
+  const convert = () => runTransaction(db, async batch => {
+  const actSnap = await batch.get(actRef);
   if (!actSnap.exists()) throw new Error('Action item not found.');
   const live = actSnap.data() as MeetingActionItemRecord;
   if (live.linkedTaskId) {
@@ -1106,11 +1067,10 @@ export async function convertActionItemToTaskSpark(payload: {
   const now = new Date().toISOString();
   const defaultWf = BUILTIN_WORKFLOW_TEMPLATES[0];
   const wfVersionId = `${defaultWf.id}_v1`;
-  const wfVerSnap = await getDoc(doc(db, COLLECTIONS.WORKFLOW_VERSIONS, wfVersionId));
+  const wfVerSnap = await batch.get(doc(db, COLLECTIONS.WORKFLOW_VERSIONS, wfVersionId));
   const wfVerData = wfVerSnap.exists() ? (wfVerSnap.data() as { definition?: unknown; versionNumber?: number }) : null;
-  const taskId = `task_mtg_${Date.now()}_${Math.random().toString(36).slice(2, 6)}`;
-
-  const batch = writeBatch(db);
+  const taskId = 'task_mtg_' + actRef.id;
+  if ((await batch.get(doc(db, COLLECTIONS.TASKS, taskId))).exists()) throw new Error('Linked task already exists.');
   batch.set(
     doc(db, COLLECTIONS.TASKS, taskId),
     stripUndefined({
@@ -1163,8 +1123,9 @@ export async function convertActionItemToTaskSpark(payload: {
     updatedAt: now,
   });
 
-  await batch.commit();
   return taskId;
+  });
+  return navigator.locks ? navigator.locks.request('meeting-action:'+actRef.id, convert) : convert();
 }
 
 export async function saveRoomUsageRegisterSpark(payload: {

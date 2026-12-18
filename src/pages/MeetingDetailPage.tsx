@@ -157,6 +157,8 @@ export const MeetingDetailPage: React.FC = () => {
   const canManageAttendance = hasPermission('meetings.attendance') || hasPermission('meetings.manage') || isOrganizer;
   const canPrepareMinutes = hasPermission('meetings.minutes.prepare') || hasPermission('meetings.manage') || isOrganizer;
   const canApproveMinutes = hasPermission('meetings.minutes.approve') || hasPermission('meetings.manage');
+  const canSelfApprove = effectiveRole === 'super_admin' && mtgCfg.allowProposalSelfApproval;
+  const canExport = hasPermission('meetings.records.export');
   const canManageRooms = hasPermission('meetings.rooms.manage') || hasPermission('meetings.manage') || isOrganizer;
 
   useEffect(() => {
@@ -307,7 +309,7 @@ export const MeetingDetailPage: React.FC = () => {
           note: decisionNote,
           rescheduleStartAt: resched?.start,
           rescheduleEndAt: resched?.end,
-          allowSelfApproval: mtgCfg.allowProposalSelfApproval,
+          allowSelfApproval: canSelfApprove,
         }),
       `Meeting updated to ${nextStatus.replace(/_/g, ' ')}.`,
     );
@@ -384,7 +386,7 @@ export const MeetingDetailPage: React.FC = () => {
           </p>
         </div>
 
-        <div className="flex flex-wrap gap-2">
+        {canExport && <div className="flex flex-wrap gap-2">
           <button
             type="button"
             onClick={() =>
@@ -406,7 +408,7 @@ export const MeetingDetailPage: React.FC = () => {
           <button type="button" onClick={() => window.print()} className="btn-secondary text-xs">
             <Printer className="h-3.5 w-3.5" /> Print A4
           </button>
-        </div>
+        </div>}
       </div>
 
       {banner && (
@@ -497,7 +499,7 @@ export const MeetingDetailPage: React.FC = () => {
                       <>
                         <button
                           type="button"
-                          disabled={busy || (meeting.proposedByUid === uid && !mtgCfg.allowProposalSelfApproval)}
+                          disabled={busy || (meeting.proposedByUid === uid && !canSelfApprove)}
                           onClick={() => handleTransition('scheduled')}
                           className="btn-primary disabled:opacity-50"
                         >
@@ -545,7 +547,7 @@ export const MeetingDetailPage: React.FC = () => {
                 </div>
                 {meeting.proposedByUid === uid &&
                   (meeting.status === 'proposed' || meeting.status === 'awaiting_approval') &&
-                  !mtgCfg.allowProposalSelfApproval && (
+                  !canSelfApprove && (
                     <p className="text-[11px] text-amber-800">
                       Governance guard: Proposers cannot self-approve their own meeting proposal. Another authorized approver must sign off.
                     </p>
@@ -555,7 +557,7 @@ export const MeetingDetailPage: React.FC = () => {
           </div>
 
           <div className="lg:col-span-5 space-y-4">
-            {canManage && !isLocked && ['scheduled', 'approved', 'proposed'].includes(meeting.status) && (
+            {canManage && !isLocked && ['scheduled', 'approved'].includes(meeting.status) && (
               <div className="portal-card p-5 space-y-3">
                 <h3 className="font-serif text-lg font-bold text-navy-900">Reschedule Meeting</h3>
                 <div className="grid grid-cols-3 gap-2">
@@ -863,7 +865,7 @@ export const MeetingDetailPage: React.FC = () => {
             ))}
           </div>
 
-          {!isLocked && (
+          {!isLocked && (canManage || !meeting.agendaPublished) && (
             <div className="rounded-xl border border-beige-200 bg-white p-4 space-y-2">
               <p className="font-bold text-navy-900">
                 {canManage ? 'Add Agenda Item' : 'Suggest Agenda Item for Organizer Approval'}
@@ -1120,7 +1122,7 @@ export const MeetingDetailPage: React.FC = () => {
                       Close Window
                     </button>
                   )}
-                  {meeting.attendanceStatus !== 'finalized' && (
+                  {['open','closed'].includes(meeting.attendanceStatus) && (
                     <button
                       type="button"
                       disabled={busy || isLocked}
@@ -1237,7 +1239,7 @@ export const MeetingDetailPage: React.FC = () => {
                     <div className="flex items-center justify-between">
                       <p className="font-bold text-emerald-950 flex items-center gap-1.5">
                         <Award className="h-4 w-4 text-emerald-700" />
-                        Attendance Credit Release Preview
+                        Attendance Credit Release Preview (retry skips saved awards)
                       </p>
                       <button
                         type="button"
@@ -1263,7 +1265,7 @@ export const MeetingDetailPage: React.FC = () => {
                                   actorName: profile?.name || 'Approver',
                                 })
                                 .then(() => undefined),
-                            'Verified attendance credits released atomically.',
+                            'Verified awards saved. Each recipient is committed separately.',
                           )
                         }
                         className="btn-primary disabled:opacity-50"
@@ -1374,7 +1376,7 @@ export const MeetingDetailPage: React.FC = () => {
                   <label className="font-semibold uppercase text-navy-800">Matters Deferred</label>
                   <textarea rows={2} value={minDeferred} onChange={(e) => setMinDeferred(e.target.value)} className="input-field mt-1" />
                 </div>
-                {canPrepareMinutes && !isLocked && (
+                {canPrepareMinutes && !isLocked && minutes?.status !== 'under_review' && (
                   <div className="flex flex-wrap gap-2">
                     <button
                       type="button"
@@ -1452,7 +1454,10 @@ export const MeetingDetailPage: React.FC = () => {
                       Signed by {slot.actorName} ({formatDateInTimezone(slot.actedAt, timeZone)})
                     </p>
                   )}
-                  {slot.status === 'pending' && minutes.status === 'under_review' && canApproveMinutes && !isLocked && (
+                  {slot.status === 'pending' && minutes.status === 'under_review' && canApproveMinutes && !isLocked
+                    && (!slot.assignedUid || slot.assignedUid === uid)
+                    && (slot.requiredRole === 'any_approver' || slot.requiredRole === effectiveRole)
+                    && (minutes.workflowMode !== 'sequential' || minutes.approvalSlots.find(s => s.status === 'pending') === slot) && (
                     <div className="space-y-1.5">
                       <input
                         value={minApprovalNote}
@@ -1711,7 +1716,8 @@ export const MeetingDetailPage: React.FC = () => {
       )}
 
       {/* TAB 8: OFFICIAL DOCUMENTS & CSV */}
-      {tab === 'documents' && (
+      {tab === 'documents' && !canExport && <p role="status">Official exports require meeting record export permission.</p>}
+      {tab === 'documents' && canExport && (
         <div className="portal-card p-6 space-y-4 text-xs">
           <h2 className="font-serif text-xl font-bold text-navy-900 flex items-center gap-2">
             <FileText className="h-5 w-5 text-navy-800" />
@@ -1732,7 +1738,11 @@ export const MeetingDetailPage: React.FC = () => {
                 { type: 'room_usage_register', label: '7. Room Usage Register PDF' },
                 { type: 'participation_report', label: '8. Participation Report PDF' },
               ] as Array<{ type: OfficialMeetingDocumentType; label: string }>
-            ).map((d) => (
+            ).filter(d => {
+              if (['attendance_sheet','participation_report'].includes(d.type)) return canManageAttendance;
+              if (d.type === 'room_usage_register') return canManageRooms;
+              return true;
+            }).map((d) => (
               <button
                 key={d.type}
                 type="button"
@@ -1757,7 +1767,7 @@ export const MeetingDetailPage: React.FC = () => {
           </div>
 
           <div className="flex flex-wrap gap-2 pt-2 border-t border-beige-200">
-            <button
+            {canManageAttendance && <button
               type="button"
               onClick={() =>
                 handleDownloadCsv(
@@ -1768,7 +1778,7 @@ export const MeetingDetailPage: React.FC = () => {
               className="btn-secondary"
             >
               Export Attendance CSV
-            </button>
+            </button>}
             <button
               type="button"
               onClick={() =>

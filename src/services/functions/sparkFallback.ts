@@ -103,7 +103,7 @@ export function getCallerIdentity() {
 export async function getCallerRole(uid: string): Promise<UserRole> {
   const { db } = getFirebaseClient();
   const snap = await getDoc(doc(db, COLLECTIONS.MEMBERS, uid));
-  if (!snap.exists()) return 'member';
+  if (!snap.exists() || snap.data().status !== 'active') throw new Error('Active membership required.');
   return (snap.data().role as UserRole) || 'member';
 }
 
@@ -115,11 +115,7 @@ export async function getCallerAuthContextSpark(uid: string): Promise<{
   const { db } = getFirebaseClient();
   const snap = await getDoc(doc(db, COLLECTIONS.MEMBERS, uid));
   if (!snap.exists() || snap.data().status !== 'active') {
-    return {
-      role: 'member',
-      customRoleId: null,
-      permissions: getBuiltinTierPermissions('member'),
-    };
+    throw new Error('Active membership required.');
   }
   const data = snap.data();
   const role = (data.role as UserRole) || 'member';
@@ -524,7 +520,8 @@ export const sparkBackendApi = {
             : 'Editorial Member'),
       );
 
-      await setDoc(memberRef, {
+      const claim = writeBatch(db);
+      claim.set(memberRef, {
         uid: user.uid,
         name: displayName.slice(0, 120),
         email: user.email || '',
@@ -535,7 +532,7 @@ export const sparkBackendApi = {
           : '',
         bio: '',
         avatarUrl: user.photoURL || '',
-        joinedAt: now,
+        joinedAt: serverTimestamp(),
         status: 'active',
         stats: {
           totalCredits: 0,
@@ -546,8 +543,21 @@ export const sparkBackendApi = {
           eventsParticipated: 0,
         },
         achievements: [],
-        updatedAt: now,
+        updatedAt: serverTimestamp(),
       });
+
+      if (inviteRef && matchedInvite) {
+        claim.update(inviteRef, { claimedByUid: user.uid, claimedAt: serverTimestamp() });
+      }
+      if (claimedBootstrap) {
+        claim.update(bootstrapRef, {
+          claimedByUid: user.uid,
+          bootstrapLocked: true,
+          claimedAt: serverTimestamp(),
+          updatedAt: serverTimestamp(),
+        });
+      }
+      await claim.commit();
 
       if (payload.phone !== undefined) {
         await setDoc(
@@ -555,19 +565,6 @@ export const sparkBackendApi = {
           { phone: payload.phone.trim().slice(0, 32), updatedAt: now },
           { merge: true },
         ).catch(() => { });
-      }
-
-      if (inviteRef && matchedInvite && !matchedInvite.claimedByUid) {
-        await updateDoc(inviteRef, { claimedByUid: user.uid, claimedAt: now }).catch(() => { });
-      }
-
-      if (claimedBootstrap) {
-        await updateDoc(bootstrapRef, {
-          claimedByUid: user.uid,
-          bootstrapLocked: true,
-          claimedAt: now,
-          updatedAt: now,
-        }).catch(() => { });
       }
 
       await writeAudit({
@@ -584,7 +581,7 @@ export const sparkBackendApi = {
     }
 
     const existing = memberSnap.data();
-    if (existing.status === 'suspended') {
+    if (existing.status !== 'active') {
       throw new Error('Your SAMPRITI portal membership is suspended.');
     }
 
@@ -592,22 +589,25 @@ export const sparkBackendApi = {
     const hasRevokedHistory = Boolean(existing.roleRevokedAt);
     if (matchedRole && matchedRole !== currentRole && currentRole === 'member' && !hasRevokedHistory) {
       currentRole = matchedRole;
-      await updateDoc(memberRef, {
+      const claim = writeBatch(db);
+      claim.update(memberRef, {
         role: matchedRole,
         ...(matchedInvite?.designation ? { designation: String(matchedInvite.designation) } : {}),
         updatedAt: now,
       });
-      if (inviteRef && matchedInvite && !matchedInvite.claimedByUid) {
-        await updateDoc(inviteRef, { claimedByUid: user.uid, claimedAt: now }).catch(() => { });
+      if (inviteRef && matchedInvite) {
+        claim.update(inviteRef, { claimedByUid: user.uid, claimedAt: serverTimestamp() });
       }
       if (claimedBootstrap) {
-        await updateDoc(bootstrapRef, {
+        claim.update(bootstrapRef, {
           claimedByUid: user.uid,
           bootstrapLocked: true,
-          claimedAt: now,
-          updatedAt: now,
-        }).catch(() => { });
+          claimedAt: serverTimestamp(),
+          updatedAt: serverTimestamp(),
+        });
       }
+      await claim.commit();
+
       await writeAudit({
         actorUid: user.uid,
         actorEmail: user.email,
@@ -803,7 +803,7 @@ export const sparkBackendApi = {
           batchOrDepartment: reqData.batchOrDepartment ? String(reqData.batchOrDepartment) : '',
           bio: '',
           avatarUrl: '',
-          joinedAt: now,
+          joinedAt: serverTimestamp(),
           status: 'active',
           stats: {
             totalCredits: 0,
@@ -814,7 +814,7 @@ export const sparkBackendApi = {
             eventsParticipated: 0,
           },
           achievements: [],
-          updatedAt: now,
+          updatedAt: serverTimestamp(),
         });
       }
       await dispatchInAppNotifications({

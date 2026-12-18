@@ -21,7 +21,7 @@ function mapCustomRoleDoc(id: string, data: Record<string, unknown>): CustomRole
     description: String(data.description || ''),
     badgeColor: (data.badgeColor as CustomRoleDefinition['badgeColor']) || 'indigo',
     defaultDesignation: data.defaultDesignation ? String(data.defaultDesignation) : undefined,
-    status: data.status === 'archived' ? 'archived' : 'active',
+    status: data.status === 'active' ? 'active' : 'archived',
     permissions,
     createdByUid: String(data.createdByUid || ''),
     createdAt: toIsoString(data.createdAt),

@@ -25,6 +25,13 @@
 20. **Unified Calendar, Recurring Schedules & Private Personal Reminders:** Planning across Month, Week, Day, and Agenda views (`/calendar`) with persistent personal preferences, 5 calendar scopes (`My Calendar`, `Society Calendar`, `Project Calendar`, `Team Calendar`, and restricted `Leadership Calendar`), automatic duplicate-free derivation from tasks, projects, milestones, events, publications, announcements, and academic sessions, bounded recurring schedules (`daily`/`weekly`/`monthly`/`yearly`) with single-occurrence or series edits, advisory overlap/academic-window conflict warnings (`Admin Studio → Calendar & Scheduling`), strictly owner-isolated Private Personal Reminders (`ownerUid == uid`), and RFC 5545 `.ics` static snapshot exports.
 21. **Meeting Management, Room Coordination, Attendance & Minutes:** Proposing and approving meetings (`/meetings`, `/meetings/:meetingId`) with non-self-approval guards, deterministic 30-minute slot locking for the Journal Society Room (College Library, SJMCH Puri) and digital Room Usage Register supplementing the physical Library Register, manual/organizer-verified/temporary opaque QR attendance check-in, per-meeting attendance credits (disabled by default), configurable single/joint/sequential/committee Minutes approval workflows, searchable Resolution Register, Convert Action Item to Task, and 8 A4 PDF/CSV institutional documents.
 
+### Meeting governance and recovery
+
+- Change proposal policy, room settings and the default minutes workflow in **Admin Studio → Meetings & Rooms**, then publish the configuration. Leave proposal self-approval off unless the society authorizes the active Super Admin exception. The setting does not let other proposers approve their own meetings.
+- Use distinct authorized reviewers for joint or sequential minutes. Committee approval supports two or three designated reviewers and requires unanimity. Save drafts explicitly; if another editor has saved a newer revision, reload and reconcile before saving. Amend finalized minutes with a recorded reason; do not overwrite the approved version.
+- On Spark, a QR check-in requires organizer verification before attendance credits are eligible. When a credit release is interrupted, refresh and review the remaining eligible entries before retrying. Completed individual awards are recorded and are not issued twice.
+- Official document generation requires the relevant export permission. Meeting downloads and existing browser backup categories do not constitute a complete institutional or Firebase recovery backup; the current backup catalogue does not include meeting records.
+
 ---
 
 ## Current Operational Limitations (Honest Scope Summary)

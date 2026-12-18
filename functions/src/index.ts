@@ -114,9 +114,7 @@ export const syncSelfMemberProfile = onCall(async (request) => {
     const registrationMode = portalConfigSnap.exists && portalConfigSnap.data()?.registrationMode === 'open'
       ? 'open'
       : 'invite_only';
-    const existingClaimRole = request.auth.token.role as UserRole | undefined;
-
-    if (!matchedRole && !matchedInvite && !existingClaimRole && registrationMode !== 'open') {
+    if (!matchedRole && !matchedInvite && registrationMode !== 'open') {
       return {
         created: false,
         role: 'member' as UserRole,
@@ -125,18 +123,9 @@ export const syncSelfMemberProfile = onCall(async (request) => {
       };
     }
 
-    const initialRole: UserRole =
-      matchedRole ||
-      (existingClaimRole === 'super_admin' ||
-      existingClaimRole === 'secretary' ||
-      existingClaimRole === 'member'
-        ? existingClaimRole
-        : 'member');
+    const initialRole: UserRole = matchedRole || 'member';
 
-    await adminAuth.setCustomUserClaims(uid, {
-      ...(authUser.customClaims || {}),
-      role: initialRole,
-    });
+
 
     const displayName = String(
       (matchedInvite?.name && String(matchedInvite.name)) ||
@@ -153,7 +142,8 @@ export const syncSelfMemberProfile = onCall(async (request) => {
           ? 'Secretary'
           : 'Editorial Member');
 
-    await memberRef.set({
+    const enrollment = adminDb.batch();
+    enrollment.create(memberRef, {
       uid,
       name: displayName.slice(0, 120),
       email: authUser.email || '',
@@ -178,6 +168,19 @@ export const syncSelfMemberProfile = onCall(async (request) => {
       updatedAt: now,
     });
 
+    if (inviteRef && matchedInvite && inviteSnap?.updateTime) {
+      enrollment.update(inviteRef,{ claimedByUid:uid, claimedAt:now },{lastUpdateTime:inviteSnap.updateTime});
+    }
+    if (claimedBootstrap) {
+      const lock = { superAdminEmail:bootstrapEmail, claimedByUid:uid, bootstrapLocked:true, claimedAt:now, updatedAt:now };
+      if (bootstrapSnap.exists) enrollment.update(bootstrapRef,lock,{lastUpdateTime:bootstrapSnap.updateTime!});
+      else enrollment.create(bootstrapRef,lock);
+    }
+    await enrollment.commit();
+    await adminAuth.setCustomUserClaims(uid, {
+      ...(authUser.customClaims || {}),
+      role: initialRole,
+    });
     if (typeof data.phone === 'string') {
       await memberRef
         .collection('private')
@@ -185,22 +188,7 @@ export const syncSelfMemberProfile = onCall(async (request) => {
         .set({ phone: data.phone.trim().slice(0, 32), updatedAt: now }, { merge: true });
     }
 
-    if (inviteRef && matchedInvite && !matchedInvite.claimedByUid) {
-      await inviteRef.update({ claimedByUid: uid, claimedAt: now });
-    }
 
-    if (claimedBootstrap) {
-      await bootstrapRef.set(
-        {
-          superAdminEmail: bootstrapEmail,
-          claimedByUid: uid,
-          bootstrapLocked: true,
-          claimedAt: now,
-          updatedAt: now,
-        },
-        { merge: true },
-      );
-    }
 
     await writeAuditLog({
       actorUid: uid,
@@ -216,7 +204,7 @@ export const syncSelfMemberProfile = onCall(async (request) => {
   }
 
   const existing = memberSnap.data()!;
-  if (existing.status === 'suspended') {
+  if (existing.status !== 'active') {
     throw new HttpsError('permission-denied', 'Membership is suspended.');
   }
 
@@ -225,30 +213,26 @@ export const syncSelfMemberProfile = onCall(async (request) => {
   const hasRevokedHistory = Boolean(existing.roleRevokedAt);
   if (matchedRole && matchedRole !== currentRole && currentRole === 'member' && !hasRevokedHistory) {
     currentRole = matchedRole;
+
+    const upgrade = adminDb.batch();
+    upgrade.update(memberRef, {
+      role: matchedRole,
+      ...(matchedInvite?.designation ? { designation: String(matchedInvite.designation) } : {}),
+      updatedAt: now,
+    }, {lastUpdateTime:memberSnap.updateTime!});
+    if (inviteRef && matchedInvite && inviteSnap?.updateTime) {
+      upgrade.update(inviteRef,{ claimedByUid:uid, claimedAt:now },{lastUpdateTime:inviteSnap.updateTime});
+    }
+    if (claimedBootstrap) {
+      const lock = {superAdminEmail:bootstrapEmail, claimedByUid:uid, bootstrapLocked:true, claimedAt:now, updatedAt:now};
+      if (bootstrapSnap.exists) upgrade.update(bootstrapRef,lock,{lastUpdateTime:bootstrapSnap.updateTime!});
+      else upgrade.create(bootstrapRef,lock);
+    }
+    await upgrade.commit();
     await adminAuth.setCustomUserClaims(uid, {
       ...(authUser.customClaims || {}),
       role: matchedRole,
     });
-    await memberRef.update({
-      role: matchedRole,
-      ...(matchedInvite?.designation ? { designation: String(matchedInvite.designation) } : {}),
-      updatedAt: now,
-    });
-    if (inviteRef && matchedInvite && !matchedInvite.claimedByUid) {
-      await inviteRef.update({ claimedByUid: uid, claimedAt: now });
-    }
-    if (claimedBootstrap) {
-      await bootstrapRef.set(
-        {
-          superAdminEmail: bootstrapEmail,
-          claimedByUid: uid,
-          bootstrapLocked: true,
-          claimedAt: now,
-          updatedAt: now,
-        },
-        { merge: true },
-      );
-    }
     await writeAuditLog({
       actorUid: uid,
       actorEmail: authUser.email,
@@ -382,10 +366,10 @@ export const reviewEnrollmentRequest = onCall(async (request) => {
     const memberRef = adminDb.collection(COLLECTIONS.MEMBERS).doc(targetUid);
     const memberSnap = await memberRef.get();
     if (!memberSnap.exists) {
-      await memberRef.set({
+      await memberRef.create({
         uid: targetUid,
         name: String(reqData.name || 'SAMPRITI Member').slice(0, 120),
-        email: String(reqData.email || authUser.email || ''),
+        email: authUser.email || '',
         role: assignedRole,
         designation: String(reqData.designation || 'Editorial Member').slice(0, 120),
         batchOrDepartment: reqData.batchOrDepartment ? String(reqData.batchOrDepartment) : '',
@@ -553,16 +537,17 @@ export const provisionOrUpdateMember = onCall(async (request) => {
   }
 
   const userRecord = await adminAuth.getUser(targetUid);
-  await adminAuth.setCustomUserClaims(targetUid, {
-    ...(userRecord.customClaims || {}),
-    role: requestedRole,
-  });
 
   const now = new Date().toISOString();
   const memberRef = adminDb.collection(COLLECTIONS.MEMBERS).doc(targetUid);
   const existingSnap = await memberRef.get();
   const status = payload.status === 'suspended' ? 'suspended' : 'active';
 
+  if (userRecord.email?.toLowerCase() !== email ||
+      (existingSnap.exists && (existingSnap.data()?.role !== requestedRole ||
+       existingSnap.data()?.status !== status))) {
+    throw new HttpsError('permission-denied', 'Use verified role administration for authority changes.');
+  }
   if (existingSnap.exists) {
     await memberRef.update({
       name,
@@ -570,12 +555,10 @@ export const provisionOrUpdateMember = onCall(async (request) => {
       designation,
       batchOrDepartment:
         typeof payload.batchOrDepartment === 'string' ? payload.batchOrDepartment.trim() : '',
-      role: requestedRole,
-      status,
       updatedAt: now,
     });
   } else {
-    await memberRef.set({
+    await memberRef.create({
       uid: targetUid,
       name,
       email,
@@ -633,6 +616,10 @@ export const assignMemberRole = onCall(async (request) => {
   const currentRole = targetSnap.data()!.role as UserRole;
   const newStatus = payload.status === 'suspended' ? 'suspended' : 'active';
   if (currentRole === 'super_admin' && (newRole !== 'super_admin' || newStatus === 'suspended')) {
+    const custody = await adminDb.collection(COLLECTIONS.SYSTEM_SETTINGS).doc('bootstrap').get();
+    if (custody.data()?.claimedByUid === targetUid) {
+      throw new HttpsError('permission-denied', 'Custody can only change by succession.');
+    }
     const adminsSnap = await adminDb
       .collection(COLLECTIONS.MEMBERS)
       .where('role', '==', 'super_admin')
@@ -668,7 +655,7 @@ export const assignMemberRole = onCall(async (request) => {
     updates.designation = payload.designation.trim().slice(0, 120);
   }
 
-  await targetRef.update(updates);
+  await targetRef.update(updates, {lastUpdateTime: targetSnap.updateTime!});
   const targetEmail = String(targetSnap.data()!.email || '').trim().toLowerCase();
   if (targetEmail && newRole === 'member' && currentRole !== 'member') {
     await adminDb.collection(COLLECTIONS.MEMBER_INVITES).doc(targetEmail).delete().catch(() => {});
@@ -816,9 +803,18 @@ export const acceptSuperAdminSuccession = onCall(async (request) => {
   const incomingEmail = (authUser.email || '').trim().toLowerCase();
   const now = new Date().toISOString();
 
-  await adminAuth.setCustomUserClaims(uid, { ...(authUser.customClaims || {}), role: 'super_admin' });
+  const [incoming, outgoing, custody] = await Promise.all([
+    adminDb.collection(COLLECTIONS.MEMBERS).doc(uid).get(),
+    adminDb.collection(COLLECTIONS.MEMBERS).doc(outgoingUid).get(),
+    adminDb.collection(COLLECTIONS.SYSTEM_SETTINGS).doc('bootstrap').get(),
+  ]);
+  if (incoming.data()?.status !== 'active' || outgoing.data()?.status !== 'active' ||
+      outgoing.data()?.role !== 'super_admin' || uid === outgoingUid ||
+      (custody.data()?.claimedByUid && custody.data()?.claimedByUid !== outgoingUid)) {
+    throw new HttpsError('permission-denied', 'Membership or custody has changed.');
+  }
   const batch = adminDb.batch();
-  batch.update(adminDb.collection(COLLECTIONS.MEMBERS).doc(uid), { role: 'super_admin', status: 'active', updatedAt: now });
+  batch.update(adminDb.collection(COLLECTIONS.MEMBERS).doc(uid), { role: 'super_admin', status: 'active', updatedAt: now }, { lastUpdateTime: incoming.updateTime! });
   batch.set(
     adminDb.collection(COLLECTIONS.SYSTEM_SETTINGS).doc('bootstrap'),
     {
@@ -836,15 +832,16 @@ export const acceptSuperAdminSuccession = onCall(async (request) => {
       role: demoteOutgoingTo,
       roleRevokedAt: now,
       updatedAt: now,
-    });
+    }, { lastUpdateTime: outgoing.updateTime! });
   }
   batch.update(successionRef, {
     status: 'completed',
     acceptedByUid: uid,
     acceptedAt: now,
     updatedAt: now,
-  });
+  }, { lastUpdateTime: snap.updateTime! });
   await batch.commit();
+  await adminAuth.setCustomUserClaims(uid, { ...(authUser.customClaims || {}), role: 'super_admin' });
 
   if (demoteOutgoingTo !== 'keep') {
     const outAuth = await adminAuth.getUser(outgoingUid).catch(() => null);

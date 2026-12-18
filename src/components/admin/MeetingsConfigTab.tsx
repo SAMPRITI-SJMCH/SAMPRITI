@@ -161,7 +161,7 @@ export const MeetingsConfigTab: React.FC<MeetingsConfigTabProps> = ({
               <option value="single_approver">Single Authorized Approver</option>
               <option value="secretary_only">Secretary Only</option>
               <option value="super_admin_only">Super Admin Only</option>
-              <option value="committee">Selected Committee</option>
+              <option value="committee">Selected Committee (2–3 authorized reviewers, unanimous)</option>
             </select>
           </div>
 
@@ -236,7 +236,7 @@ export const MeetingsConfigTab: React.FC<MeetingsConfigTabProps> = ({
                 updateMtg((cur) => ({ ...cur, allowProposalSelfApproval: e.target.checked }))
               }
             />
-            Allow proposers to self-approve (Not Recommended — keep unchecked)
+            Allow only the active Super Admin to approve their own proposal (exception; off by default)
           </label>
           <label className="inline-flex items-center gap-2 font-semibold text-navy-900">
             <input

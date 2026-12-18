@@ -18,8 +18,8 @@ const { getAuth } = require('firebase-admin/auth');
 const { getFirestore } = require('firebase-admin/firestore');
 
 if (
-  !process.env.FIREBASE_AUTH_EMULATOR_HOST?.includes('127.0.0.1') ||
-  !process.env.FIRESTORE_EMULATOR_HOST?.includes('127.0.0.1')
+  process.env.FIREBASE_AUTH_EMULATOR_HOST !== '127.0.0.1:9099' ||
+  process.env.FIRESTORE_EMULATOR_HOST !== '127.0.0.1:8080'
 ) {
   console.error('Refusing to run: Emulator hosts must point to 127.0.0.1.');
   process.exit(1);
@@ -32,7 +32,7 @@ if (getApps().length === 0) {
 const auth = getAuth();
 const db = getFirestore();
 
-const DEMO_PASSWORD = 'DemoPassword#2026';
+const DEMO_PASSWORD = process.env.SAMPRITI_TEST_PASSWORD || 'DemoPassword#2026';
 
 function readEnvKey(filePath, key) {
   if (!existsSync(filePath)) return '';
@@ -217,7 +217,7 @@ async function run() {
     db.collection('announcement_acknowledgements').doc(`demo_ann_ack_winter_v1_${projectCoordinator.uid}`).delete().catch(() => {}),
   ]);
 
-  const designatedGoogleEmail = resolveOptionalDesignatedGoogleEmail();
+  const designatedGoogleEmail = process.env.SAMPRITI_BROWSER ? '' : resolveOptionalDesignatedGoogleEmail();
   const designatedGoogleAdmin = designatedGoogleEmail
     ? await ensureDesignatedGoogleSuperAdmin(designatedGoogleEmail)
     : null;

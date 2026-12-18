@@ -1,3 +1,4 @@
+import { buildInitialApprovalSlots } from '../../src/utils/meetingEngine';
 import { readFileSync } from 'node:fs';
 import { afterAll, beforeAll, beforeEach, describe, expect, it } from 'vitest';
 import {
@@ -194,7 +195,7 @@ describe('1. Stale Claims Rejection, Unauthorized Access & Enrollment', () => {
     await assertFails(updateDoc(doc(applicantDb, 'enrollment_requests', 'newcomer1'), { status: 'approved' }));
 
     const secDb = testEnv.authenticatedContext('sec1', { email: 'sec1@example.org', email_verified: true }).firestore();
-    await assertSucceeds(setDoc(doc(secDb, 'members', 'newcomer1'), makeMember('newcomer1', 'member', 'newcomer@example.org')));
+    await assertSucceeds(setDoc(doc(secDb, 'members', 'newcomer1'), { ...makeMember('newcomer1', 'member', 'newcomer@example.org'), joinedAt: serverTimestamp(), updatedAt: serverTimestamp() }));
     await assertSucceeds(
       updateDoc(doc(secDb, 'enrollment_requests', 'newcomer1'), {
         status: 'approved',
@@ -224,8 +225,12 @@ describe('2. Permanent Bootstrap Lock & Dormant Invite Protection', () => {
 
     // Normal invited member claims strictly once and replay fails
     const invitedDb = testEnv.authenticatedContext('invUid1', { email: 'invited@example.org', email_verified: true }).firestore();
-    await assertSucceeds(setDoc(doc(invitedDb, 'members', 'invUid1'), makeMember('invUid1', 'member', 'invited@example.org')));
-    await assertSucceeds(updateDoc(doc(invitedDb, 'member_invites', 'invited@example.org'), { claimedByUid: 'invUid1', claimedAt: 'now' }));
+    const invited = { ...makeMember('invUid1', 'member', 'invited@example.org'), joinedAt: serverTimestamp(), updatedAt: serverTimestamp() };
+    await assertFails(setDoc(doc(invitedDb,'members/invUid1'),invited));
+    const claim = writeBatch(invitedDb);
+    claim.set(doc(invitedDb,'members/invUid1'),invited);
+    claim.update(doc(invitedDb,'member_invites/invited@example.org'),{claimedByUid:'invUid1',claimedAt:serverTimestamp()});
+    await assertSucceeds(claim.commit());
 
     const replayDb = testEnv.authenticatedContext('invUid2', { email: 'invited@example.org', email_verified: true }).firestore();
     await assertFails(updateDoc(doc(replayDb, 'member_invites', 'invited@example.org'), { claimedByUid: 'invUid2', claimedAt: 'later' }));
@@ -480,7 +485,7 @@ describe('3. Rule-Enforced Custody Protection & Two-Step Verified Succession', (
     const openUserDb = testEnv
       .authenticatedContext('openUser1', { email: 'openuser@example.org', email_verified: true })
       .firestore();
-    await assertSucceeds(setDoc(doc(openUserDb, 'members', 'openUser1'), makeMember('openUser1', 'member', 'openuser@example.org')));
+    await assertSucceeds(setDoc(doc(openUserDb, 'members', 'openUser1'), { ...makeMember('openUser1', 'member', 'openuser@example.org'), joinedAt: serverTimestamp(), updatedAt: serverTimestamp() }));
   });
 });
 
@@ -2454,8 +2459,8 @@ describe('10. Designated Super Admin Google Sign-In Bootstrap & Invite-Only Sepa
 
     // Designated verified Super Admin bypasses invite-only check via unlocked bootstrap doc
     await assertSucceeds(getDoc(doc(googleSuperDb, 'system_settings', 'bootstrap')));
-    await assertSucceeds(
-      setDoc(doc(googleSuperDb, 'members', 'google_custodian_uid'), {
+    const bootstrap = writeBatch(googleSuperDb);
+    bootstrap.set(doc(googleSuperDb, 'members', 'google_custodian_uid'), {
         uid: 'google_custodian_uid',
         name: 'Custodian',
         email: 'custodian@example.org',
@@ -2471,18 +2476,16 @@ describe('10. Designated Super Admin Google Sign-In Bootstrap & Invite-Only Sepa
           eventsParticipated: 0,
         },
         achievements: [],
-        joinedAt: '2026-12-06T00:00:00.000Z',
-        updatedAt: '2026-12-06T00:00:00.000Z',
-      }),
-    );
-    await assertSucceeds(
-      updateDoc(doc(googleSuperDb, 'system_settings', 'bootstrap'), {
+        joinedAt: serverTimestamp(),
+        updatedAt: serverTimestamp(),
+      });
+    bootstrap.update(doc(googleSuperDb, 'system_settings', 'bootstrap'), {
         claimedByUid: 'google_custodian_uid',
         bootstrapLocked: true,
         claimedAt: '2026-12-06T00:00:00.000Z',
         updatedAt: '2026-12-06T00:00:00.000Z',
-      }),
-    );
+      });
+    await assertSucceeds(bootstrap.commit());
 
     // Once locked, a second UID (even with same email) cannot hijack super_admin or reset bootstrap
     const splitUidDb = testEnv
@@ -4344,7 +4347,7 @@ describe('17. Phase 5C Multi-Team Projects, Scoped Coordinators, Dependencies, V
         setDoc(doc(db, 'meetings', 'mtg_cred_final'), {
           id: 'mtg_cred_final',
           referenceNumber: 'SMP/2026-27/MTG/093',
-          title: 'Finalized Credits Meeting',
+          title: 'Finalized Credits Meeting', minutesApprovalMode: 'secretary_only', minutesStatus: 'under_review',
           status: 'completed',
           attendanceStatus: 'finalized',
           visibility: 'all_members',
@@ -4400,7 +4403,7 @@ describe('17. Phase 5C Multi-Team Projects, Scoped Coordinators, Dependencies, V
     );
     await assertSucceeds(
       updateDoc(doc(secDb, 'meetings', 'mtg_prop_1'), {
-        status: 'scheduled',
+        status: 'scheduled', approvedByUid: 'sec1',
       }),
     );
 
@@ -4462,29 +4465,23 @@ describe('17. Phase 5C Multi-Team Projects, Scoped Coordinators, Dependencies, V
       }),
     );
 
-    // 6. Immutable minutes version cannot be modified or deleted after creation; 3-write finalization batch stays within Firestore 20-get budget
-    await assertSucceeds(
-      setDoc(doc(secDb, 'meeting_minutes', 'mtg_cred_final'), {
-        id: 'mtg_cred_final',
-        meetingId: 'mtg_cred_final',
-        currentVersion: 1,
-        status: 'under_review',
-      }),
-    );
+    // A status-only client assertion is not a vote. The approved snapshot must bind the same body.
+    const body = { meetingId: 'mtg_cred_final', preparedByUid: 'sec1', preparedByName: 'Secretary',
+      summary: 'Review', discussionNotes: '', decisionsTaken: '', deferredMatters: '' };
+    const slot = { slotId: 'slot_sec', label: 'Secretary', requiredRole: 'secretary', status: 'pending' };
+    const minRef = doc(secDb, 'meeting_minutes', body.meetingId);
+    await assertSucceeds(setDoc(minRef, { ...body, id: body.meetingId, currentVersion: 1,
+      revisionToken: 1, status: 'under_review', approvalSlots: [slot], workflowMode: 'secretary_only', publishedToAudience: false }));
+    await assertFails(updateDoc(minRef, { status: 'finalized', publishedToAudience: true }));
     const finalizeMinBatch = writeBatch(secDb);
-    finalizeMinBatch.update(doc(secDb, 'meeting_minutes', 'mtg_cred_final'), {
-      status: 'finalized',
-      publishedToAudience: true,
-    });
+    const approved = { status: 'finalized', publishedToAudience: true,
+      approvalSlots: [{ ...slot, status: 'approved', actorUid: 'sec1', actorName: 'Secretary', actedAt: 'now' }] };
+    finalizeMinBatch.update(minRef, { ...approved, revisionToken: 2 });
     finalizeMinBatch.set(doc(secDb, 'meeting_minutes_versions', 'mtg_cred_final_v1'), {
-      id: 'mtg_cred_final_v1',
-      meetingId: 'mtg_cred_final',
-      versionNumber: 1,
-      status: 'finalized',
+      ...body, ...approved, id: 'mtg_cred_final_v1', versionNumber: 1,
     });
     finalizeMinBatch.update(doc(secDb, 'meetings', 'mtg_cred_final'), {
-      minutesStatus: 'finalized',
-      status: 'finalized',
+      minutesStatus: 'finalized', status: 'finalized',
     });
     await assertSucceeds(finalizeMinBatch.commit());
     await assertFails(
@@ -4492,4 +4489,204 @@ describe('17. Phase 5C Multi-Team Projects, Scoped Coordinators, Dependencies, V
     );
     await assertFails(deleteDoc(doc(adminDb, 'meeting_minutes_versions', 'mtg_cred_final_v1')));
   });
+});
+
+describe('5D.2C.1: direct untrusted client writes', () => {
+  const dbFor = (uid: string) => testEnv.authenticatedContext(uid, {
+    role: 'super_admin', email: uid + '@example.org', email_verified: true,
+  }).firestore();
+  const base = (id: string, uid = 'mem1') => ({
+    id, createdByUid: uid, proposedByUid: uid, organizerUid: uid, history: [{ actorUid: uid }],
+    status: 'proposed', visibility: 'all_members', minutesStatus: 'not_started',
+    minutesApprovalMode: 'joint_secretary_super_admin', attendanceStatus: 'not_opened',
+    attendanceCreditPolicy: { enabled: false }, agendaItems: [], sessionId: 'term',
+  });
+  const seed = async (path: string, data: Record<string,unknown>) =>
+    testEnv.withSecurityRulesDisabled(async ctx => { await setDoc(doc(ctx.firestore(), path), data); });
+
+  it('protects creation, profile, timestamps, invitation and private contact boundaries', async () => {
+    await seed('system_settings/portal_config', { registrationMode: 'open' });
+    const ref = doc(dbFor('new'), 'members/new');
+    const profile = { ...makeMember('new','member','new@example.org'), joinedAt: serverTimestamp(), updatedAt: serverTimestamp() };
+    for (const change of [{customRoleId:'staff'}, {role:'secretary'}, {phone:'private'}, {status:'suspended'},
+      {email:'another@example.org'}, {invitedByUid:'admin1'}, {joinedAt:'yesterday'}, {stats:{...profile.stats,totalCredits:1}}])
+      await assertFails(setDoc(ref,{...profile,...change}));
+    await assertSucceeds(setDoc(ref,profile));
+    await assertSucceeds(updateDoc(ref,{preferredName:'New member',bio:'My biography'}));
+    for (const change of [{role:'super_admin'}, {customRoleId:'staff'}, {customRoleName:'privileged'},
+      {roleRevokedAt:null},{joinedAt:'new'},{status:'active',authority:true},{'stats.pendingTasks':3},{privateContact:'hidden'}])
+      await assertFails(updateDoc(ref,change));
+    await assertFails(updateDoc(doc(dbFor('admin1'),'members/new'),{phone:'private'}));
+    await assertFails(setDoc(doc(dbFor('sec1'),'members/other'),{...profile,uid:'other',phone:'private'}));
+    await assertFails(getDoc(doc(dbFor('mem2'),'members/mem1/private/contact')));
+  });
+
+  it('applies live proposal policy, self exception, lifecycle and organizer field limits', async () => {
+    const m = doc(dbFor('mem1'),'meetings/a');
+    const admin = doc(dbFor('admin1'),'meetings/b');
+    const config = (allowMemberProposals:boolean,allowProposalSelfApproval:boolean) =>
+      seed('config_published/sampriti',{meetingConfig:{allowMemberProposals,allowProposalSelfApproval}});
+    await config(false,false);
+    await assertFails(setDoc(m,base('a')));
+    await config(true,false);
+    for (const override of [{approvedByUid:'mem1'},{organizerUid:'mem2'},{attendanceStatus:'finalized'},
+      {minutesApprovalMode:'single_approver'},{status:'scheduled'}])
+      await assertFails(setDoc(m,{...base('a'),...override}));
+    await assertSucceeds(setDoc(m,base('a')));
+    await assertSucceeds(setDoc(admin,base('b','admin1')));
+    await assertFails(updateDoc(admin,{status:'scheduled',approvedByUid:'admin1'}));
+    await config(true,true);
+    await assertSucceeds(updateDoc(admin,{status:'scheduled',approvedByUid:'admin1'}));
+    await assertFails(updateDoc(m,{status:'scheduled',approvedByUid:'mem1'}));
+    await assertSucceeds(updateDoc(doc(dbFor('sec1'),'meetings/a'),{status:'scheduled',approvedByUid:'sec1'}));
+    for (const change of [{organizerUid:'mem2'},{approvedByUid:'mem1'},{status:'finalized'},
+      {attendanceStatus:'finalized'},{'attendanceCreditPolicy.enabled':true},{minutesStatus:'finalized'}])
+      await assertFails(updateDoc(m,change));
+    await assertSucceeds(updateDoc(m,{status:'in_progress'}));
+    await seed('academic_sessions/term',{status:'archived'});
+    await assertFails(updateDoc(m,{status:'completed'}));
+  });
+
+  it('revokes custom authority in the same session, ignoring stale claims and designations', async () => {
+    const db = dbFor('mem2');
+    const role = (status:string, enabled:boolean) => seed('role_definitions/approver',
+      {status,permissions:{'meetings.approve':enabled}});
+    await seed('members/mem2',{...makeMember('mem2','member','mem2@example.org'),customRoleId:'approver',designation:'Secretary'});
+    const ref = doc(db,'meetings/private');
+    await seed('meetings/private',{...base('private'),visibility:'executive_only',invitedUids:[],status:'scheduled'});
+    await role('active',true); await assertSucceeds(getDoc(ref));
+    await role('active',false); await assertFails(getDoc(ref));
+    await role('archived',true); await assertFails(getDoc(ref));
+    await role('active',true); await assertSucceeds(getDoc(ref));
+    await seed('members/mem2',makeMember('mem2','member','mem2@example.org'));
+    await assertFails(getDoc(ref));
+    await assertFails(getDoc(doc(dbFor('phantom'),'meetings/private')));
+    await assertFails(getDoc(doc(dbFor('susp1'),'meetings/private')));
+  });
+
+  it('rejects expired, duplicate, invisible and archived check-ins and prevents verification overwrite', async () => {
+    const db = dbFor('mem2');
+    const meeting = {...base('qr'),status:'scheduled',attendanceStatus:'open'};
+    await seed('meetings/qr',meeting);
+    const challenge = (offset:number) => seed('meeting_qr_challenges/qr',
+      {active:true,token:'test',expiresAtTimestamp:new Date(Date.now()+offset)});
+    const ref = doc(db,'meeting_attendance/qr__mem2');
+    const row = {id:ref.id,meetingId:'qr',uid:'mem2',method:'qr_checkin',submittedQrToken:'test',
+      status:'pending_verification',verificationStatus:'pending_verification'};
+    await challenge(-60000);
+    await assertFails(getDoc(doc(db,'meeting_qr_challenges/qr')));
+    await assertFails(setDoc(ref,row));
+    await challenge(120000);
+    await seed('meetings/qr',{...meeting,visibility:'executive_only',invitedUids:[]});
+    await assertFails(setDoc(ref,row));
+    await seed('meetings/qr',{...meeting,status:'archived'});
+    await assertFails(setDoc(ref,row));
+    await seed('meetings/qr',meeting);
+    await assertSucceeds(setDoc(ref,row));
+    await assertFails(setDoc(ref,row));
+    await assertFails(updateDoc(ref,{status:'present',verificationStatus:'verified'}));
+  });
+
+  it('binds credit releases to finalized verified attendance and prevents self and duplicate awards', async () => {
+    const db = dbFor('admin1');
+    const award = (uid:string) => {
+      const batch = writeBatch(db);
+      const id = 'mtg_att_credit_' + uid;
+      batch.set(doc(db,'credit_transactions',id),{id,memberUid:uid,meetingId:'credit',amount:5,
+        type:'meeting_attendance',issuedByUid:'admin1',issuedByRole:'super_admin'});
+      batch.update(doc(db,'members',uid),{'stats.totalCredits':5,'stats.lastCreditTxId':id});
+      return batch.commit();
+    };
+    const m = {...base('credit'),status:'completed',attendanceStatus:'finalized',
+      attendanceCreditPolicy:{enabled:true,maxCredits:5,presentCredits:5}};
+    await seed('meetings/credit',m);
+    await seed('meeting_attendance/credit__admin1',{status:'present',verificationStatus:'verified'});
+    await assertFails(award('admin1'));
+    await seed('meeting_attendance/credit__mem1',{status:'present',verificationStatus:'pending_verification'});
+    await assertFails(award('mem1'));
+    await seed('meeting_attendance/credit__mem1',{status:'present',verificationStatus:'verified'});
+    await seed('meetings/credit',{...m,attendanceStatus:'closed'});
+    await assertFails(award('mem1'));
+    await seed('meetings/credit',m);
+    await assertSucceeds(award('mem1'));
+    await assertFails(award('mem1'));
+  });
+
+  for (const mode of ['secretary_only','super_admin_only','single_approver','joint_secretary_super_admin','sequential','committee'] as const) {
+    it('binds approvals and amendments: '+mode, async () => {
+      const committee = ['sec1','admin1','mem2'];
+      await seed('members/mem2',{...makeMember('mem2','member','mem2@example.org'),customRoleId:'signer'});
+      await seed('role_definitions/signer',{status:'active',permissions:{'meetings.minutes.approve':true}});
+      await seed('meetings/min',{...base('min'),minutesApprovalMode:mode,minutesCommitteeUids:committee,
+        status:'minutes_under_review',minutesStatus:'under_review'});
+      const db = dbFor('sec1');
+      const ref = doc(db,'meeting_minutes/min');
+      const body = {meetingId:'min',preparedByUid:'sec1',preparedByName:'Secretary',summary:'Original',
+        discussionNotes:'Notes',decisionsTaken:'Decision',deferredMatters:''};
+      const slots = buildInitialApprovalSlots(mode,committee);
+      const original = {...body,id:'min',workflowMode:mode,approvalSlots:slots,currentVersion:1,
+        revisionToken:1,status:'under_review',publishedToAudience:false};
+      await assertFails(setDoc(ref,{...original,approvalSlots:[]}));
+      await assertFails(setDoc(ref,{...original,approvalSlots:[{...slots[0],status:'approved'}]}));
+      await assertSucceeds(setDoc(ref,original));
+      // mem1 is this meeting's organizer, not a peer. The ordinary non-organizer cannot read drafts.
+      await assertSucceeds(getDoc(doc(dbFor('mem1'),'meeting_minutes/min')));
+      await assertFails(getDoc(doc(dbFor('legacy1'),'meeting_minutes/min')));
+      await assertFails(updateDoc(ref,{status:'finalized',revisionToken:2}));
+      const first = mode === 'super_admin_only' ? 'admin1' : 'sec1';
+      const vote = (i:number,actorUid:string,status='approved') => ({...slots[i],status,actorUid,actorName:actorUid,actedAt:'now'});
+      const revision = {revisionToken:2,status:'changes_requested',
+        approvalSlots:[vote(0,first,'revision_requested'),...slots.slice(1)]};
+      await assertFails(updateDoc(doc(dbFor('mem1'),'meeting_minutes/min'),revision));
+      await assertFails(updateDoc(doc(dbFor(first),'meeting_minutes/min'),{...revision,summary:'changed'}));
+      await assertSucceeds(updateDoc(doc(dbFor(first),'meeting_minutes/min'),revision));
+      await assertFails(setDoc(ref,{...original,revisionToken:2}));
+      await assertSucceeds(setDoc(ref,{...original,revisionToken:3}));
+      if(mode === 'sequential') await assertFails(updateDoc(doc(dbFor('admin1'),'meeting_minutes/min'),
+        {revisionToken:4,approvalSlots:[slots[0],vote(1,'admin1')]}));
+      const order = mode === 'joint_secretary_super_admin' ? [1,0] : slots.map((_,i)=>i);
+      let token = 3;
+      const approvals = [...slots];
+      for (const i of order) {
+        const uid = mode === 'super_admin_only' ? 'admin1' : committee[i];
+        const signer = dbFor(uid);
+        const decisionRef = doc(signer,'meeting_minutes/min');
+        const next = [...approvals];
+        next[i] = vote(i,uid) as typeof slots[number];
+        const final = next.every(s => s.status === 'approved');
+        const decision = {revisionToken:token+1,status:final?'finalized':'under_review',
+          approvalSlots:next,publishedToAudience:final};
+        await assertFails(updateDoc(decisionRef,{...decision,currentVersion:2}));
+        if (final) {
+          await assertFails(updateDoc(decisionRef,decision));
+          const finish = (summary:string) => {
+            const batch = writeBatch(signer);
+            batch.update(decisionRef,decision);
+            batch.update(doc(signer,'meetings/min'),{status:'finalized',minutesStatus:'finalized'});
+            batch.set(doc(signer,'meeting_minutes_versions/min_v1'),{...body,summary,id:'min_v1',
+              versionNumber:1,status:'finalized',approvalSlots:next,publishedToAudience:true});
+            return batch.commit();
+          };
+          await assertFails(finish('forged'));
+          await assertSucceeds(finish('Original'));
+        } else {
+          await assertFails(updateDoc(decisionRef,{...decision,status:'finalized'}));
+          await assertSucceeds(updateDoc(decisionRef,decision));
+          await assertFails(updateDoc(decisionRef,{...decision,revisionToken:token+2}));
+          const other = next.findIndex(s=>s.status==='pending');
+          const forged = [...next]; forged[other] = vote(other,uid) as typeof slots[number];
+          await assertFails(updateDoc(decisionRef,{approvalSlots:forged,revisionToken:token+2}));
+        }
+        approvals[i] = next[i];
+        token++;
+      }
+      const version = doc(db,'meeting_minutes_versions/min_v1');
+      await assertFails(updateDoc(version,{summary:'mutated'}));
+      await assertFails(deleteDoc(version));
+      const amendment = {...original,currentVersion:2,revisionToken:token+1,amendmentReason:'Correction'};
+      await assertFails(setDoc(ref,amendment));
+      await assertSucceeds(setDoc(ref,{...amendment,supersedesVersion:1}));
+      expect((await getDoc(version)).data()?.summary).toBe('Original');
+    },30000);
+  }
 });

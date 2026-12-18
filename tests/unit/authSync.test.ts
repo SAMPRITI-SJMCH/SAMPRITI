@@ -51,7 +51,13 @@ vi.mock('firebase/firestore', () => ({
     mockState.updatedDocs.push({ path: ref.path, data: { ...data } });
   }),
   where: vi.fn(),
-  writeBatch: vi.fn(),
+  serverTimestamp: vi.fn(() => 'server-time'),
+  writeBatch: vi.fn(() => {
+    const ops: Array<() => void> = [];
+    const stage = (ref: {path:string}, data:Record<string,unknown>) =>
+      ops.push(() => mockState.docs.set(ref.path,{...mockState.docs.get(ref.path),...data}));
+    return { set: stage, update: stage, commit:async () => ops.forEach(op => op()) };
+  }),
 }));
 
 import { sparkBackendApi } from '@/services/functions/sparkFallback';

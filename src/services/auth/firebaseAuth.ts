@@ -87,9 +87,9 @@ export const firebaseAuthAdapter: AuthProviderAdapter = {
       }
       try {
         const identity = await mapFirebaseUser(user, false);
-        onChange(identity);
+        if (auth.currentUser === user) onChange(identity);
       } catch {
-        onChange(null);
+        if (auth.currentUser === user) onChange(null);
       }
     });
   },

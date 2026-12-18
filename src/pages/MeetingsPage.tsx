@@ -1,3 +1,4 @@
+import { resolveEffectivePermissions } from '@/config/permissionCatalog';
 import React, { useMemo, useState } from 'react';
 import { useNavigate } from 'react-router-dom';
 import {
@@ -71,6 +72,7 @@ export const MeetingsPage: React.FC = () => {
     meetingResolutions,
     meetingActionItems,
     roomBookings,
+    roleDefinitions,
     members,
     projects,
     teams,
@@ -113,6 +115,7 @@ export const MeetingsPage: React.FC = () => {
   const [selectedTeamIds, setSelectedTeamIds] = useState<string[]>([]);
   const [selectedProjectId, setSelectedProjectId] = useState('');
   const [selectedMemberUids, setSelectedMemberUids] = useState<string[]>([]);
+  const [committee, setCommittee] = useState<string[]>([]);
   const [minutesMode, setMinutesMode] = useState<MinutesApprovalWorkflowMode>(mtgCfg.defaultMinutesApprovalMode);
   const [creditsEnabled, setCreditsEnabled] = useState(false);
   const [presentCredits, setPresentCredits] = useState(mtgCfg.defaultPresentCredits);
@@ -252,7 +255,8 @@ export const MeetingsPage: React.FC = () => {
         sessionId: activeSession?.id || sessions.find((s) => s.status === 'active')?.id,
         sessionLabel: activeSession?.label,
         agendaItems: initialAgenda,
-        minutesApprovalMode: minutesMode,
+        minutesApprovalMode: modalMode === 'schedule' ? minutesMode : mtgCfg.defaultMinutesApprovalMode,
+        minutesCommitteeUids: (modalMode === 'schedule' ? minutesMode : mtgCfg.defaultMinutesApprovalMode) === 'committee' ? committee : undefined,
         attendanceCreditPolicy: {
           enabled: modalMode === 'schedule' ? creditsEnabled : false,
           maxCredits,
@@ -752,6 +756,15 @@ export const MeetingsPage: React.FC = () => {
                 </div>
               )}
 
+              {(modalMode === 'schedule' ? minutesMode : mtgCfg.defaultMinutesApprovalMode) === 'committee' && (
+                <label className="block">Committee — select 2 or 3 authorized approvers (all must sign)
+                  <select multiple className="input-field" value={committee}
+                    onChange={e => setCommittee(Array.from(e.target.selectedOptions, o => o.value))}>
+                    {members.filter(m => m.status === 'active' && resolveEffectivePermissions(m,roleDefinitions)['meetings.minutes.approve'])
+                      .map(m => <option key={m.uid} value={m.uid}>{m.name}</option>)}
+                  </select>
+                </label>
+              )}
               {modalMode === 'schedule' && (
                 <div className="grid grid-cols-1 sm:grid-cols-2 gap-3 rounded-xl border border-beige-200 bg-beige-50/70 p-3">
                   <div>
@@ -760,6 +773,7 @@ export const MeetingsPage: React.FC = () => {
                       <option value="joint_secretary_super_admin">Joint (Secretary + Super Admin)</option>
                       <option value="sequential">Sequential</option>
                       <option value="single_approver">Single Approver</option>
+                      <option value="committee">Committee (unanimous)</option>
                       <option value="secretary_only">Secretary Only</option>
                       <option value="super_admin_only">Super Admin Only</option>
                     </select>

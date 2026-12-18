@@ -351,18 +351,18 @@ service cloud.firestore {
     function memberStatsCreditMatchesTx(txData, uid, delta) {
       return txData.memberUid == uid
         && txData.amount == delta
-        && delta <= secretaryCreditCap();
+        && (isSuperAdmin() || delta <= secretaryCreditCap());
     }
 
     function validMemberStatsUpdate(oldData, newData, uid) {
       return newData.diff(oldData).affectedKeys().hasOnly(['stats', 'achievements', 'updatedAt'])
-        && newData.stats.totalCredits >= oldData.stats.totalCredits
+        && (newData.stats.totalCredits >= oldData.stats.totalCredits || isSuperAdmin())
         && (
           (
             newData.stats.totalCredits == oldData.stats.totalCredits
             && (!('lastCreditTxId' in oldData.stats) || newData.stats.lastCreditTxId == oldData.stats.lastCreditTxId)
           ) || (
-            newData.stats.totalCredits > oldData.stats.totalCredits
+            newData.stats.totalCredits != oldData.stats.totalCredits
             && ('lastCreditTxId' in newData.stats)
             && newData.stats.lastCreditTxId is string
             && !exists(/databases/$(database)/documents/credit_transactions/$(newData.stats.lastCreditTxId))
@@ -1160,17 +1160,57 @@ service cloud.firestore {
         );
     }
 
+    function atomicBootstrap() {
+      let lock = getAfter(/databases/$(database)/documents/system_settings/bootstrap).data;
+      return isBootstrapSuperAdminCaller() && lock.claimedByUid == request.auth.uid && lock.bootstrapLocked == true;
+    }
+
     function validUnclaimedInviteForSelf(requestedRole) {
       return hasEmail()
         && exists(/databases/$(database)/documents/member_invites/$(emailLower()))
-        && inviteValidForRole(get(/databases/$(database)/documents/member_invites/$(emailLower())).data, requestedRole);
+        && inviteValidForRole(get(/databases/$(database)/documents/member_invites/$(emailLower())).data, requestedRole)
+        && getAfter(/databases/$(database)/documents/member_invites/$(emailLower())).data.claimedByUid == request.auth.uid;
+    }
+
+    function boundedString(m, key, max) {
+      return !(key in m) || (m[key] is string && m[key].size() <= max);
+    }
+
+    function validProfile(d) {
+      return boundedString(d, 'name', 120) && boundedString(d, 'preferredName', 60)
+        && boundedString(d, 'designation', 120) && boundedString(d, 'batchOrDepartment', 120)
+        && boundedString(d, 'bio', 800) && boundedString(d, 'avatarUrl', 500)
+        && boundedString(d, 'avatarStoragePath', 300);
+    }
+
+    function validNewMember(d, uid) {
+      return d.keys().hasOnly(['uid','name','email','role','designation','batchOrDepartment',
+          'bio','avatarUrl','joinedAt','status','stats','achievements','updatedAt'])
+        && d.uid == uid && d.email is string && d.name is string && validProfile(d)
+        && d.achievements == [] && d.stats == {
+          'totalCredits':0,'completedTasks':0,'pendingTasks':0,'overdueTasks':0,
+          'completionRate':0,'eventsParticipated':0
+        }
+        && d.joinedAt == request.time && d.updatedAt == request.time;
+    }
+
+    function adminMemberEdit(old, d) {
+      return d.diff(old).affectedKeys().hasOnly(['role','status','roleRevokedAt','customRoleId',
+        'customRoleName','customRoleBadgeColor','designation','updatedAt','name','preferredName',
+        'batchOrDepartment','avatarUrl','avatarStoragePath','bio','phone'])
+        && (!d.diff(old).affectedKeys().hasAny(['phone']) || !('phone' in d))
+        && validProfile(d) && d.role in ['member','secretary','super_admin']
+        && d.status in ['active','suspended']
+        && (d.get('customRoleId',null) == null || d.get('customRoleId',null) == old.get('customRoleId',null)
+          || (d.customRoleId is string && customRoleExists(d.customRoleId)
+              && customRoleData(d.customRoleId).status == 'active'));
     }
 
     // Members directory documents & private subcollections
     match /members/{uid} {
       allow read: if isActiveMember() || (isSignedIn() && request.auth.uid == uid);
 
-      allow create: if (
+      allow create: if validNewMember(request.resource.data, uid) && ((
         isSuperAdmin()
         && request.resource.data.uid == uid
         && request.resource.data.role in ['super_admin', 'secretary', 'member']
@@ -1189,17 +1229,17 @@ service cloud.firestore {
         && request.resource.data.status == 'active'
         && request.resource.data.stats.totalCredits == 0
         && request.resource.data.stats.completedTasks == 0
-        && !('phone' in request.resource.data)
+        && hasEmail() && request.resource.data.email.lower() == emailLower()
         && (
-          (request.resource.data.role == 'super_admin' && isBootstrapSuperAdminCaller())
+          (request.resource.data.role == 'super_admin' && atomicBootstrap())
           || validUnclaimedInviteForSelf(request.resource.data.role)
           || (request.resource.data.role == 'member' && registrationMode() == 'open')
         )
-      );
+      ));
 
       allow update: if (
         // Super Admin updates (checked first), with rule-enforced custody protection on bootstrap custodian
-        isSuperAdmin()
+        isSuperAdmin() && adminMemberEdit(resource.data, request.resource.data)
         && !(
           resource.data.role == 'super_admin'
           && isCustodianUid(uid)
@@ -1210,18 +1250,15 @@ service cloud.firestore {
         isSignedIn()
         && request.auth.uid == uid
         && isActiveMember()
-        && !request.resource.data.diff(resource.data).affectedKeys().hasAny([
-          'uid',
-          'role',
-          'customRoleId',
-          'customRoleName',
-          'customRoleBadgeColor',
-          'status',
-          'stats',
-          'achievements',
-          'joinedAt',
-          'roleRevokedAt'
+        && request.resource.data.diff(resource.data).affectedKeys().hasOnly([
+          'name','preferredName','designation','batchOrDepartment','bio','avatarUrl',
+          'avatarStoragePath','notificationPrefs','workspacePrefs','updatedAt','phone'
         ])
+        && validProfile(request.resource.data)
+        && (!request.resource.data.diff(resource.data).affectedKeys().hasAny(['workspacePrefs'])
+          || (request.resource.data.workspacePrefs is map &&
+            request.resource.data.workspacePrefs.keys().hasOnly(['preferredMyWorkLayout','preferredDashboardTab',
+              'preferredCalendarView','preferredCalendarScope','preferredCalendarFirstDay','updatedAt'])))
         && (
           !request.resource.data.diff(resource.data).affectedKeys().hasAny(['phone'])
           || !('phone' in request.resource.data)
@@ -1252,7 +1289,7 @@ service cloud.firestore {
         && !('roleRevokedAt' in resource.data && resource.data.roleRevokedAt != null)
         && request.resource.data.diff(resource.data).affectedKeys().hasOnly(['role', 'designation', 'updatedAt'])
         && (
-          (request.resource.data.role == 'super_admin' && isBootstrapSuperAdminCaller())
+          (request.resource.data.role == 'super_admin' && atomicBootstrap())
           || validUnclaimedInviteForSelf(request.resource.data.role)
         )
       ) || (
@@ -1278,6 +1315,9 @@ service cloud.firestore {
       ) || (
         isActiveMember()
         && validMemberStatsUpdate(resource.data, request.resource.data, uid)
+        && request.resource.data.stats.diff(resource.data.stats).affectedKeys().hasOnly([
+          'totalCredits','completedTasks','pendingTasks','overdueTasks','completionRate','eventsParticipated','lastCreditTxId'])
+        && request.resource.data.stats.totalCredits != resource.data.stats.totalCredits
         && (
           hasAnyPerm2('submissions.review', 'credits.award')
           || (
@@ -1297,7 +1337,9 @@ service cloud.firestore {
       // Private member contact info isolated from directory reads
       match /private/{docId} {
         allow read: if isSignedIn() && (request.auth.uid == uid || hasPermission('member_directory.manage'));
-        allow create, update: if isSignedIn() && (request.auth.uid == uid || isSuperAdmin());
+        allow create, update: if isSignedIn() && (request.auth.uid == uid || isSuperAdmin())
+          && docId == 'contact' && request.resource.data.keys().hasOnly(['phone','updatedAt'])
+          && boundedString(request.resource.data, 'phone', 32);
         allow delete: if isSuperAdmin();
       }
 
@@ -1314,7 +1356,7 @@ service cloud.firestore {
         && request.auth.uid == uid
         && request.resource.data.uid == uid
         && request.resource.data.status == 'pending'
-        && request.resource.data.email is string
+        && request.resource.data.email is string && hasEmail() && request.resource.data.email.lower() == emailLower()
         && !memberDocExists(uid)
         && !('reviewedByUid' in request.resource.data);
       allow update: if (
@@ -1359,6 +1401,7 @@ service cloud.firestore {
         && !('revokedAt' in resource.data && resource.data.revokedAt != null)
         && request.resource.data.diff(resource.data).affectedKeys().hasOnly(['claimedByUid', 'claimedAt'])
         && request.resource.data.claimedByUid == request.auth.uid
+        && getAfter(/databases/$(database)/documents/members/$(request.auth.uid)).data.role == resource.data.role
       );
       allow delete: if isSuperAdmin() || hasPermission('member_directory.manage');
     }
@@ -2126,6 +2169,7 @@ service cloud.firestore {
           docId == 'bootstrap'
           && isBootstrapSuperAdminCaller()
           && isBootstrapUnlocked()
+          && getAfter(/databases/$(database)/documents/members/$(request.auth.uid)).data.role == 'super_admin'
           && request.resource.data.diff(resource.data).affectedKeys().hasOnly([
             'claimedByUid', 'claimedAt', 'bootstrapLocked', 'updatedAt'
           ])
@@ -2788,79 +2832,122 @@ service cloud.firestore {
       allow delete: if false;
     }
 
-    function canUpdateMeeting(callerData, meetingId, oldM, newM) {
-      return callerData.status == 'active'
-        && newM.id == meetingId
-        && newM.createdByUid == oldM.createdByUid
-        && newM.proposedByUid == oldM.proposedByUid
-        && newM.referenceNumber == oldM.referenceNumber
-        && oldM.status != 'archived'
-        && (!('sessionId' in oldM) || sessionNotArchived(oldM.sessionId))
-        && validOptionalMeetingUrl(newM)
-        && (
-          // Proposal approval / rejection / change request: requires meetings.approve or meetings.manage & NO self-approval
-          (
-            oldM.status in ['proposed', 'awaiting_approval', 'changes_requested']
-            && newM.status in ['approved', 'scheduled', 'changes_requested', 'rejected', 'cancelled']
-            && memberHasAnyPerm2(callerData, 'meetings.approve', 'meetings.manage')
-            && (
-              !(newM.status in ['approved', 'scheduled'])
-              || oldM.proposedByUid != request.auth.uid
-              || callerData.role == 'super_admin'
-            )
-          )
-          // Proposer updating own pending/changes_requested proposal without approving it
-          || (
-            oldM.proposedByUid == request.auth.uid
-            && oldM.status in ['draft', 'proposed', 'awaiting_approval', 'changes_requested']
-            && newM.status in ['proposed', 'awaiting_approval', 'cancelled']
-            && newM.attendanceCreditPolicy.enabled == oldM.attendanceCreditPolicy.enabled
-          )
-          // Finalized & pre-approval record protection: proposals must go through Branch 1/2
-          || (
-            !(oldM.status in ['proposed', 'awaiting_approval', 'changes_requested', 'rejected', 'finalized'])
-            && (
-              memberHasAnyPerm2(callerData, 'meetings.manage', 'meetings.schedule')
-              || oldM.organizerUid == request.auth.uid
-              || (
-                memberHasPerm(callerData, 'meetings.attendance')
-                && newM.diff(oldM).affectedKeys().hasOnly(['attendanceStatus', 'attendanceCreditPolicy', 'history', 'updatedAt'])
-              )
-              || (
-                memberHasAnyPerm2(callerData, 'meetings.minutes.prepare', 'meetings.minutes.approve')
-                && newM.diff(oldM).affectedKeys().hasOnly(['minutesStatus', 'status', 'history', 'updatedAt'])
-                && newM.status in ['completed', 'minutes_pending', 'minutes_under_review', 'finalized']
-              )
-            )
-          )
-          || (
-            oldM.status == 'finalized'
-            && callerData.role == 'super_admin'
-            && newM.status in ['finalized', 'archived']
-          )
-        );
+    function openMeeting(m) {
+      return m.status != 'archived' && sessionNotArchived(m.get('sessionId', null));
+    }
+    function meetingPolicy() {
+      return exists(/databases/$(database)/documents/config_published/sampriti)
+        ? get(/databases/$(database)/documents/config_published/sampriti).data.get('meetingConfig', {}) : {};
+    }
+    function canSuggest(m, n) {
+      let items = n.agendaItems;
+      let item = items[items.size()-1];
+      return canReadMeetingData(m) && !m.get('agendaPublished',false)
+        && items == m.get('agendaItems',[]).concat([item])
+        && item.approvalState == 'suggested' && item.status == 'pending'
+        && item.suggestedByUid == request.auth.uid && item.title is string
+        && item.title.size() > 0 && item.title.size() <= 300
+        && item.keys().hasOnly(['id','title','description','estimatedMinutes','priority',
+          'supportingLinks','decisionRequired','status','suggestedByUid','suggestedByName','approvalState','sortOrder']);
+    }
+    function lifecycle(from, to) {
+      return (from == 'draft' && to in ['proposed','awaiting_approval','scheduled','cancelled'])
+        || (from == 'approved' && to in ['scheduled','in_progress','cancelled'])
+        || (from == 'scheduled' && to in ['scheduled','in_progress','completed','cancelled'])
+        || (from == 'in_progress' && to in ['completed','minutes_pending','cancelled'])
+        || (from in ['completed','minutes_pending','minutes_under_review'] && to == 'archived')
+        || (from == 'completed' && to == 'minutes_pending')
+        || (from == 'minutes_under_review' && to == 'minutes_pending');
+    }
+    function validMinutesMirror(id, m, n) {
+      let after = getAfter(/databases/$(database)/documents/meeting_minutes/$(id)).data;
+      return m.status in ['completed','minutes_pending','minutes_under_review','finalized']
+        && n.minutesStatus == after.status
+        && (n.status == 'finalized' ? after.status == 'finalized'
+          : n.status == 'minutes_under_review' && after.status in ['draft','under_review','changes_requested']);
+    }
+    function proposalDecision(c, m, n, keys) {
+      return keys.hasOnly(['status','approvedByUid','approvedByName','approvalNote','rejectionReason','history','updatedAt'])
+        && memberHasAnyPerm2(c,'meetings.approve','meetings.manage')
+        && (n.status in ['changes_requested','rejected','cancelled']
+          ? !keys.hasAny(['approvedByUid','approvedByName'])
+          : n.status in ['scheduled','approved'] && n.approvedByUid == request.auth.uid
+            && (m.proposedByUid != request.auth.uid || (c.role == 'super_admin'
+              && meetingPolicy().get('allowProposalSelfApproval',false) == true)));
+    }
+    function validAttendanceChange(c, m, n, keys) {
+      return (keys.hasOnly(['attendanceStatus','history','updatedAt'])
+          && (memberHasAnyPerm2(c,'meetings.manage','meetings.attendance') || m.organizerUid == request.auth.uid)
+          && ((m.attendanceStatus in ['not_opened','closed'] && n.attendanceStatus == 'open')
+            || (m.attendanceStatus == 'open' && n.attendanceStatus == 'closed')
+            || (m.attendanceStatus in ['open','closed'] && n.attendanceStatus == 'finalized')))
+        || (keys.hasOnly(['attendanceCreditPolicy','history','updatedAt'])
+          && memberHasPerm(c,'credits.award') && m.attendanceStatus == 'finalized'
+          && m.attendanceCreditPolicy.enabled && n.attendanceCreditPolicy.releasedByUid == request.auth.uid
+          && n.attendanceCreditPolicy.approvedByUid == request.auth.uid
+          && n.attendanceCreditPolicy.diff(m.attendanceCreditPolicy).affectedKeys().hasOnly([
+            'releasedByUid','releasedAt','approvedByUid','approvedByName','approvedAt']));
+    }
+    function canUpdateMeeting(c, id, m, n) {
+      let keys = n.diff(m).affectedKeys();
+      let organizer = m.organizerUid == request.auth.uid;
+      return c.status == 'active' && m.id == id && openMeeting(m)
+        && !(m.status in ['cancelled','rejected'])
+        && (!keys.hasAny(['history']) || (n.history.size() == m.get('history',[]).size()+1
+          && n.history == m.get('history',[]).concat([n.history[n.history.size()-1]])
+          && n.history[n.history.size()-1].actorUid == request.auth.uid))
+        && (m.status in ['proposed','awaiting_approval','changes_requested']
+          ? (proposalDecision(c,m,n,keys) ||
+            (m.proposedByUid == request.auth.uid && keys.hasOnly(['status','title','purpose','history','updatedAt'])
+             && (n.status == 'cancelled' || (meetingPolicy().get('allowMemberProposals',true)
+                && (n.status == 'awaiting_approval' || (m.status == 'changes_requested' && n.status == 'proposed'))))))
+          : (
+            (keys.hasOnly(['minutesStatus','status','history','updatedAt']) && keys.hasAny(['minutesStatus'])
+              && (!exists(/databases/$(database)/documents/meeting_minutes/$(id)) || getAfter(/databases/$(database)/documents/meeting_minutes/$(id)).data != get(/databases/$(database)/documents/meeting_minutes/$(id)).data)
+              && validMinutesMirror(id,m,n))
+            || (m.status == 'finalized' && n.status == 'archived' && c.role == 'super_admin'
+              && keys.hasOnly(['status','history','updatedAt']))
+            || (m.status != 'finalized' && (
+              ((organizer || memberHasAnyPerm2(c,'meetings.manage','meetings.schedule')) && lifecycle(m.status,n.status)
+                && (m.status != 'draft' || memberHasAnyPerm2(c,'meetings.manage','meetings.schedule'))
+                && (n.status != 'archived' || memberHasAnyPerm2(c,'meetings.manage','meetings.schedule'))
+                && (keys.hasOnly(['status','history','updatedAt'])
+                  || (n.status == 'scheduled' && keys.hasOnly(['status','startAt','endAt','scheduledDateKey',
+                    'venueName','roomId','history','updatedAt']))))
+              || (m.status in ['draft','approved','scheduled','in_progress']
+                && ((organizer || memberHasAnyPerm2(c,'meetings.manage','meetings.schedule'))
+                  ? keys.hasOnly(['agendaItems','agendaPublished','agendaPublishedAt','history','updatedAt'])
+                  : keys.hasOnly(['agendaItems','updatedAt']) && keys.hasAny(['agendaItems']) && canSuggest(m,n)))
+              || (m.status in ['scheduled','in_progress','completed','minutes_pending','minutes_under_review']
+                && keys.hasAny(['attendanceStatus','attendanceCreditPolicy']) && validAttendanceChange(c,m,n,keys))
+            ))
+          ));
+    }
+    function validMeetingMode(m) {
+      return m.minutesApprovalMode in ['secretary_only','super_admin_only','single_approver','joint_secretary_super_admin','sequential']
+        || (m.minutesApprovalMode == 'committee' && m.minutesCommitteeUids is list
+          && m.minutesCommitteeUids.size() in [2,3]
+          && m.minutesCommitteeUids.toSet().size() == m.minutesCommitteeUids.size());
+    }
+    function validMeetingCreation(id, n) {
+      return n.id == id && n.organizerUid == request.auth.uid && n.createdByUid == request.auth.uid
+        && n.proposedByUid == request.auth.uid && openMeeting(n) && validOptionalMeetingUrl(n)
+        && n.attendanceStatus == 'not_opened' && n.minutesStatus == 'not_started' && validMeetingMode(n)
+        && n.history.size() == 1 && n.history[0].actorUid == request.auth.uid
+        && !n.keys().hasAny(['approvalNote','rejectionReason'])
+        && (n.status in ['proposed','awaiting_approval']
+          ? meetingPolicy().get('allowMemberProposals',true) == true
+            && n.minutesApprovalMode == meetingPolicy().get('defaultMinutesApprovalMode','joint_secretary_super_admin')
+            && !n.keys().hasAny(['approvedByUid','approvedByName'])
+            && n.attendanceCreditPolicy.enabled == false && n.visibility != 'executive_only'
+          : hasAnyPerm2('meetings.schedule','meetings.manage')
+            && ((n.status == 'scheduled' && n.approvedByUid == request.auth.uid)
+              || (n.status == 'draft' && !n.keys().hasAny(['approvedByUid','approvedByName']))));
     }
 
     match /meetings/{meetingId} {
       allow read: if canReadMeetingData(resource.data);
-
-      allow create: if isActiveMember()
-        && request.resource.data.id == meetingId
-        && request.resource.data.createdByUid == request.auth.uid
-        && request.resource.data.proposedByUid == request.auth.uid
-        && validOptionalMeetingUrl(request.resource.data)
-        && (!('sessionId' in request.resource.data) || sessionNotArchived(request.resource.data.sessionId))
-        && (
-          (
-            hasAnyPerm2('meetings.schedule', 'meetings.manage')
-            && request.resource.data.status in ['draft', 'approved', 'scheduled', 'proposed', 'awaiting_approval']
-          )
-          || (
-            request.resource.data.status in ['proposed', 'awaiting_approval']
-            && request.resource.data.attendanceCreditPolicy.enabled == false
-            && request.resource.data.visibility != 'executive_only'
-          )
-        );
+      allow create: if isActiveMember() && validMeetingCreation(meetingId,request.resource.data);
 
       allow update: if isSignedIn()
         && memberDocExists(request.auth.uid)
@@ -2889,7 +2976,7 @@ service cloud.firestore {
         && rsvpId == (request.resource.data.meetingId + '__' + request.auth.uid)
         && request.resource.data.response in ['attending', 'tentative', 'unable', 'awaiting']
         && meetingExists(request.resource.data.meetingId)
-        && meetingData(request.resource.data.meetingId).status != 'archived'
+        && openMeeting(meetingData(request.resource.data.meetingId))
         && meetingData(request.resource.data.meetingId).status != 'finalized'
         && canReadMeetingData(meetingData(request.resource.data.meetingId));
 
@@ -2897,8 +2984,8 @@ service cloud.firestore {
     }
 
     match /meeting_qr_challenges/{meetingId} {
-      allow read, create, update: if hasAnyPerm2('meetings.attendance', 'meetings.manage')
-        || (isActiveMember() && meetingExists(meetingId) && meetingData(meetingId).organizerUid == request.auth.uid);
+      allow read, create, update: if isActiveMember() && openMeeting(meetingData(meetingId))
+        && (hasAnyPerm2('meetings.attendance', 'meetings.manage') || meetingData(meetingId).organizerUid == request.auth.uid);
       allow delete: if isSuperAdmin();
     }
 
@@ -2918,7 +3005,7 @@ service cloud.firestore {
         && request.resource.data.id == attId
         && attId == (request.resource.data.meetingId + '__' + request.resource.data.uid)
         && meetingExists(request.resource.data.meetingId)
-        && meetingData(request.resource.data.meetingId).status != 'archived'
+        && openMeeting(meetingData(request.resource.data.meetingId))
         && (
           // Authorized organizer / attendance officer
           (
@@ -2941,9 +3028,10 @@ service cloud.firestore {
               )
             )
           )
-          // Member self check-in (QR challenge verified server-side via get() + request.time, OR organizer-verified pending)
+          // Self check-in is create-only, even with a fresh challenge.
           || (
-            request.resource.data.uid == request.auth.uid
+            resource == null && canReadMeetingData(meetingData(request.resource.data.meetingId))
+            && request.resource.data.uid == request.auth.uid
             && meetingData(request.resource.data.meetingId).attendanceStatus == 'open'
             && request.resource.data.status == 'pending_verification'
             && request.resource.data.verificationStatus == 'pending_verification'
@@ -2965,73 +3053,122 @@ service cloud.firestore {
           )
         );
 
-      allow delete: if isSuperAdmin() && meetingData(resource.data.meetingId).status != 'archived';
+      allow delete: if isSuperAdmin() && openMeeting(meetingData(resource.data.meetingId));
     }
 
-    function canCreateMeetingMinutes(callerData, meetingId, newMin) {
-      let mData = meetingData(meetingId);
-      return callerData.status == 'active'
-        && newMin.id == meetingId
-        && newMin.meetingId == meetingId
-        && meetingExists(meetingId)
-        && mData.status != 'archived'
-        && (
-          (
-            (memberHasAnyPerm2(callerData, 'meetings.minutes.prepare', 'meetings.manage') || mData.organizerUid == request.auth.uid)
-            && newMin.status in ['draft', 'under_review']
-          )
-          || memberHasAnyPerm2(callerData, 'meetings.minutes.approve', 'meetings.manage')
-        );
+    // A submitted revision starts with canonical pending slots. Each subsequent write
+    // changes precisely one slot, preserving the reviewed body and the other votes.
+    function pendingSlot(s, role, id, uid) {
+      return s.status == 'pending' && s.requiredRole == role && s.slotId == id
+        && s.get('assignedUid',null) == uid && s.label is string
+        && s.keys().hasOnly(['label','slotId','requiredRole','status','assignedUid']);
     }
-
-    function canUpdateMeetingMinutes(callerData, meetingId, oldMin, newMin) {
-      let mData = meetingData(meetingId);
-      return callerData.status == 'active'
-        && newMin.id == meetingId
-        && newMin.meetingId == meetingId
-        && meetingExists(meetingId)
-        && mData.status != 'archived'
-        && (
-          (
-            (memberHasAnyPerm2(callerData, 'meetings.minutes.prepare', 'meetings.manage') || mData.organizerUid == request.auth.uid)
-            && oldMin.status != 'finalized'
-            && newMin.status in ['draft', 'under_review']
-          )
-          || (
-            memberHasAnyPerm2(callerData, 'meetings.minutes.approve', 'meetings.manage')
-            && (
-              oldMin.status != 'finalized'
-              || (
-                newMin.currentVersion == oldMin.currentVersion + 1
-                && ('amendmentReason' in newMin)
-                && newMin.amendmentReason is string
-                && newMin.amendmentReason.size() >= 5
-              )
-            )
-          )
-        );
+    function validSlate(m, a) {
+      let mode = m.minutesApprovalMode;
+      let committee = m.get('minutesCommitteeUids', []);
+      return mode == 'committee'
+        ? committee.size() in [2,3] && committee.toSet().size() == committee.size()
+          && a.size() == committee.size()
+          && pendingSlot(a[0],'any_approver','slot_comm_1',committee[0])
+          && pendingSlot(a[1],'any_approver','slot_comm_2',committee[1])
+          && (a.size() == 2 || pendingSlot(a[2],'any_approver','slot_comm_3',committee[2]))
+        : (mode in ['joint_secretary_super_admin','sequential']
+          ? a.size() == 2 && pendingSlot(a[0],'secretary','slot_sec',null)
+            && pendingSlot(a[1],'super_admin','slot_sa',null)
+          : a.size() == 1 && (
+            (mode == 'secretary_only' && pendingSlot(a[0],'secretary','slot_sec',null))
+            || (mode == 'super_admin_only' && pendingSlot(a[0],'super_admin','slot_sa',null))
+            || (mode == 'single_approver' && pendingSlot(a[0],'any_approver','slot_single',null))));
     }
-
+    function validDraft(m, n) {
+      return n.status in ['draft','under_review'] && n.publishedToAudience == false
+        && n.get('publishedAt',null) == null && n.workflowMode == m.minutesApprovalMode
+        && n.summary is string && n.discussionNotes is string && n.decisionsTaken is string
+        && n.deferredMatters is string && n.preparedByUid is string
+        && validSlate(m,n.approvalSlots);
+    }
+    function versionKey(n) {
+      return n.meetingId + '_v' + string(n.currentVersion);
+    }
+    function otherVote(a,i,j) {
+      return j == i || j >= a.size() || a[j].get('actorUid','') != request.auth.uid;
+    }
+    function signedSlot(m,c,old,n,i) {
+      let a = old.approvalSlots;
+      let b = n.approvalSlots;
+      let s = b[i];
+      let done = b[0].status == 'approved' && (b.size()<2 || b[1].status == 'approved')
+        && (b.size()<3 || b[2].status == 'approved');
+      return a[i].status == 'pending'
+        && s.diff(a[i]).affectedKeys().hasOnly(['actorUid','actorName','actedAt','status','note'])
+        && s.actorUid == request.auth.uid && s.actorName is string && s.actedAt is string
+        && (s.requiredRole == 'any_approver' || s.requiredRole == c.role)
+        && (m.minutesApprovalMode != 'committee' || m.minutesCommitteeUids[i] == request.auth.uid)
+        && (m.minutesApprovalMode != 'sequential' || i == 0 || a[i-1].status == 'approved')
+        && otherVote(a,i,0) && otherVote(a,i,1) && otherVote(a,i,2)
+        && (s.status == 'approved' ? n.status == (done ? 'finalized' : 'under_review')
+          : (s.status == 'revision_requested' && n.status == 'changes_requested')
+            || (s.status == 'rejected' && n.status == 'draft'))
+        && (done
+          ? !exists(/databases/$(database)/documents/meeting_minutes_versions/$(versionKey(n)))
+            && existsAfter(/databases/$(database)/documents/meeting_minutes_versions/$(versionKey(n)))
+            && getAfter(/databases/$(database)/documents/meetings/$(n.meetingId)).data.status == 'finalized'
+          : n.publishedToAudience == false && n.get('publishedAt',null) == null);
+    }
+    function validDecision(m,c,old,n) {
+      let a = old.approvalSlots;
+      let b = n.approvalSlots;
+      let i = a[0] != b[0] ? 0 : (a.size()>1 && a[1] != b[1] ? 1 : 2);
+      return old.status == 'under_review' && old.workflowMode == m.minutesApprovalMode
+        && n.diff(old).affectedKeys().hasOnly(['approvalSlots','status','updatedAt','publishedAt','publishedToAudience','revisionToken'])
+        && a.size() == b.size() && a.size() in [1,2,3] && i < a.size()
+        && (i == 1 || a.size()<2 || a[1] == b[1])
+        && (i == 2 || a.size()<3 || a[2] == b[2])
+        && signedSlot(m,c,old,n,i);
+    }
+    function minutesWrite(id, c, m, n, old) {
+      return c.status == 'active' && n.id == id && n.meetingId == id && openMeeting(m)
+        && canReadMeetingData(m)
+        && n.currentVersion is int && n.revisionToken is int
+        && n.revisionToken == (old == null ? 1 : old.revisionToken+1)
+        && (old == null
+          ? (m.organizerUid == request.auth.uid || memberHasAnyPerm2(c,'meetings.minutes.prepare','meetings.manage')) && m.status != 'finalized' && n.currentVersion == 1 && n.preparedByUid == request.auth.uid
+            && !n.keys().hasAny(['amendmentReason','supersedesVersion']) && validDraft(m,n)
+          : (old.status == 'finalized'
+            ? memberHasAnyPerm2(c,'meetings.minutes.approve','meetings.manage') && n.currentVersion == old.currentVersion+1 && n.supersedesVersion == old.currentVersion
+              && exists(/databases/$(database)/documents/meeting_minutes_versions/$(versionKey(old)))
+              && n.amendmentReason is string && n.amendmentReason.size() >= 5
+              && n.preparedByUid == request.auth.uid && n.status == 'under_review' && validDraft(m,n)
+            : n.currentVersion == old.currentVersion && (
+              (old.status in ['draft','changes_requested'] && (m.organizerUid == request.auth.uid || memberHasAnyPerm2(c,'meetings.minutes.prepare','meetings.manage')) && n.preparedByUid == old.preparedByUid
+                && n.get('amendmentReason',null) == old.get('amendmentReason',null)
+                && n.get('supersedesVersion',null) == old.get('supersedesVersion',null) && validDraft(m,n))
+              || (memberHasAnyPerm2(c,'meetings.minutes.approve','meetings.manage') && validDecision(m,c,old,n)))));
+    }
+    function canReadMinutes(id, n) {
+      let m = meetingData(id);
+      return canReadMeetingData(m) && ((n.status == 'finalized' && n.publishedToAudience == true)
+        || m.organizerUid == request.auth.uid || hasPermission('meetings.manage')
+        || hasAnyPerm2('meetings.minutes.prepare','meetings.minutes.approve'));
+    }
     match /meeting_minutes/{meetingId} {
-      allow read: if meetingExists(meetingId) && canReadMeetingData(meetingData(meetingId));
-
-      allow create: if isSignedIn()
-        && memberDocExists(request.auth.uid)
-        && canCreateMeetingMinutes(memberDocData(request.auth.uid), meetingId, request.resource.data);
-
-      allow update: if isSignedIn()
-        && memberDocExists(request.auth.uid)
-        && canUpdateMeetingMinutes(memberDocData(request.auth.uid), meetingId, resource.data, request.resource.data);
-
+      allow read: if canReadMinutes(meetingId, resource.data);
+      allow create, update: if isActiveMember() && minutesWrite(meetingId,memberDocData(request.auth.uid),
+        meetingData(meetingId),request.resource.data,resource == null ? null : resource.data);
       allow delete: if false;
     }
-
+    function validSnapshot(k, v) {
+      let n = getAfter(/databases/$(database)/documents/meeting_minutes/$(v.meetingId)).data;
+      return n.status == 'finalized' && k == versionKey(n) && v.id == k && v.versionNumber == n.currentVersion
+        && get(/databases/$(database)/documents/meeting_minutes/$(v.meetingId)).data.status == 'under_review'
+        && v.diff(n).affectedKeys().hasOnly(['id','versionNumber','createdAt','updatedAt','publishedAt',
+            'currentVersion','revisionToken','workflowMode','supersedesVersion'])
+        && !v.keys().hasAny(['updatedAt','publishedAt','currentVersion','revisionToken','workflowMode','supersedesVersion']);
+    }
     match /meeting_minutes_versions/{verId} {
-      allow read: if ('meetingId' in resource.data) && meetingExists(resource.data.meetingId) && canReadMeetingData(meetingData(resource.data.meetingId));
-      allow create: if hasAnyPerm2('meetings.minutes.approve', 'meetings.manage')
-        && request.resource.data.id == verId
-        && ('meetingId' in request.resource.data)
-        && meetingExists(request.resource.data.meetingId);
+      allow read: if canReadMinutes(resource.data.meetingId,resource.data);
+      // The only path from under_review to finalized in this batch is an authenticated signedSlot.
+      allow create: if isActiveMember() && validSnapshot(verId,request.resource.data);
       allow update, delete: if false;
     }
 
@@ -3054,14 +3191,14 @@ service cloud.firestore {
       allow create, update: if isActiveMember()
         && request.resource.data.id == resId
         && meetingExists(request.resource.data.meetingId)
-        && meetingData(request.resource.data.meetingId).status != 'archived'
+        && openMeeting(meetingData(request.resource.data.meetingId))
         && (
           hasAnyPerm2('meetings.manage', 'meetings.minutes.prepare')
           || hasPermission('meetings.minutes.approve')
           || meetingData(request.resource.data.meetingId).organizerUid == request.auth.uid
         );
 
-      allow delete: if isSuperAdmin() && meetingData(resource.data.meetingId).status != 'archived';
+      allow delete: if isSuperAdmin() && openMeeting(meetingData(resource.data.meetingId));
     }
 
     match /meeting_action_items/{actionId} {
@@ -3080,24 +3217,32 @@ service cloud.firestore {
 
       allow create, update: if isActiveMember()
         && request.resource.data.id == actionId
+        && (resource == null || (resource.data.meetingId == request.resource.data.meetingId
+          && (resource.data.get('linkedTaskId',null) == null ||
+            request.resource.data.linkedTaskId == resource.data.linkedTaskId)))
+        && (request.resource.data.get('linkedTaskId',null) == null ||
+          (request.resource.data.linkedTaskId == 'task_mtg_' + actionId &&
+           existsAfter(/databases/$(database)/documents/tasks/$(request.resource.data.linkedTaskId))))
         && meetingExists(request.resource.data.meetingId)
-        && meetingData(request.resource.data.meetingId).status != 'archived'
+        && openMeeting(meetingData(request.resource.data.meetingId))
         && (
           hasAnyPerm2('meetings.manage', 'meetings.minutes.prepare')
           || hasPermission('tasks.manage')
           || meetingData(request.resource.data.meetingId).organizerUid == request.auth.uid
         );
 
-      allow delete: if isSuperAdmin() && meetingData(resource.data.meetingId).status != 'archived';
+      allow delete: if isSuperAdmin() && openMeeting(meetingData(resource.data.meetingId));
     }
 
     match /room_bookings/{bookingId} {
       allow read: if isActiveMember();
       allow create: if isActiveMember()
         && request.resource.data.id == bookingId
+        && bookingId == request.resource.data.roomId + '__' + request.resource.data.slotKey
+        && openMeeting(getAfter(/databases/$(database)/documents/meetings/$(request.resource.data.meetingId)).data)
         && request.resource.data.status in ['requested', 'confirmed']
         && (
-          hasAnyPerm2('meetings.rooms.manage', 'meetings.schedule')
+          hasAnyPerm2('meetings.rooms.manage', 'meetings.schedule') || hasPermission('meetings.approve')
           || hasPermission('meetings.manage')
           || (
             request.resource.data.requestedByUid == request.auth.uid
@@ -3105,13 +3250,18 @@ service cloud.firestore {
           )
         );
       allow update: if isActiveMember()
+        && (resource.data.status != 'confirmed' || resource.data.meetingId == request.resource.data.meetingId)
+        && bookingId == request.resource.data.roomId + '__' + request.resource.data.slotKey
+        && openMeeting(getAfter(/databases/$(database)/documents/meetings/$(request.resource.data.meetingId)).data)
         && request.resource.data.id == bookingId
         && (
           hasAnyPerm2('meetings.rooms.manage', 'meetings.manage')
-          || hasPermission('meetings.schedule')
+          || hasAnyPerm2('meetings.schedule','meetings.approve')
           || (
             resource.data.requestedByUid == request.auth.uid
+            && request.resource.data.diff(resource.data).affectedKeys().hasOnly(['status','updatedAt'])
             && request.resource.data.status == 'cancelled'
+            && getAfter(/databases/$(database)/documents/meetings/$(resource.data.meetingId)).data.status in ['cancelled','rejected']
           )
         );
       allow delete: if isSuperAdmin();
@@ -3126,7 +3276,8 @@ service cloud.firestore {
           && resource.data.responsibleOfficerUid == request.auth.uid
         );
       allow create, update: if isActiveMember()
-        && request.resource.data.id == regId
+        && request.resource.data.id == regId && request.resource.data.meetingId == regId
+        && openMeeting(meetingData(regId))
         && (
           hasAnyPerm2('meetings.rooms.manage', 'meetings.manage')
           || (
@@ -3135,7 +3286,7 @@ service cloud.firestore {
             && meetingData(request.resource.data.meetingId).organizerUid == request.auth.uid
           )
         );
-      allow delete: if isSuperAdmin();
+      allow delete: if isSuperAdmin() && openMeeting(meetingData(regId));
     }
   }
 }

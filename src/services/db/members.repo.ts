@@ -28,7 +28,6 @@ function mapMemberDoc(id: string, data: Record<string, unknown>): MemberProfile 
       : null,
     designation: String(data.designation || 'Member'),
     batchOrDepartment: data.batchOrDepartment ? String(data.batchOrDepartment) : undefined,
-    phone: data.phone ? String(data.phone) : undefined,
     bio: data.bio ? String(data.bio) : undefined,
     avatarUrl: data.avatarUrl ? String(data.avatarUrl) : undefined,
     avatarStoragePath: data.avatarStoragePath ? String(data.avatarStoragePath) : undefined,
@@ -87,7 +86,7 @@ function mapMemberDoc(id: string, data: Record<string, unknown>): MemberProfile 
           )
         : undefined,
     joinedAt: toIsoString(data.joinedAt, new Date().toISOString()),
-    status: (data.status as MemberProfile['status']) || 'active',
+    status: data.status === 'active' && ['member', 'secretary', 'super_admin'].includes(String(data.role)) ? 'active' : 'suspended',
     stats: {
       totalCredits: Number(stats.totalCredits || 0),
       completedTasks: Number(stats.completedTasks || 0),

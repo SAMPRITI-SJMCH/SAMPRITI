@@ -107,6 +107,7 @@ export const AuthProvider: React.FC<{ children: React.ReactNode }> = ({ children
   const [profile, setProfile] = useState<MemberProfile | null>(null);
   const [pendingVerifiedRole, setPendingVerifiedRole] = useState<UserRole | null>(null);
   const [authError, setAuthError] = useState<string | null>(null);
+  const generation = useRef(0);
   const syncingUidRef = useRef<string | null>(null);
 
   const setIdentityIfChanged = useCallback((next: AuthenticatedIdentity | null) => {
@@ -125,9 +126,11 @@ export const AuthProvider: React.FC<{ children: React.ReactNode }> = ({ children
   }, []);
 
   const runProfileSync = useCallback(async (uid: string, displayName?: string | null) => {
+    const ticket = generation.current;
     // Force-refresh Firebase Auth user & ID token claims before syncSelfMemberProfile so
     // Firestore Rules (`request.auth.token.email_verified`) observe up-to-date Google/verification claims.
     const preRefreshed = await firebaseAuthAdapter.refreshIdentity().catch(() => null);
+    if (ticket !== generation.current || preRefreshed?.uid !== uid) return;
     if (preRefreshed) {
       setIdentityIfChanged(preRefreshed);
     }
@@ -136,8 +139,10 @@ export const AuthProvider: React.FC<{ children: React.ReactNode }> = ({ children
       backendApi.syncSelfMemberProfile(displayName ? { name: displayName } : {}),
       'Cloud Function syncSelfMemberProfile',
     );
+    if (ticket !== generation.current) return;
     setPendingVerifiedRole(res.pendingVerifiedRole || null);
     const refreshed = await firebaseAuthAdapter.refreshIdentity().catch(() => null);
+    if (ticket !== generation.current || refreshed?.uid !== uid) return;
     if (refreshed) {
       setIdentityIfChanged(refreshed);
     }
@@ -150,6 +155,7 @@ export const AuthProvider: React.FC<{ children: React.ReactNode }> = ({ children
       getMemberByUid(uid),
       'Firestore member profile read',
     );
+    if (ticket !== generation.current) return;
     if (memberDoc) {
       setProfile(memberDoc);
       setGateState(memberDoc.status === 'suspended' ? 'suspended' : 'authenticated');
@@ -175,6 +181,9 @@ export const AuthProvider: React.FC<{ children: React.ReactNode }> = ({ children
     };
 
     const unsubAuth = firebaseAuthAdapter.subscribe(async (nextIdentity) => {
+      const ticket = ++generation.current;
+      setProfile(null);
+      setPendingVerifiedRole(null);
       if (unsubProfile) {
         unsubProfile();
         unsubProfile = null;
@@ -210,6 +219,7 @@ export const AuthProvider: React.FC<{ children: React.ReactNode }> = ({ children
           getMemberByUid(nextIdentity.uid),
           'Firestore member lookup',
         );
+        if (ticket !== generation.current) return;
         clearLoadTimer();
         if (!initialDoc) {
           if (syncingUidRef.current !== nextIdentity.uid) {
@@ -228,6 +238,7 @@ export const AuthProvider: React.FC<{ children: React.ReactNode }> = ({ children
       } catch (err) {
         clearLoadTimer();
         const diag = await diagnoseFirestoreConnectivity(nextIdentity.uid);
+        if (ticket !== generation.current) return;
         setAuthError(
           diag ||
             (err instanceof Error
@@ -238,11 +249,17 @@ export const AuthProvider: React.FC<{ children: React.ReactNode }> = ({ children
         return;
       }
 
+      if (ticket !== generation.current) return;
       unsubProfile = subscribeMemberByUid(
         nextIdentity.uid,
         async (memberDoc) => {
+          if (ticket !== generation.current) return;
           clearLoadTimer();
-          if (!memberDoc) return;
+          if (!memberDoc) {
+            setProfile(null);
+            setGateState('pending_approval');
+            return;
+          }
 
           setProfile(memberDoc);
           setGateState(memberDoc.status === 'suspended' ? 'suspended' : 'authenticated');
@@ -253,7 +270,9 @@ export const AuthProvider: React.FC<{ children: React.ReactNode }> = ({ children
           }
         },
         (err) => {
+          if (ticket !== generation.current) return;
           clearLoadTimer();
+          setProfile(null);
           setAuthError(err.message);
           setGateState('error');
         },
@@ -262,6 +281,7 @@ export const AuthProvider: React.FC<{ children: React.ReactNode }> = ({ children
 
     return () => {
       clearLoadTimer();
+      generation.current++;
       unsubAuth();
       if (unsubProfile) unsubProfile();
     };
@@ -294,10 +314,12 @@ export const AuthProvider: React.FC<{ children: React.ReactNode }> = ({ children
   }, []);
 
   const refreshSession = useCallback(async () => {
+    const ticket = generation.current;
     setAuthError(null);
     setGateState('loading');
     try {
       const refreshed = await firebaseAuthAdapter.refreshIdentity();
+      if (ticket !== generation.current) return;
       if (!refreshed) {
         setGateState('unauthenticated');
         return;
@@ -309,12 +331,14 @@ export const AuthProvider: React.FC<{ children: React.ReactNode }> = ({ children
         ? await firebaseAuthAdapter.refreshIdentity().catch(() => null)
         : null;
       const diag = refreshed ? await diagnoseFirestoreConnectivity(refreshed.uid) : null;
+      if (ticket !== generation.current) return;
       setAuthError(diag || (err instanceof Error ? err.message : 'Unable to refresh session.'));
       setGateState('error');
     }
   }, [runProfileSync]);
 
   const signOut = useCallback(async () => {
+    generation.current++;
     syncingUidRef.current = null;
     await firebaseAuthAdapter.signOut();
     setIdentity(null);
@@ -329,7 +353,8 @@ export const AuthProvider: React.FC<{ children: React.ReactNode }> = ({ children
   }, []);
 
   const effectiveRole: UserRole =
-    identity?.claimRole || profile?.role || 'member';
+    gateState === 'authenticated' && profile?.status === 'active' && profile.uid === identity?.uid
+      ? profile.role : 'member';
 
   return (
     <AuthContext.Provider

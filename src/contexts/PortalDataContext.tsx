@@ -389,10 +389,10 @@ export const PortalDataProvider: React.FC<{ children: React.ReactNode }> = ({ ch
   const myPermissions = useMemo(
     () =>
       resolveEffectivePermissions(
-        profile || (effectiveRole ? { role: effectiveRole, status: 'active', customRoleId: null } : null),
+        gateState === 'authenticated' && profile?.uid === identityUid ? profile : null,
         roleDefinitions,
       ),
-    [profile, effectiveRole, roleDefinitions],
+    [profile, gateState, identityUid, roleDefinitions],
   );
 
   const hasPermission = useMemo(

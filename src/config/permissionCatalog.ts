@@ -129,7 +129,7 @@ export const PERMISSION_CATALOG: PermissionCatalogEntry[] = [
     description: 'Approve, request changes, reschedule, or reject member meeting proposals.',
     category: 'Events, Tasks & Credits',
     implemented: true,
-    rulesEnforced: 'firestore.rules (meetings proposal transitions, no self-approval)',
+    rulesEnforced: 'firestore.rules (proposal transitions; explicit custodian-tier exception only)',
   },
   {
     key: 'meetings.manage',
@@ -177,7 +177,7 @@ export const PERMISSION_CATALOG: PermissionCatalogEntry[] = [
     description: 'Generate PDFs, A4 printouts, and CSV exports of minutes, attendance sheets, and registers.',
     category: 'Events, Tasks & Credits',
     implemented: true,
-    rulesEnforced: 'firestore.rules (scoped meeting reads)',
+    rulesEnforced: 'Application export controls; Firestore restricts source records',
   },
   {
     key: 'config.edit_draft',
