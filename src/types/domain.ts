@@ -90,6 +90,7 @@ export interface MemberWorkspacePreferences {
 export interface MemberProfile {
   uid: string;
   name: string;
+  preferredName?: string;
   email: string;
   role: UserRole;
   customRoleId?: string | null;

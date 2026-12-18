@@ -1,4 +1,5 @@
 import React, { createContext, useContext, useEffect, useState, useCallback, useRef } from 'react';
+import { APP_CONFIG } from '@/config/app.config';
 import {
   FIREBASE_DATABASE_ID,
   getFirebaseWebConfig,
@@ -108,12 +109,27 @@ export const AuthProvider: React.FC<{ children: React.ReactNode }> = ({ children
   const [authError, setAuthError] = useState<string | null>(null);
   const syncingUidRef = useRef<string | null>(null);
 
+  const setIdentityIfChanged = useCallback((next: AuthenticatedIdentity | null) => {
+    setIdentity((prev) => {
+      if (
+        prev?.uid === next?.uid &&
+        prev?.email === next?.email &&
+        prev?.emailVerified === next?.emailVerified &&
+        prev?.claimRole === next?.claimRole &&
+        prev?.displayName === next?.displayName
+      ) {
+        return prev;
+      }
+      return next;
+    });
+  }, []);
+
   const runProfileSync = useCallback(async (uid: string, displayName?: string | null) => {
     // Force-refresh Firebase Auth user & ID token claims before syncSelfMemberProfile so
     // Firestore Rules (`request.auth.token.email_verified`) observe up-to-date Google/verification claims.
     const preRefreshed = await firebaseAuthAdapter.refreshIdentity().catch(() => null);
     if (preRefreshed) {
-      setIdentity(preRefreshed);
+      setIdentityIfChanged(preRefreshed);
     }
 
     const res = await withTimeout(
@@ -123,7 +139,7 @@ export const AuthProvider: React.FC<{ children: React.ReactNode }> = ({ children
     setPendingVerifiedRole(res.pendingVerifiedRole || null);
     const refreshed = await firebaseAuthAdapter.refreshIdentity().catch(() => null);
     if (refreshed) {
-      setIdentity(refreshed);
+      setIdentityIfChanged(refreshed);
     }
     if (res.enrollmentRequired) {
       setProfile(null);
@@ -140,7 +156,7 @@ export const AuthProvider: React.FC<{ children: React.ReactNode }> = ({ children
     } else {
       throw new Error('Member profile was not found in Firestore after syncSelfMemberProfile.');
     }
-  }, []);
+  }, [setIdentityIfChanged]);
 
   useEffect(() => {
     if (!configured) {
@@ -306,6 +322,10 @@ export const AuthProvider: React.FC<{ children: React.ReactNode }> = ({ children
     setPendingVerifiedRole(null);
     setAuthError(null);
     setGateState('unauthenticated');
+    if (typeof window !== 'undefined') {
+      const base = APP_CONFIG.basePath === '/' ? '' : APP_CONFIG.basePath.replace(/\/$/, '');
+      window.location.replace(`${base}/login`);
+    }
   }, []);
 
   const effectiveRole: UserRole =

@@ -89,6 +89,8 @@ async function ensureDesignatedGoogleSuperAdmin(email) {
     const byUid = await auth.getUser(uid);
     if (byUid.email?.toLowerCase() !== email) {
       await auth.deleteUser(uid);
+    } else {
+      return await auth.updateUser(uid, { email, displayName, emailVerified: true });
     }
   } catch {
     // UID does not exist yet in Auth Emulator
@@ -2404,7 +2406,7 @@ async function run() {
       approved: 'Press Ready',
       rejected: 'Returned',
     },
-  );
+  ).definition;
 
   // Parallel Task 1 (Completed + Credited -> unlocks Editorial Proofreading)
   await db.collection('tasks').doc('task_winter_collect').set({

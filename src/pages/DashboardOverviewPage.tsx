@@ -53,8 +53,10 @@ import {
   buildMyDayFeed,
   computePersonalWorkspaceStats,
   deriveMemberProjectResponsibility,
+  getPendingReviewSubmissionsForCaller,
   hasAnyReviewResponsibility,
   isProjectActiveForDashboard,
+  resolvePreferredDisplayName,
   type MyDayCategory,
 } from '@/utils/workspaceHelpers';
 import { DEFAULT_DASHBOARD_PREFERENCES } from '@/config/defaultPortalConfig';
@@ -88,6 +90,7 @@ export const DashboardOverviewPage: React.FC = () => {
     members,
     scopedEvents: events,
     scopedTasks: tasks,
+    tasksLoading,
     scopedProjects: projects,
     submissions,
     scopedCreditTransactions: creditTransactions,
@@ -281,8 +284,17 @@ export const DashboardOverviewPage: React.FC = () => {
     [myDayItems],
   );
   const pendingReviewActionCount = useMemo(
-    () => myDayItems.filter((i) => i.category === 'pending_review').length,
-    [myDayItems],
+    () =>
+      hasReviewAccess
+        ? getPendingReviewSubmissionsForCaller({
+            submissions,
+            tasks,
+            uid,
+            effectiveRole,
+            hasGlobalReviewPerm,
+          }).filter((s) => tasks.some((t) => t.id === s.taskId) || !s.projectId).length
+        : 0,
+    [hasReviewAccess, submissions, tasks, uid, effectiveRole, hasGlobalReviewPerm],
   );
 
   // Society Overview metrics preserved cleanly
@@ -409,7 +421,7 @@ export const DashboardOverviewPage: React.FC = () => {
 
   const greeting = getTimeAppropriateGreeting(timeZone);
   const todayFormatted = formatDateInTimezone(Date.now(), timeZone);
-  const firstNameOrDisplay = profile?.name || 'Member';
+  const firstNameOrDisplay = resolvePreferredDisplayName(profile);
   const sessionLabel = selectedSession?.label || activeSession?.label || config.session.academicCycle;
 
   const toneBadgeClass = (tone: 'emerald' | 'amber' | 'rose' | 'indigo' | 'navy' | 'slate') => {
@@ -460,8 +472,8 @@ export const DashboardOverviewPage: React.FC = () => {
     switch (sectionKey) {
       case 'welcome':
         return (
-          <section key="welcome" className="portal-card-warm p-6 sm:p-8 flex flex-col lg:flex-row lg:items-center lg:justify-between gap-6">
-            <div className="space-y-2">
+          <section key="welcome" className="portal-card-warm p-4 sm:p-5 flex flex-col lg:flex-row lg:items-center lg:justify-between gap-4">
+            <div className="space-y-1.5">
               <div className="flex flex-wrap items-center gap-2 text-xs">
                 <RoleBadge role={effectiveRole} />
                 <span className="rounded-full border border-beige-300 bg-white/80 px-2.5 py-0.5 font-semibold text-navy-900">
@@ -471,22 +483,28 @@ export const DashboardOverviewPage: React.FC = () => {
                   {sessionLabel} • {todayFormatted}
                 </span>
               </div>
-              <h1 className="scroll-mt-28 font-serif text-3xl sm:text-4xl font-bold text-navy-900 flex items-center gap-2.5">
-                <SunMedium className="h-7 w-7 text-amber-600 shrink-0 hidden sm:inline-block" />
+              <h1 className="scroll-mt-28 font-serif text-2xl sm:text-3xl font-bold text-navy-900 flex items-center gap-2">
+                {greeting === 'Welcome back' ? (
+                  <Sparkles className="h-6 w-6 text-navy-700 shrink-0 hidden sm:inline-block" />
+                ) : (
+                  <SunMedium className="h-6 w-6 text-amber-600 shrink-0 hidden sm:inline-block" />
+                )}
                 <span>
                   {greeting}, {firstNameOrDisplay}!
                 </span>
               </h1>
               <p className="text-sm text-navy-900/90 max-w-2xl leading-relaxed">
-                {tasksAttentionCount > 0 || pendingReviewActionCount > 0
-                  ? `You have ${tasksAttentionCount} ${tasksAttentionCount === 1 ? 'task' : 'tasks'} requiring attention${
-                      hasReviewAccess
-                        ? ` and ${pendingReviewActionCount} ${
-                            pendingReviewActionCount === 1 ? 'submission' : 'submissions'
-                          } awaiting review.`
-                        : '.'
-                    }`
-                  : 'All assigned tasks and reviews are currently up to date.'}
+                {tasksLoading
+                  ? 'Loading your current assignments and review queue...'
+                  : tasksAttentionCount > 0 || pendingReviewActionCount > 0
+                    ? `You have ${tasksAttentionCount} ${tasksAttentionCount === 1 ? 'task' : 'tasks'} requiring attention${
+                        hasReviewAccess
+                          ? ` and ${pendingReviewActionCount} ${
+                              pendingReviewActionCount === 1 ? 'submission' : 'submissions'
+                            } awaiting review.`
+                          : '.'
+                      }`
+                    : 'All assigned tasks and reviews are currently up to date.'}
                 {dashPrefs.welcomeMessage ? ` ${dashPrefs.welcomeMessage}` : ''}
               </p>
             </div>
@@ -538,7 +556,7 @@ export const DashboardOverviewPage: React.FC = () => {
                 <p className="mt-1 text-[11px] text-slate-600">Verified approved</p>
               </Link>
 
-              <Link to="/my-work?view=revision" className="portal-card p-4 hover:shadow-elevated transition block">
+              <Link to="/my-work?view=revision_requested" className="portal-card p-4 hover:shadow-elevated transition block">
                 <p className="text-[11px] font-bold uppercase tracking-wider text-slate-500">
                   Pending Revisions
                 </p>
@@ -985,7 +1003,6 @@ export const DashboardOverviewPage: React.FC = () => {
               Society Overview &amp; Analytics
             </button>
           </div>
-          <span className="text-xs text-slate-500">Operational Timezone: {timeZone}</span>
         </div>
       )}
 

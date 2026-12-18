@@ -23,7 +23,11 @@ import { useAuth } from '@/contexts/AuthContext';
 import { useConfiguration } from '@/contexts/ConfigurationContext';
 import { usePortalData } from '@/contexts/PortalDataContext';
 import { MemberAvatar, RoleBadge } from '@/components/ui/Badges';
-import { canCallerReviewSubmission, hasAnyReviewResponsibility } from '@/utils/workspaceHelpers';
+import {
+  getPendingReviewSubmissionsForCaller,
+  hasAnyReviewResponsibility,
+  resolvePreferredDisplayName,
+} from '@/utils/workspaceHelpers';
 import type { PortalModuleKey, UserRole } from '@/types/domain';
 
 const MODULE_ICONS: Record<PortalModuleKey, React.ReactNode> = {
@@ -70,6 +74,7 @@ export const PortalShell: React.FC<{ children: React.ReactNode }> = ({ children 
     isViewingHistoricalSession,
     hasPermission,
     tasks,
+    scopedTasks,
     submissions,
   } = usePortalData();
   const { config, isPreviewingDraft, setPreviewMode } = useConfiguration();
@@ -81,15 +86,13 @@ export const PortalShell: React.FC<{ children: React.ReactNode }> = ({ children 
   const hasGlobalReviewPerm = hasPermission('submissions.review');
   const hasReviewAccess = hasAnyReviewResponsibility(tasks, uid, effectiveRole, hasGlobalReviewPerm);
   const pendingReviewBadge = hasReviewAccess
-    ? submissions.filter((s) =>
-        canCallerReviewSubmission(
-          s,
-          tasks.find((t) => t.id === s.taskId),
-          uid,
-          effectiveRole,
-          hasGlobalReviewPerm,
-        ),
-      ).length
+    ? getPendingReviewSubmissionsForCaller({
+      submissions,
+      tasks: scopedTasks,
+      uid,
+      effectiveRole,
+      hasGlobalReviewPerm,
+    }).filter((s) => scopedTasks.some((t) => t.id === s.taskId) || !s.projectId).length
     : 0;
 
   useEffect(() => {
@@ -199,12 +202,12 @@ export const PortalShell: React.FC<{ children: React.ReactNode }> = ({ children 
               }`
             }
           >
-            <span className="flex items-center gap-3">
-              {item.icon}
-              <span>{item.label}</span>
+            <span className="flex items-center gap-3 min-w-0">
+              <span className="shrink-0">{item.icon}</span>
+              <span className="truncate">{item.label}</span>
             </span>
             {item.badge !== undefined && item.badge > 0 && (
-              <span className="rounded-full bg-rose-500 px-2 py-0.5 text-[11px] font-bold text-white">
+              <span className="ml-2 shrink-0 min-w-[1.5rem] text-center whitespace-nowrap rounded-full bg-rose-500 px-2 py-0.5 text-[11px] font-bold text-white">
                 {item.badge > 99 ? '99+' : item.badge}
               </span>
             )}
@@ -216,12 +219,14 @@ export const PortalShell: React.FC<{ children: React.ReactNode }> = ({ children 
       <div className="border-t border-white/15 bg-navy-950/35 p-4">
         <div className="flex items-center gap-3">
           <MemberAvatar
-            name={profile?.name || 'Member'}
+            name={resolvePreferredDisplayName(profile)}
             avatarUrl={profile?.avatarUrl}
             size="md"
           />
           <div className="min-w-0 flex-1">
-            <p className="truncate text-sm font-semibold text-white">{profile?.name || 'Member'}</p>
+            <p className="truncate text-sm font-semibold text-white">
+              {resolvePreferredDisplayName(profile)}
+            </p>
             <p
               title={`Institutional Designation (display title): ${profile?.designation || 'Unassigned'}`}
               className="truncate text-[11px] text-beige-100"
@@ -231,7 +236,7 @@ export const PortalShell: React.FC<{ children: React.ReactNode }> = ({ children 
             </p>
           </div>
         </div>
-        <div className="mt-3 flex items-center justify-between gap-2">
+        <div className="mt-3 flex flex-wrap items-center justify-between gap-2">
           <div className="flex items-center gap-1.5 min-w-0">
             <span className="text-[10px] font-semibold uppercase tracking-wider text-beige-200 shrink-0">
               Authority:
@@ -241,7 +246,7 @@ export const PortalShell: React.FC<{ children: React.ReactNode }> = ({ children 
           <button
             type="button"
             onClick={() => void signOut()}
-            className="inline-flex items-center gap-1.5 rounded-lg border border-white/20 px-2.5 py-1.5 text-xs font-medium text-beige-100 hover:bg-white/10 hover:text-white shrink-0"
+            className="inline-flex items-center gap-1.5 whitespace-nowrap rounded-lg border border-white/20 px-2.5 py-1 text-xs font-medium text-beige-100 hover:bg-white/10 hover:text-white shrink-0"
           >
             <LogOut className="h-3.5 w-3.5" />
             Sign Out

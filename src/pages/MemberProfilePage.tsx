@@ -36,6 +36,7 @@ export const MemberProfilePage: React.FC = () => {
   const [privateContact, setPrivateContact] = useState<PrivateContactInfo | null>(null);
   const [editing, setEditing] = useState(false);
   const [name, setName] = useState('');
+  const [preferredName, setPreferredName] = useState('');
   const [designation, setDesignation] = useState('');
   const [batchOrDepartment, setBatchOrDepartment] = useState('');
   const [phone, setPhone] = useState('');
@@ -63,6 +64,7 @@ export const MemberProfilePage: React.FC = () => {
   useEffect(() => {
     if (!member) return;
     setName(member.name);
+    setPreferredName(member.preferredName || '');
     setDesignation(member.designation);
     setBatchOrDepartment(member.batchOrDepartment || '');
     setPhone(privateContact?.phone ?? member.phone ?? '');
@@ -111,6 +113,7 @@ export const MemberProfilePage: React.FC = () => {
     try {
       await backendApi.syncSelfMemberProfile({
         name,
+        preferredName,
         designation,
         batchOrDepartment,
         phone,
@@ -220,6 +223,17 @@ export const MemberProfilePage: React.FC = () => {
                   required
                   value={name}
                   onChange={(e) => setName(e.target.value)}
+                  className="input-field mt-1"
+                />
+              </div>
+              <div>
+                <label className="text-xs font-semibold uppercase text-navy-800">
+                  Preferred Greeting Name (Optional)
+                </label>
+                <input
+                  value={preferredName}
+                  onChange={(e) => setPreferredName(e.target.value)}
+                  placeholder="Shown in Daily Workspace greeting (e.g., Milan)"
                   className="input-field mt-1"
                 />
               </div>

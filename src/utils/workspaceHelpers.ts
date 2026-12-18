@@ -7,6 +7,7 @@ import {
 } from '@/utils/deadlineEngine';
 import type {
   CreditTransaction,
+  MemberProfile,
   SocietyEvent,
   SocietyProject,
   SocietyTask,
@@ -14,6 +15,15 @@ import type {
   TaskWorkflowStatus,
   UserRole,
 } from '@/types/domain';
+
+export function resolvePreferredDisplayName(
+  profile?: Pick<MemberProfile, 'name' | 'preferredName'> | null,
+): string {
+  const preferred = profile?.preferredName?.trim();
+  if (preferred) return preferred;
+  const full = profile?.name?.trim();
+  return full || 'Member';
+}
 
 export function canCallerReviewTask(
   task: Pick<SocietyTask, 'reviewerUids'> | undefined,
@@ -37,7 +47,7 @@ export function canCallerReviewSubmission(
   hasGlobalReviewPerm: boolean,
 ): boolean {
   if (!callerUid || sub.memberUid === callerUid) return false;
-  if (sub.status === 'approved' || sub.status === 'rejected') return false;
+  if (sub.status !== 'submitted' && sub.status !== 'under_review') return false;
   const scopedReviewers =
     task?.reviewerUids && task.reviewerUids.length > 0
       ? task.reviewerUids
@@ -48,6 +58,25 @@ export function canCallerReviewSubmission(
     return effectiveRole === 'super_admin' || scopedReviewers.includes(callerUid);
   }
   return effectiveRole === 'super_admin' || hasGlobalReviewPerm;
+}
+
+/**
+ * Shared authoritative selector for actionable pending submissions awaiting review by the caller.
+ * Scoped consistently across Sidebar badges, Welcome summary, My Day, and Review Inbox.
+ */
+export function getPendingReviewSubmissionsForCaller(params: {
+  submissions: TaskSubmission[];
+  tasks: SocietyTask[];
+  uid: string;
+  effectiveRole: UserRole;
+  hasGlobalReviewPerm: boolean;
+}): TaskSubmission[] {
+  const { submissions, tasks, uid, effectiveRole, hasGlobalReviewPerm } = params;
+  if (!uid) return [];
+  const taskById = new Map(tasks.map((t) => [t.id, t]));
+  return submissions.filter((sub) =>
+    canCallerReviewSubmission(sub, taskById.get(sub.taskId), uid, effectiveRole, hasGlobalReviewPerm),
+  );
 }
 
 export function hasAnyReviewResponsibility(
@@ -302,6 +331,8 @@ export function buildMyDayFeed(params: {
   }
 
   // Pending review responsibilities (strictly distinct from member's own submissions)
+  const escalatedReviewItems: Array<{ item: MyDayItem; ageDays: number }> = [];
+  const regularReviewItems: Array<{ item: MyDayItem; ageDays: number }> = [];
   for (const sub of submissions) {
     if (sub.status !== 'submitted' && sub.status !== 'under_review') continue;
     const parentTask = allTasks.find((t) => t.id === sub.taskId);
@@ -316,10 +347,10 @@ export function buildMyDayFeed(params: {
       timeZone: tz,
       nowMs,
     });
-    buckets.pending_review.push({
+    const reviewItem: MyDayItem = {
       id: `review_${sub.id}`,
       category: 'pending_review',
-      categoryLabel: 'Pending My Review',
+      categoryLabel: attn.isEscalated ? 'Overdue Review' : 'Pending My Review',
       title: `Review: ${sub.taskTitle}`,
       contextLabel: `${projName} • Submitted by ${sub.memberName}`,
       teamLabel: sub.teamName,
@@ -330,8 +361,19 @@ export function buildMyDayFeed(params: {
       priority: parentTask?.priority,
       actionLabel: 'Open Review',
       actionRoute: `/reviews?submission=${encodeURIComponent(sub.id)}`,
-    });
+    };
+    if (attn.isEscalated) {
+      escalatedReviewItems.push({ item: reviewItem, ageDays: attn.ageDays });
+    } else {
+      regularReviewItems.push({ item: reviewItem, ageDays: attn.ageDays });
+    }
   }
+  escalatedReviewItems.sort((a, b) => b.ageDays - a.ageDays);
+  regularReviewItems.sort((a, b) => b.ageDays - a.ageDays);
+  buckets.pending_review.push(
+    ...escalatedReviewItems.map((x) => x.item),
+    ...regularReviewItems.map((x) => x.item),
+  );
 
   // Upcoming society events (active/upcoming within upcoming window or next 14 days)
   const sortedUpcomingEvents = events
@@ -363,10 +405,11 @@ export function buildMyDayFeed(params: {
 
   return [
     ...buckets.overdue,
+    ...buckets.pending_review.filter((r) => r.categoryLabel === 'Overdue Review'),
     ...buckets.revision_requested,
     ...buckets.due_today,
     ...buckets.due_soon,
-    ...buckets.pending_review,
+    ...buckets.pending_review.filter((r) => r.categoryLabel !== 'Overdue Review'),
     ...buckets.blocked,
     ...buckets.newly_assigned,
     ...buckets.upcoming_event,

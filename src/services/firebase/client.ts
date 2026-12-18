@@ -66,7 +66,7 @@ export function getFirebaseClient(): FirebaseClientBundle {
     db = initializeFirestore(
       app,
       {
-        experimentalForceLongPolling: true,
+        experimentalAutoDetectLongPolling: true,
       },
       dbId,
     );

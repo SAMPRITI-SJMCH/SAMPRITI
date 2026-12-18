@@ -1415,13 +1415,13 @@ export const TasksPage: React.FC = () => {
                 </p>
                 <p className="text-[11px] text-slate-700">
                   Requirements:
-                  {submitTaskTarget.workflowSnapshot.submissionRequirements.requireSummary
-                    ? ` Summary (${submitTaskTarget.workflowSnapshot.submissionRequirements.minSummaryLength}+ chars)`
+                  {submitTaskTarget.workflowSnapshot.submissionRequirements?.requireSummary
+                    ? ` Summary (${submitTaskTarget.workflowSnapshot.submissionRequirements?.minSummaryLength || 0}+ chars)`
                     : ' Summary optional'}
-                  {submitTaskTarget.workflowSnapshot.submissionRequirements.requireAttachment
+                  {submitTaskTarget.workflowSnapshot.submissionRequirements?.requireAttachment
                     ? ' • File attachment required'
                     : ''}
-                  {submitTaskTarget.workflowSnapshot.submissionRequirements.requireExternalLink
+                  {submitTaskTarget.workflowSnapshot.submissionRequirements?.requireExternalLink
                     ? ' • External link required'
                     : ''}
                 </p>
@@ -1433,8 +1433,8 @@ export const TasksPage: React.FC = () => {
                 Work Summary &amp; Notes
               </label>
               <textarea
-                required={submitTaskTarget.workflowSnapshot?.submissionRequirements.requireSummary !== false}
-                minLength={submitTaskTarget.workflowSnapshot?.submissionRequirements.minSummaryLength || 0}
+                required={submitTaskTarget.workflowSnapshot?.submissionRequirements?.requireSummary !== false}
+                minLength={submitTaskTarget.workflowSnapshot?.submissionRequirements?.minSummaryLength || 0}
                 rows={4}
                 value={submissionSummary}
                 onChange={(e) => setSubmissionSummary(e.target.value)}
@@ -1446,12 +1446,12 @@ export const TasksPage: React.FC = () => {
             <div>
               <label className="text-xs font-semibold uppercase text-navy-800">
                 Reference Links{' '}
-                {submitTaskTarget.workflowSnapshot?.submissionRequirements.requireExternalLink
+                {submitTaskTarget.workflowSnapshot?.submissionRequirements?.requireExternalLink
                   ? '(Required)'
                   : '(Optional, one per line)'}
               </label>
               <textarea
-                required={Boolean(submitTaskTarget.workflowSnapshot?.submissionRequirements.requireExternalLink)}
+                required={Boolean(submitTaskTarget.workflowSnapshot?.submissionRequirements?.requireExternalLink)}
                 rows={2}
                 value={submissionLinks}
                 onChange={(e) => setSubmissionLinks(e.target.value)}
@@ -1460,7 +1460,7 @@ export const TasksPage: React.FC = () => {
               />
             </div>
 
-            {submitTaskTarget.workflowSnapshot?.submissionRequirements.checklistPrompt && (
+            {submitTaskTarget.workflowSnapshot?.submissionRequirements?.checklistPrompt && (
               <label className="flex items-start gap-2 rounded-xl border border-amber-200 bg-amber-50/70 p-3 text-xs text-amber-950 cursor-pointer">
                 <input
                   type="checkbox"

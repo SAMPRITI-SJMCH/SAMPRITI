@@ -15,9 +15,12 @@ import {
   LayoutList,
   Lock,
   MessageSquareWarning,
+  RefreshCw,
   RotateCcw,
   Search,
   Send,
+  ShieldAlert,
+  SlidersHorizontal,
   Sparkles,
   Users,
   X,
@@ -27,6 +30,7 @@ import { useAuth } from '@/contexts/AuthContext';
 import { useConfiguration } from '@/contexts/ConfigurationContext';
 import { usePortalData } from '@/contexts/PortalDataContext';
 import { isTaskDependencyBlocked } from '@/services/db/projects.repo';
+import { doesRecordBelongToSession } from '@/services/db/sessions.repo';
 import { backendApi } from '@/services/functions/backendApi';
 import { uploadTaskSubmissionAttachment } from '@/services/storage/storage.service';
 import type {
@@ -117,12 +121,16 @@ export const MyWorkPage: React.FC = () => {
   const { config } = useConfiguration();
   const {
     tasks,
+    tasksLoading,
     projects,
     events,
     submissions,
     members,
     sessions,
     selectedSessionId,
+    legacyBaselineSessionId,
+    dataErrorDetails,
+    retrySync,
   } = usePortalData();
   const [searchParams, setSearchParams] = useSearchParams();
 
@@ -134,19 +142,21 @@ export const MyWorkPage: React.FC = () => {
     config.dashboardPreferences?.defaultMyWorkLayout ||
     'list';
 
+  const validViews: MyWorkViewKey[] = [
+    'all',
+    'todo',
+    'in_progress',
+    'awaiting_review',
+    'revision_requested',
+    'approved',
+    'blocked',
+    'overdue',
+  ];
+
   const [layoutMode, setLayoutMode] = useState<'list' | 'kanban'>(defaultLayout);
   const [activeView, setActiveView] = useState<MyWorkViewKey>(() => {
     const qView = searchParams.get('view') as MyWorkViewKey | null;
-    const validViews: MyWorkViewKey[] = [
-      'all',
-      'todo',
-      'in_progress',
-      'awaiting_review',
-      'revision_requested',
-      'approved',
-      'blocked',
-      'overdue',
-    ];
+    if (qView === ('revision' as MyWorkViewKey)) return 'revision_requested';
     return qView && validViews.includes(qView) ? qView : 'all';
   });
 
@@ -154,9 +164,15 @@ export const MyWorkPage: React.FC = () => {
   const [eventFilter, setEventFilter] = useState<string>('all');
   const [teamFilter, setTeamFilter] = useState<string>('all');
   const [priorityFilter, setPriorityFilter] = useState<string>('all');
-  const [deadlineFilter, setDeadlineFilter] = useState<string>('all');
+  const [deadlineFilter, setDeadlineFilter] = useState<string>(() =>
+    searchParams.get('view') === 'due_soon' ? 'due_soon' : 'all',
+  );
   const [stageFilter, setStageFilter] = useState<string>('all');
   const [sessionFilter, setSessionFilter] = useState<string>(selectedSessionId || 'all');
+  const [activeOnlyFilter, setActiveOnlyFilter] = useState<boolean>(
+    () => searchParams.get('view') === 'active',
+  );
+  const [showMoreFilters, setShowMoreFilters] = useState<boolean>(false);
   const [searchQuery, setSearchQuery] = useState('');
   const [sortBy, setSortBy] = useState<'deadline_asc' | 'priority_desc' | 'updated_desc' | 'credits_desc'>('deadline_asc');
 
@@ -178,9 +194,48 @@ export const MyWorkPage: React.FC = () => {
   }, [selectedSessionId]);
 
   useEffect(() => {
-    const qView = searchParams.get('view') as MyWorkViewKey | null;
-    if (qView) {
-      setActiveView(qView);
+    setLayoutMode(
+      profile?.workspacePrefs?.preferredMyWorkLayout ||
+        config.dashboardPreferences?.defaultMyWorkLayout ||
+        'list',
+    );
+    // Only reset layout when switching accounts (`uid`) so rapid List/Board toggles never race with Firestore snapshots
+    // eslint-disable-next-line react-hooks/exhaustive-deps
+  }, [uid]);
+
+  useEffect(() => {
+    // Reset stale local filters when switching accounts
+    setProjectFilter('all');
+    setEventFilter('all');
+    setTeamFilter('all');
+    setPriorityFilter('all');
+    setDeadlineFilter('all');
+    setStageFilter('all');
+    setActiveOnlyFilter(false);
+    setSearchQuery('');
+    setFeedbackBanner(null);
+  }, [uid]);
+
+  useEffect(() => {
+    const rawView = searchParams.get('view');
+    if (rawView) {
+      if (rawView === 'due_soon') {
+        setActiveView('all');
+        setDeadlineFilter('due_soon');
+        setActiveOnlyFilter(false);
+      } else if (rawView === 'active') {
+        setActiveView('all');
+        setActiveOnlyFilter(true);
+      } else if (rawView === 'revision') {
+        setActiveView('revision_requested');
+        setActiveOnlyFilter(false);
+      } else if (validViews.includes(rawView as MyWorkViewKey)) {
+        setActiveView(rawView as MyWorkViewKey);
+        setActiveOnlyFilter(false);
+      } else {
+        setActiveView('all');
+        setActiveOnlyFilter(false);
+      }
     }
     const qTask = searchParams.get('task');
     if (qTask) {
@@ -207,8 +262,10 @@ export const MyWorkPage: React.FC = () => {
 
   const sessionScopedMyTasks = useMemo(() => {
     if (sessionFilter === 'all') return allMyAssignedTasks;
-    return allMyAssignedTasks.filter((t) => (t.sessionId || '') === sessionFilter);
-  }, [allMyAssignedTasks, sessionFilter]);
+    return allMyAssignedTasks.filter((t) =>
+      doesRecordBelongToSession(t.sessionId, sessionFilter, legacyBaselineSessionId),
+    );
+  }, [allMyAssignedTasks, sessionFilter, legacyBaselineSessionId]);
 
   const mySubmissionsByTask = useMemo(() => {
     const map = new Map<string, TaskSubmission[]>();
@@ -360,6 +417,9 @@ export const MyWorkPage: React.FC = () => {
       }
       if (activeView === 'overdue' && !item.deadlineEval.isOverdueForMember) return false;
 
+      if (activeOnlyFilter && (item.status === 'approved' || item.status === 'rejected')) {
+        return false;
+      }
       if (projectFilter === 'standalone' && item.task.projectId) return false;
       if (projectFilter !== 'all' && projectFilter !== 'standalone' && item.task.projectId !== projectFilter) {
         return false;
@@ -413,6 +473,7 @@ export const MyWorkPage: React.FC = () => {
   }, [
     enrichedTasks,
     activeView,
+    activeOnlyFilter,
     projectFilter,
     eventFilter,
     teamFilter,
@@ -422,6 +483,62 @@ export const MyWorkPage: React.FC = () => {
     searchQuery,
     sortBy,
   ]);
+
+  const tasksSyncError = useMemo(
+    () => dataErrorDetails.find((d) => d.source === 'tasks') || null,
+    [dataErrorDetails],
+  );
+  const isTasksPermissionDenied = useMemo(
+    () =>
+      Boolean(
+        tasksSyncError &&
+          /permission|insufficient|unauthorized/i.test(
+            `${tasksSyncError.friendlyMessage} ${tasksSyncError.technicalDetails}`,
+          ),
+      ),
+    [tasksSyncError],
+  );
+
+  const secondaryFilterCount = useMemo(() => {
+    let n = 0;
+    if (teamFilter !== 'all') n += 1;
+    if (deadlineFilter !== 'all') n += 1;
+    if (eventFilter !== 'all') n += 1;
+    if (stageFilter !== 'all') n += 1;
+    if (sessionFilter !== (selectedSessionId || 'all')) n += 1;
+    if (activeOnlyFilter) n += 1;
+    return n;
+  }, [teamFilter, deadlineFilter, eventFilter, stageFilter, sessionFilter, selectedSessionId, activeOnlyFilter]);
+
+  const hasAnyActiveFilters =
+    activeView !== 'all' ||
+    projectFilter !== 'all' ||
+    priorityFilter !== 'all' ||
+    searchQuery.trim() !== '' ||
+    secondaryFilterCount > 0;
+
+  const resetAllFilters = () => {
+    setActiveView('all');
+    setProjectFilter('all');
+    setEventFilter('all');
+    setTeamFilter('all');
+    setPriorityFilter('all');
+    setDeadlineFilter('all');
+    setStageFilter('all');
+    setSessionFilter(selectedSessionId || 'all');
+    setActiveOnlyFilter(false);
+    setSearchQuery('');
+    if (searchParams.has('view')) {
+      const next = new URLSearchParams(searchParams);
+      next.delete('view');
+      setSearchParams(next, { replace: true });
+    }
+  };
+
+  const allSessionWorkCompleted =
+    !tasksLoading &&
+    sessionScopedMyTasks.length > 0 &&
+    enrichedTasks.every((item) => item.status === 'approved' || item.status === 'rejected');
 
   const inspectedItem = useMemo(
     () => (inspectedTaskId ? enrichedTasks.find((e) => e.task.id === inspectedTaskId) || null : null),
@@ -690,8 +807,7 @@ export const MyWorkPage: React.FC = () => {
             My Work &amp; Assignments
           </h1>
           <p className="mt-1 text-sm text-slate-600">
-            Track assigned project deliverables, standalone tasks, prerequisites, feedback, and deadlines in{' '}
-            <span className="font-semibold text-navy-800">{tz}</span>.
+            Track assigned project deliverables, standalone tasks, prerequisites, feedback, and deadlines.
           </p>
         </div>
         <div className="flex flex-wrap items-center gap-2">
@@ -703,7 +819,7 @@ export const MyWorkPage: React.FC = () => {
                 layoutMode === 'list' ? 'bg-navy-900 text-white shadow-sm' : 'text-navy-800 hover:bg-white'
               }`}
             >
-              <LayoutList className="h-3.5 w-3.5" /> Comfortable List
+              <LayoutList className="h-3.5 w-3.5" /> List
             </button>
             <button
               type="button"
@@ -712,7 +828,7 @@ export const MyWorkPage: React.FC = () => {
                 layoutMode === 'kanban' ? 'bg-navy-900 text-white shadow-sm' : 'text-navy-800 hover:bg-white'
               }`}
             >
-              <Columns3 className="h-3.5 w-3.5" /> Personal Kanban
+              <Columns3 className="h-3.5 w-3.5" /> Board
             </button>
           </div>
           <Link to="/projects" className="btn-secondary text-xs">
@@ -742,14 +858,17 @@ export const MyWorkPage: React.FC = () => {
       )}
 
       {/* View Switcher Tabs */}
-      <div className="flex flex-wrap gap-2">
+      <div className="flex flex-wrap items-center gap-2">
         {viewTabs.map((tab) => {
-          const isActive = activeView === tab.id;
+          const isActive = activeView === tab.id && !activeOnlyFilter;
           return (
             <button
               key={tab.id}
               type="button"
-              onClick={() => setActiveView(tab.id)}
+              onClick={() => {
+                setActiveOnlyFilter(false);
+                setActiveView(tab.id);
+              }}
               className={`inline-flex items-center gap-2 rounded-xl border px-3 py-2 text-xs font-semibold transition ${
                 isActive
                   ? 'border-navy-900 bg-navy-900 text-white shadow-sm'
@@ -766,17 +885,30 @@ export const MyWorkPage: React.FC = () => {
                   isActive ? 'bg-white/20 text-white' : 'bg-beige-200 text-navy-900'
                 }`}
               >
-                {tab.count}
+                {tasksLoading ? '…' : tab.count}
               </span>
             </button>
           );
         })}
+        {activeOnlyFilter && (
+          <span className="inline-flex items-center gap-1.5 rounded-xl border border-navy-300 bg-navy-50 px-3 py-2 text-xs font-semibold text-navy-900">
+            Active Assignments Only
+            <button
+              type="button"
+              onClick={() => setActiveOnlyFilter(false)}
+              className="rounded p-0.5 hover:bg-navy-100"
+              aria-label="Clear active assignments filter"
+            >
+              <X className="h-3.5 w-3.5" />
+            </button>
+          </span>
+        )}
       </div>
 
       {/* Filters & Search */}
       <div className="card space-y-3 p-4">
-        <div className="grid grid-cols-1 gap-3 md:grid-cols-3 lg:grid-cols-4">
-          <div className="relative md:col-span-2 lg:col-span-1">
+        <div className="grid grid-cols-1 gap-3 sm:grid-cols-2 lg:grid-cols-12">
+          <div className="relative lg:col-span-4">
             <Search className="pointer-events-none absolute left-3 top-2.5 h-4 w-4 text-slate-400" />
             <input
               type="text"
@@ -790,7 +922,7 @@ export const MyWorkPage: React.FC = () => {
           <select
             value={projectFilter}
             onChange={(e) => setProjectFilter(e.target.value)}
-            className="input-field text-xs"
+            className="input-field text-xs lg:col-span-3"
             aria-label="Filter by project"
           >
             <option value="all">All Projects &amp; Standalone</option>
@@ -803,23 +935,9 @@ export const MyWorkPage: React.FC = () => {
           </select>
 
           <select
-            value={teamFilter}
-            onChange={(e) => setTeamFilter(e.target.value)}
-            className="input-field text-xs"
-            aria-label="Filter by team"
-          >
-            <option value="all">All Teams</option>
-            {filterOptions.teams.map((tm) => (
-              <option key={tm} value={tm}>
-                Team: {tm}
-              </option>
-            ))}
-          </select>
-
-          <select
             value={priorityFilter}
             onChange={(e) => setPriorityFilter(e.target.value)}
-            className="input-field text-xs"
+            className="input-field text-xs lg:col-span-2"
             aria-label="Filter by priority"
           >
             <option value="all">All Priorities</option>
@@ -830,47 +948,101 @@ export const MyWorkPage: React.FC = () => {
           </select>
 
           <select
-            value={deadlineFilter}
-            onChange={(e) => setDeadlineFilter(e.target.value)}
-            className="input-field text-xs"
-            aria-label="Filter by deadline window"
+            value={sortBy}
+            onChange={(e) => setSortBy(e.target.value as typeof sortBy)}
+            className="input-field text-xs lg:col-span-3"
+            aria-label="Sort assignments"
           >
-            <option value="all">All Deadlines</option>
-            <option value="overdue">Overdue Only</option>
-            <option value="due_today">Due Today</option>
-            <option value="due_soon">Due Within {windowDays} Days</option>
-            <option value="no_deadline">No Deadline</option>
+            <option value="deadline_asc">Sort: Earliest Deadline</option>
+            <option value="priority_desc">Sort: Highest Priority</option>
+            <option value="updated_desc">Sort: Recently Updated</option>
+            <option value="credits_desc">Sort: Highest Credits</option>
           </select>
+        </div>
 
-          <select
-            value={eventFilter}
-            onChange={(e) => setEventFilter(e.target.value)}
-            className="input-field text-xs"
-            aria-label="Filter by linked event"
+        <div className="flex flex-wrap items-center justify-between gap-2 pt-1">
+          <button
+            type="button"
+            onClick={() => setShowMoreFilters((prev) => !prev)}
+            className="inline-flex items-center gap-1.5 rounded-lg border border-beige-300 bg-beige-50 px-3 py-1.5 text-xs font-semibold text-navy-900 hover:bg-beige-100"
           >
-            <option value="all">All Linked Events</option>
-            {filterOptions.events.map(([id, title]) => (
-              <option key={id} value={id}>
-                Event: {title}
-              </option>
-            ))}
-          </select>
+            <SlidersHorizontal className="h-3.5 w-3.5" />
+            {showMoreFilters ? 'Hide More Filters' : 'More Filters'}
+            {secondaryFilterCount > 0 && (
+              <span className="rounded-full bg-navy-900 px-1.5 py-0.5 text-[10px] font-bold text-white">
+                {secondaryFilterCount}
+              </span>
+            )}
+          </button>
 
-          <select
-            value={stageFilter}
-            onChange={(e) => setStageFilter(e.target.value)}
-            className="input-field text-xs"
-            aria-label="Filter by workflow stage"
-          >
-            <option value="all">All Workflow Stages</option>
-            {filterOptions.stages.map((st) => (
-              <option key={st} value={st}>
-                Stage: {st}
-              </option>
-            ))}
-          </select>
+          {hasAnyActiveFilters && (
+            <button
+              type="button"
+              onClick={resetAllFilters}
+              className="inline-flex items-center gap-1.5 rounded-lg border border-beige-300 bg-white px-3 py-1.5 text-xs font-semibold text-navy-800 hover:bg-beige-100"
+            >
+              <RotateCcw className="h-3.5 w-3.5" /> Reset Filters
+            </button>
+          )}
+        </div>
 
-          <div className="grid grid-cols-2 gap-2">
+        {showMoreFilters && (
+          <div className="grid grid-cols-1 gap-3 border-t border-beige-200 pt-3 sm:grid-cols-2 lg:grid-cols-5">
+            <select
+              value={teamFilter}
+              onChange={(e) => setTeamFilter(e.target.value)}
+              className="input-field text-xs"
+              aria-label="Filter by team"
+            >
+              <option value="all">All Teams</option>
+              {filterOptions.teams.map((tm) => (
+                <option key={tm} value={tm}>
+                  Team: {tm}
+                </option>
+              ))}
+            </select>
+
+            <select
+              value={deadlineFilter}
+              onChange={(e) => setDeadlineFilter(e.target.value)}
+              className="input-field text-xs"
+              aria-label="Filter by deadline window"
+            >
+              <option value="all">All Deadlines</option>
+              <option value="overdue">Overdue Only</option>
+              <option value="due_today">Due Today</option>
+              <option value="due_soon">Due Within {windowDays} Days</option>
+              <option value="no_deadline">No Deadline</option>
+            </select>
+
+            <select
+              value={eventFilter}
+              onChange={(e) => setEventFilter(e.target.value)}
+              className="input-field text-xs"
+              aria-label="Filter by linked event"
+            >
+              <option value="all">All Linked Events</option>
+              {filterOptions.events.map(([id, title]) => (
+                <option key={id} value={id}>
+                  Event: {title}
+                </option>
+              ))}
+            </select>
+
+            <select
+              value={stageFilter}
+              onChange={(e) => setStageFilter(e.target.value)}
+              className="input-field text-xs"
+              aria-label="Filter by workflow stage"
+            >
+              <option value="all">All Workflow Stages</option>
+              {filterOptions.stages.map((st) => (
+                <option key={st} value={st}>
+                  Stage: {st}
+                </option>
+              ))}
+            </select>
+
             <select
               value={sessionFilter}
               onChange={(e) => setSessionFilter(e.target.value)}
@@ -884,33 +1056,91 @@ export const MyWorkPage: React.FC = () => {
                 </option>
               ))}
             </select>
-
-            <select
-              value={sortBy}
-              onChange={(e) => setSortBy(e.target.value as typeof sortBy)}
-              className="input-field text-xs"
-              aria-label="Sort assignments"
-            >
-              <option value="deadline_asc">Sort: Earliest Deadline</option>
-              <option value="priority_desc">Sort: Highest Priority</option>
-              <option value="updated_desc">Sort: Recently Updated</option>
-              <option value="credits_desc">Sort: Highest Credits</option>
-            </select>
           </div>
-        </div>
+        )}
       </div>
 
-      {/* Empty State */}
-      {filteredTasks.length === 0 ? (
-        <div className="card p-10 text-center">
-          <CheckCircle2 className="mx-auto h-10 w-10 text-emerald-600" />
-          <h2 className="mt-3 font-serif text-xl font-bold text-navy-900">
-            No matching assignments in this view
-          </h2>
-          <p className="mx-auto mt-1 max-w-md text-xs text-slate-600">
-            Try switching views above, clearing filters, or opening the Projects workspace to inspect team schedules.
+      {/* All-work-completed celebratory notice when viewing completed history */}
+      {allSessionWorkCompleted && filteredTasks.length > 0 && (
+        <div className="flex items-center gap-3 rounded-xl border border-emerald-200 bg-emerald-50 p-3.5 text-xs text-emerald-950">
+          <CheckCircle2 className="h-5 w-5 shrink-0 text-emerald-600" />
+          <p className="font-medium">
+            All assigned work for this academic session has been completed and finalized.
           </p>
         </div>
+      )}
+
+      {/* Distinct Loading, Error, Permission, Empty, and Completed States */}
+      {tasksLoading ? (
+        <div className="card p-10 text-center space-y-3" role="status" aria-live="polite">
+          <RefreshCw className="mx-auto h-9 w-9 animate-spin text-navy-700" />
+          <h2 className="font-serif text-xl font-bold text-navy-900">Loading your assignments…</h2>
+          <p className="mx-auto max-w-md text-xs text-slate-600">
+            Fetching your active tasks, project milestones, and review statuses.
+          </p>
+        </div>
+      ) : isTasksPermissionDenied ? (
+        <div className="card border-rose-200 bg-rose-50/40 p-10 text-center space-y-3">
+          <ShieldAlert className="mx-auto h-10 w-10 text-rose-600" />
+          <h2 className="font-serif text-xl font-bold text-navy-900">
+            Permission denied loading assignments
+          </h2>
+          <p className="mx-auto max-w-md text-xs text-slate-700">
+            {tasksSyncError?.friendlyMessage ||
+              'Your account does not currently have active assignment read access.'}
+          </p>
+          <button type="button" onClick={retrySync} className="btn-secondary mx-auto text-xs">
+            <RefreshCw className="h-3.5 w-3.5" /> Retry Sync
+          </button>
+        </div>
+      ) : tasksSyncError ? (
+        <div className="card border-amber-200 bg-amber-50/50 p-10 text-center space-y-3">
+          <AlertTriangle className="mx-auto h-10 w-10 text-amber-600" />
+          <h2 className="font-serif text-xl font-bold text-navy-900">
+            Unable to load assignments right now
+          </h2>
+          <p className="mx-auto max-w-md text-xs text-slate-700">{tasksSyncError.friendlyMessage}</p>
+          <button type="button" onClick={retrySync} className="btn-primary mx-auto text-xs">
+            <RefreshCw className="h-3.5 w-3.5" /> Retry
+          </button>
+        </div>
+      ) : allMyAssignedTasks.length === 0 ? (
+        <div className="card p-10 text-center space-y-3">
+          <ClipboardCheck className="mx-auto h-10 w-10 text-navy-600" />
+          <h2 className="font-serif text-xl font-bold text-navy-900">No assigned work yet</h2>
+          <p className="mx-auto max-w-md text-xs text-slate-600">
+            You do not have any tasks assigned to your account yet. Explore active Projects or Society Events to collaborate with your team.
+          </p>
+          <div className="flex justify-center gap-2 pt-1">
+            <Link to="/projects" className="btn-secondary text-xs">
+              <FolderKanban className="h-3.5 w-3.5" /> Browse Projects
+            </Link>
+          </div>
+        </div>
+      ) : filteredTasks.length === 0 ? (
+        allSessionWorkCompleted && !hasAnyActiveFilters ? (
+          <div className="card border-emerald-200 bg-emerald-50/30 p-10 text-center space-y-3">
+            <CheckCircle2 className="mx-auto h-10 w-10 text-emerald-600" />
+            <h2 className="font-serif text-xl font-bold text-navy-900">All work completed</h2>
+            <p className="mx-auto max-w-md text-xs text-slate-600">
+              Every assignment in this session is approved or closed. Switch to Approved / Completed to inspect your history.
+            </p>
+          </div>
+        ) : (
+          <div className="card p-10 text-center space-y-3">
+            <Search className="mx-auto h-10 w-10 text-slate-400" />
+            <h2 className="font-serif text-xl font-bold text-navy-900">
+              No matching filtered assignments
+            </h2>
+            <p className="mx-auto max-w-md text-xs text-slate-600">
+              Your account has {sessionScopedMyTasks.length} assignment
+              {sessionScopedMyTasks.length === 1 ? '' : 's'} in this session, but none match the active view or filters.
+            </p>
+            <button type="button" onClick={resetAllFilters} className="btn-primary mx-auto text-xs">
+              <RotateCcw className="h-3.5 w-3.5" /> Reset Filters
+            </button>
+          </div>
+        )
       ) : layoutMode === 'list' ? (
         <div className="space-y-4">
           {filteredTasks.map((item) => {
@@ -1366,7 +1596,7 @@ export const MyWorkPage: React.FC = () => {
               </p>
             </div>
 
-            {inspectedItem.task.workflowSnapshot && (
+            {inspectedItem.task.workflowSnapshot?.stages && inspectedItem.task.workflowSnapshot.stages.length > 0 && (
               <div className="rounded-xl border border-navy-200 bg-navy-50/60 p-3.5 text-xs text-navy-900 space-y-1">
                 <p className="font-bold">Pinned Workflow Stages</p>
                 <div className="flex flex-wrap gap-1.5">
@@ -1519,13 +1749,13 @@ export const MyWorkPage: React.FC = () => {
                 </p>
                 <p className="text-[11px] text-slate-700">
                   Requirements:
-                  {submitTaskTarget.workflowSnapshot.submissionRequirements.requireSummary
-                    ? ` Summary (${submitTaskTarget.workflowSnapshot.submissionRequirements.minSummaryLength}+ chars)`
+                  {submitTaskTarget.workflowSnapshot.submissionRequirements?.requireSummary
+                    ? ` Summary (${submitTaskTarget.workflowSnapshot.submissionRequirements?.minSummaryLength || 0}+ chars)`
                     : ' Summary optional'}
-                  {submitTaskTarget.workflowSnapshot.submissionRequirements.requireAttachment
+                  {submitTaskTarget.workflowSnapshot.submissionRequirements?.requireAttachment
                     ? ' • File attachment required'
                     : ''}
-                  {submitTaskTarget.workflowSnapshot.submissionRequirements.requireExternalLink
+                  {submitTaskTarget.workflowSnapshot.submissionRequirements?.requireExternalLink
                     ? ' • External link required'
                     : ''}
                 </p>
@@ -1537,8 +1767,8 @@ export const MyWorkPage: React.FC = () => {
                 Work Summary &amp; Deliverables
               </label>
               <textarea
-                required={submitTaskTarget.workflowSnapshot?.submissionRequirements.requireSummary !== false}
-                minLength={submitTaskTarget.workflowSnapshot?.submissionRequirements.minSummaryLength || 0}
+                required={submitTaskTarget.workflowSnapshot?.submissionRequirements?.requireSummary !== false}
+                minLength={submitTaskTarget.workflowSnapshot?.submissionRequirements?.minSummaryLength || 0}
                 rows={4}
                 value={submissionSummary}
                 onChange={(e) => setSubmissionSummary(e.target.value)}
@@ -1550,12 +1780,12 @@ export const MyWorkPage: React.FC = () => {
             <div>
               <label className="text-xs font-semibold uppercase text-navy-800">
                 Reference Links{' '}
-                {submitTaskTarget.workflowSnapshot?.submissionRequirements.requireExternalLink
+                {submitTaskTarget.workflowSnapshot?.submissionRequirements?.requireExternalLink
                   ? '(Required)'
                   : '(Optional, one URL per line)'}
               </label>
               <textarea
-                required={Boolean(submitTaskTarget.workflowSnapshot?.submissionRequirements.requireExternalLink)}
+                required={Boolean(submitTaskTarget.workflowSnapshot?.submissionRequirements?.requireExternalLink)}
                 rows={2}
                 value={submissionLinks}
                 onChange={(e) => setSubmissionLinks(e.target.value)}
@@ -1564,7 +1794,7 @@ export const MyWorkPage: React.FC = () => {
               />
             </div>
 
-            {submitTaskTarget.workflowSnapshot?.submissionRequirements.checklistPrompt && (
+            {submitTaskTarget.workflowSnapshot?.submissionRequirements?.checklistPrompt && (
               <label className="flex cursor-pointer items-start gap-2 rounded-xl border border-amber-200 bg-amber-50/70 p-3 text-xs text-amber-950">
                 <input
                   type="checkbox"

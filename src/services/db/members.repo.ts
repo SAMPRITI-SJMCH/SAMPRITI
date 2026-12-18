@@ -17,6 +17,7 @@ function mapMemberDoc(id: string, data: Record<string, unknown>): MemberProfile 
   return {
     uid: id,
     name: String(data.name || 'Unnamed Member'),
+    preferredName: data.preferredName ? String(data.preferredName) : undefined,
     email: String(data.email || ''),
     role: (data.role as MemberProfile['role']) || 'member',
     customRoleId: data.customRoleId ? String(data.customRoleId) : null,

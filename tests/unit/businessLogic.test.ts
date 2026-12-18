@@ -4,6 +4,7 @@ import {
   evaluateReviewAttentionStatus,
   evaluateTaskDeadlineStatus,
   getCalendarDayNumber,
+  getTimeAppropriateGreeting,
   isValidTimezone,
 } from '@/utils/deadlineEngine';
 import {
@@ -11,7 +12,9 @@ import {
   canCallerReviewSubmission,
   canCallerReviewTask,
   computePersonalWorkspaceStats,
+  getPendingReviewSubmissionsForCaller,
   hasAnyReviewResponsibility,
+  resolvePreferredDisplayName,
 } from '@/utils/workspaceHelpers';
 import { validateAttachmentFile } from '@/services/storage/storage.service';
 import { DEFAULT_CREDIT_POLICY, DEFAULT_PORTAL_CONFIG } from '@/services/db/admin.repo';
@@ -1380,5 +1383,74 @@ describe('Phase 5D.1 Daily Workspace, Deadline Intelligence, Scoped Review & Das
       },
     });
     expect(() => validateConfigurationForPublish(badWindowDraft)).toThrow(/deadline window/i);
+  });
+
+  it('Phase 5D.1.1 regressions: aligns review counts (excludes revision_required), supports 4 greeting bands, preferred names & session scoping', () => {
+    // 1. Timezone-aware greetings across all 4 windows in Asia/Kolkata (+05:30)
+    expect(getTimeAppropriateGreeting('Asia/Kolkata', Date.parse('2026-12-20T00:00:00.000Z'))).toBe('Good morning'); // 05:30 IST
+    expect(getTimeAppropriateGreeting('Asia/Kolkata', Date.parse('2026-12-20T07:00:00.000Z'))).toBe('Good afternoon'); // 12:30 IST
+    expect(getTimeAppropriateGreeting('Asia/Kolkata', Date.parse('2026-12-20T12:00:00.000Z'))).toBe('Good evening'); // 17:30 IST
+    expect(getTimeAppropriateGreeting('Asia/Kolkata', Date.parse('2026-12-20T17:00:00.000Z'))).toBe('Welcome back'); // 22:30 IST
+    expect(getTimeAppropriateGreeting('Asia/Kolkata', Date.parse('2026-12-20T22:00:00.000Z'))).toBe('Welcome back'); // 03:30 IST
+
+    // 2. Preferred display name resolution
+    expect(resolvePreferredDisplayName({ name: 'Dr. A. Patnaik', preferredName: 'Milan' })).toBe('Milan');
+    expect(resolvePreferredDisplayName({ name: 'S. Dash', preferredName: '  ' })).toBe('S. Dash');
+    expect(resolvePreferredDisplayName(null)).toBe('Member');
+
+    // 3. Shared review selector excludes revision_required, approved, rejected (fixes Sidebar 5 vs Dashboard 3 mismatch)
+    const revTask = {
+      id: 't_rev',
+      title: 'Newsletter Layout',
+      description: 'desc',
+      reviewerUids: ['admin1'],
+      assignedTo: ['mem1'],
+      createdByUid: 'admin1',
+      priority: 'high' as const,
+      deadline: '2026-12-22T12:00:00.000Z',
+      creditValue: 20,
+      attachments: [],
+      assigneeStates: {},
+      sessionId: '2026-2027',
+      createdAt: '2026-12-15T00:00:00Z',
+      updatedAt: '2026-12-15T00:00:00Z',
+    };
+    const subs = [
+      { id: 's_sub', taskId: 't_rev', taskTitle: 'Newsletter Layout', memberUid: 'mem1', memberName: 'S. Dash', status: 'submitted' as const, summary: 'v2', attachments: [], submittedAt: '2026-12-15T08:00:00Z', updatedAt: '2026-12-15T08:00:00Z' },
+      { id: 's_ur', taskId: 't_rev', taskTitle: 'Newsletter Layout', memberUid: 'mem2', memberName: 'N. Nayak', status: 'under_review' as const, summary: 'v1', attachments: [], submittedAt: '2026-12-19T08:00:00Z', updatedAt: '2026-12-19T08:00:00Z' },
+      { id: 's_rr', taskId: 't_rev', taskTitle: 'Newsletter Layout', memberUid: 'mem3', memberName: 'R. Mohanty', status: 'revision_required' as const, summary: 'needs fix', attachments: [], submittedAt: '2026-12-14T08:00:00Z', updatedAt: '2026-12-15T08:00:00Z' },
+      { id: 's_app', taskId: 't_rev', taskTitle: 'Newsletter Layout', memberUid: 'mem4', memberName: 'K. Panda', status: 'approved' as const, summary: 'ok', attachments: [], submittedAt: '2026-12-13T08:00:00Z', updatedAt: '2026-12-14T08:00:00Z' },
+    ];
+    const actionable = getPendingReviewSubmissionsForCaller({
+      submissions: subs,
+      tasks: [revTask],
+      uid: 'admin1',
+      effectiveRole: 'super_admin',
+      hasGlobalReviewPerm: true,
+    });
+    expect(actionable.map((s) => s.id)).toEqual(['s_sub', 's_ur']);
+    expect(canCallerReviewSubmission(subs[2], revTask, 'admin1', 'super_admin', true)).toBe(false);
+
+    // 4. Escalated review (>= 3 days) is prioritized ahead of regular pending review in My Day
+    const feed = buildMyDayFeed({
+      uid: 'admin1',
+      myTasks: [],
+      allTasks: [revTask],
+      submissions: subs,
+      projects: [],
+      events: [],
+      effectiveRole: 'super_admin',
+      hasGlobalReviewPerm: true,
+      timeZone: 'Asia/Kolkata',
+      nowMs: Date.parse('2026-12-20T10:00:00.000Z'),
+    });
+    expect(feed[0]?.id).toBe('review_s_sub');
+    expect(feed[0]?.categoryLabel).toBe('Overdue Review');
+    expect(feed[1]?.id).toBe('review_s_ur');
+    expect(feed[1]?.categoryLabel).toBe('Pending My Review');
+
+    // 5. Session scoping parity for legacy tasks without sessionId
+    expect(doesRecordBelongToSession(undefined, '2026-2027', '2026-2027')).toBe(true);
+    expect(doesRecordBelongToSession(undefined, '2025-2026', '2026-2027')).toBe(false);
   });
 });

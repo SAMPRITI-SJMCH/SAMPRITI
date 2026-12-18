@@ -59,7 +59,7 @@ export const RoleBadge: React.FC<{ role: UserRole; variant?: 'default' | 'sideba
         };
   return (
     <span
-      className={`inline-flex items-center rounded-full border px-2.5 py-0.5 text-xs font-semibold tracking-wide ${styles[role]}`}
+      className={`inline-flex items-center whitespace-nowrap shrink-0 rounded-full border px-2.5 py-0.5 text-xs font-semibold tracking-wide ${styles[role]}`}
     >
       {formatRoleLabel(role)}
     </span>

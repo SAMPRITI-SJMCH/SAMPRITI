@@ -151,6 +151,8 @@ interface PortalDataContextValue {
   legacyBaselineSessionId: string;
   events: SocietyEvent[];
   tasks: SocietyTask[];
+  tasksLoading: boolean;
+  submissionsLoading: boolean;
   projects: import('@/types/domain').SocietyProject[];
   projectTemplates: import('@/types/domain').ProjectTemplate[];
   scopedEvents: SocietyEvent[];
@@ -219,6 +221,8 @@ export const PortalDataProvider: React.FC<{ children: React.ReactNode }> = ({ ch
   const [selectedSessionIdState, setSelectedSessionIdState] = useState<string>('');
   const [events, setEvents] = useState<SocietyEvent[]>([]);
   const [tasks, setTasks] = useState<SocietyTask[]>([]);
+  const [tasksLoading, setTasksLoading] = useState<boolean>(true);
+  const [submissionsLoading, setSubmissionsLoading] = useState<boolean>(true);
   const [projects, setProjects] = useState<import('@/types/domain').SocietyProject[]>([]);
   const [projectTemplates, setProjectTemplates] = useState<import('@/types/domain').ProjectTemplate[]>([]);
   const [teams, setTeams] = useState<SocietyTeam[]>([]);
@@ -259,8 +263,11 @@ export const PortalDataProvider: React.FC<{ children: React.ReactNode }> = ({ ch
     [],
   );
 
+  const identityUid = identity?.uid || '';
+  const identityEmailVerified = Boolean(identity?.emailVerified);
+
   useEffect(() => {
-    if (gateState !== 'authenticated' || !identity) {
+    if (gateState !== 'authenticated' || !identityUid) {
       setMembers([]);
       setRoleDefinitions([]);
       setWorkflowTemplates([]);
@@ -283,50 +290,55 @@ export const PortalDataProvider: React.FC<{ children: React.ReactNode }> = ({ ch
     setDataErrors([]);
     setDataErrorDetails([]);
 
+    let cancelled = false;
     const unsubs: Array<() => void> = [];
+    const timer = window.setTimeout(() => {
+      if (cancelled) return;
+      unsubs.push(subscribeAllMembers(setMembers, pushError('members')));
+      unsubs.push(subscribeRoleDefinitions(setRoleDefinitions, () => setRoleDefinitions([])));
+      unsubs.push(subscribeWorkflowTemplates(setWorkflowTemplates, () => setWorkflowTemplates([])));
+      unsubs.push(subscribeWorkflowVersions(setWorkflowVersions, () => setWorkflowVersions([])));
+      unsubs.push(subscribeEventTemplates(setEventTemplates, () => setEventTemplates([])));
+      unsubs.push(subscribeFormDefinitions(setFormDefinitions, () => setFormDefinitions([])));
+      unsubs.push(subscribeFormVersions(setFormVersions, () => setFormVersions([])));
+      unsubs.push(subscribeJudgingRubrics(setJudgingRubrics, () => setJudgingRubrics([])));
+      unsubs.push(subscribeRubricVersions(setRubricVersions, () => setRubricVersions([])));
+      unsubs.push(subscribeEvents(setEvents, pushError('events')));
+      unsubs.push(subscribeTeams(setTeams, pushError('teams')));
+      unsubs.push(subscribeAnnouncements(setAnnouncements, pushError('announcements')));
+      unsubs.push(subscribeNotificationsForUser(identityUid, setNotifications, pushError('notifications')));
 
-    unsubs.push(subscribeAllMembers(setMembers, pushError('members')));
-    unsubs.push(subscribeRoleDefinitions(setRoleDefinitions, () => setRoleDefinitions([])));
-    unsubs.push(subscribeWorkflowTemplates(setWorkflowTemplates, () => setWorkflowTemplates([])));
-    unsubs.push(subscribeWorkflowVersions(setWorkflowVersions, () => setWorkflowVersions([])));
-    unsubs.push(subscribeEventTemplates(setEventTemplates, () => setEventTemplates([])));
-    unsubs.push(subscribeFormDefinitions(setFormDefinitions, () => setFormDefinitions([])));
-    unsubs.push(subscribeFormVersions(setFormVersions, () => setFormVersions([])));
-    unsubs.push(subscribeJudgingRubrics(setJudgingRubrics, () => setJudgingRubrics([])));
-    unsubs.push(subscribeRubricVersions(setRubricVersions, () => setRubricVersions([])));
-    unsubs.push(subscribeEvents(setEvents, pushError('events')));
-    unsubs.push(subscribeTeams(setTeams, pushError('teams')));
-    unsubs.push(subscribeAnnouncements(setAnnouncements, pushError('announcements')));
-    unsubs.push(subscribeNotificationsForUser(identity.uid, setNotifications, pushError('notifications')));
+      if (effectiveRole === 'super_admin') {
+        unsubs.push(subscribeAuditLogs(setAuditLogs, pushError('audit_logs')));
+        unsubs.push(subscribeBootstrapInfo(setBootstrapInfo, pushError('bootstrap')));
+      } else {
+        setAuditLogs([]);
+        setBootstrapInfo(null);
+      }
 
-    if (effectiveRole === 'super_admin') {
-      unsubs.push(subscribeAuditLogs(setAuditLogs, pushError('audit_logs')));
-      unsubs.push(subscribeBootstrapInfo(setBootstrapInfo, pushError('bootstrap')));
-    } else {
-      setAuditLogs([]);
-      setBootstrapInfo(null);
-    }
-
-    unsubs.push(
-      subscribeSuccessionRecord(setSuccessionRecord, () => {
-        setSuccessionRecord(null);
-      }),
-    );
-    unsubs.push(
-      subscribeAcademicSessions(setSessions, () => {
-        setSessions([]);
-      }),
-    );
-    unsubs.push(
-      subscribeActiveSessionPointer(setActiveSessionPointer, () => {
-        setActiveSessionPointer(null);
-      }),
-    );
+      unsubs.push(
+        subscribeSuccessionRecord(setSuccessionRecord, () => {
+          setSuccessionRecord(null);
+        }),
+      );
+      unsubs.push(
+        subscribeAcademicSessions(setSessions, () => {
+          setSessions([]);
+        }),
+      );
+      unsubs.push(
+        subscribeActiveSessionPointer(setActiveSessionPointer, () => {
+          setActiveSessionPointer(null);
+        }),
+      );
+    }, 0);
 
     return () => {
+      cancelled = true;
+      window.clearTimeout(timer);
       unsubs.forEach((u) => u());
     };
-  }, [gateState, identity, effectiveRole, syncGeneration, pushError]);
+  }, [gateState, identityUid, effectiveRole, syncGeneration, pushError]);
 
   const myPermissions = useMemo(
     () =>
@@ -361,8 +373,10 @@ export const PortalDataProvider: React.FC<{ children: React.ReactNode }> = ({ ch
   const canReadAssets = Boolean(myPermissions['continuity.assets']);
 
   useEffect(() => {
-    if (gateState !== 'authenticated' || !identity) {
+    if (gateState !== 'authenticated' || !identityUid) {
       setTasks([]);
+      setTasksLoading(false);
+      setSubmissionsLoading(false);
       setProjects([]);
       setProjectTemplates([]);
       setSubmissions([]);
@@ -395,116 +409,153 @@ export const PortalDataProvider: React.FC<{ children: React.ReactNode }> = ({ ch
       return;
     }
 
+    // Reset scoped state cleanly when switching accounts or retrying sync
+    setTasks([]);
+    setSubmissions([]);
+    setTasksLoading(true);
+    setSubmissionsLoading(true);
+
+    let cancelled = false;
     const unsubs: Array<() => void> = [];
-    unsubs.push(subscribeTasks(canReadAllTasks, identity.uid, setTasks, pushError('tasks')));
-    unsubs.push(subscribeProjects(canReadAllProjects, identity.uid, setProjects, pushError('projects')));
-    unsubs.push(subscribeProjectTemplates(canManageProjects, setProjectTemplates, () => setProjectTemplates([])));
-    unsubs.push(
-      subscribeTaskSubmissions(canReadAllSubmissions, identity.uid, setSubmissions, pushError('task_submissions')),
-    );
-    unsubs.push(
-      subscribeCreditTransactions(
-        canReadAllCredits ? { maxItems: 200 } : { memberUid: identity.uid, maxItems: 100 },
-        setCreditTransactions,
-        pushError('credit_transactions'),
-      ),
-    );
-    unsubs.push(
-      subscribeFormResponses(canManageEvents, identity.uid, setFormResponses, pushError('form_responses')),
-    );
-    unsubs.push(
-      subscribeEventRegistrations(
-        canManageEvents,
-        identity.uid,
-        setEventRegistrations,
-        pushError('event_registrations'),
-      ),
-    );
-    unsubs.push(
-      subscribeCompetitionEntries(
-        canManageEvents,
-        identity.uid,
-        setCompetitionEntries,
-        pushError('competition_entries'),
-      ),
-    );
-    unsubs.push(
-      subscribeEventEntryLinks(canManageEvents, setEventEntryLinks, pushError('event_entry_links')),
-    );
-    unsubs.push(
-      subscribeJudgeScores(canManageEvents, identity.uid, setJudgeScores, pushError('judge_scores')),
-    );
-    unsubs.push(
-      subscribeCompetitionResults(
-        canManageEvents,
-        setCompetitionResults,
-        pushError('competition_results'),
-      ),
-    );
+    const timer = window.setTimeout(() => {
+      if (cancelled) return;
+      unsubs.push(
+        subscribeTasks(
+          canReadAllTasks,
+          identityUid,
+          (nextTasks) => {
+            setTasks(nextTasks);
+            setTasksLoading(false);
+          },
+          (err) => {
+            setTasksLoading(false);
+            pushError('tasks')(err);
+          },
+        ),
+      );
+      unsubs.push(subscribeProjects(canReadAllProjects, identityUid, setProjects, pushError('projects')));
+      unsubs.push(subscribeProjectTemplates(canManageProjects, setProjectTemplates, () => setProjectTemplates([])));
+      unsubs.push(
+        subscribeTaskSubmissions(
+          canReadAllSubmissions,
+          identityUid,
+          (nextSubs) => {
+            setSubmissions(nextSubs);
+            setSubmissionsLoading(false);
+          },
+          (err) => {
+            setSubmissionsLoading(false);
+            pushError('task_submissions')(err);
+          },
+        ),
+      );
+      unsubs.push(
+        subscribeCreditTransactions(
+          canReadAllCredits ? { maxItems: 200 } : { memberUid: identityUid, maxItems: 100 },
+          setCreditTransactions,
+          pushError('credit_transactions'),
+        ),
+      );
+      unsubs.push(
+        subscribeFormResponses(canManageEvents, identityUid, setFormResponses, pushError('form_responses')),
+      );
+      unsubs.push(
+        subscribeEventRegistrations(
+          canManageEvents,
+          identityUid,
+          setEventRegistrations,
+          pushError('event_registrations'),
+        ),
+      );
+      unsubs.push(
+        subscribeCompetitionEntries(
+          canManageEvents,
+          identityUid,
+          setCompetitionEntries,
+          pushError('competition_entries'),
+        ),
+      );
+      unsubs.push(
+        subscribeEventEntryLinks(canManageEvents, setEventEntryLinks, pushError('event_entry_links')),
+      );
+      unsubs.push(
+        subscribeJudgeScores(canManageEvents, identityUid, setJudgeScores, pushError('judge_scores')),
+      );
+      unsubs.push(
+        subscribeCompetitionResults(
+          canManageEvents,
+          setCompetitionResults,
+          pushError('competition_results'),
+        ),
+      );
 
-    if (canReadDirectoryAdmin) {
-      unsubs.push(subscribeMemberInvites(setMemberInvites, pushError('member_invites')));
-      unsubs.push(subscribeEnrollmentRequests(setEnrollmentRequests, pushError('enrollment_requests')));
-    } else {
-      setMemberInvites([]);
-      setEnrollmentRequests([]);
-    }
+      if (canReadDirectoryAdmin) {
+        unsubs.push(subscribeMemberInvites(setMemberInvites, pushError('member_invites')));
+        unsubs.push(subscribeEnrollmentRequests(setEnrollmentRequests, pushError('enrollment_requests')));
+      } else {
+        setMemberInvites([]);
+        setEnrollmentRequests([]);
+      }
 
-    // Stage 2.5 Website CMS subscriptions (public-safe collections for everyone + draft collections for authorized CMS editors)
-    unsubs.push(subscribeWebsitePublished('sampriti', setWebsitePublished, () => setWebsitePublished(null)));
-    unsubs.push(subscribeWebsiteReleases('sampriti', setWebsiteReleases, () => setWebsiteReleases([])));
-    unsubs.push(subscribeWebsitePageVersions(setWebsitePageVersions, () => setWebsitePageVersions([])));
-    unsubs.push(subscribePublicEventsProjection(setPublicEvents, () => setPublicEvents([])));
-    unsubs.push(subscribePublicAnnouncements(setPublicAnnouncements, () => setPublicAnnouncements([])));
-    unsubs.push(subscribePublicAchievements(setPublicAchievements, () => setPublicAchievements([])));
-    unsubs.push(subscribePublicResults(setPublicResults, () => setPublicResults([])));
+      // Stage 2.5 Website CMS subscriptions (public-safe collections for everyone + draft collections for authorized CMS editors)
+      unsubs.push(subscribeWebsitePublished('sampriti', setWebsitePublished, () => setWebsitePublished(null)));
+      unsubs.push(subscribeWebsiteReleases('sampriti', setWebsiteReleases, () => setWebsiteReleases([])));
+      unsubs.push(subscribeWebsitePageVersions(setWebsitePageVersions, () => setWebsitePageVersions([])));
+      unsubs.push(subscribePublicEventsProjection(setPublicEvents, () => setPublicEvents([])));
+      unsubs.push(subscribePublicAnnouncements(setPublicAnnouncements, () => setPublicAnnouncements([])));
+      unsubs.push(subscribePublicAchievements(setPublicAchievements, () => setPublicAchievements([])));
+      unsubs.push(subscribePublicResults(setPublicResults, () => setPublicResults([])));
 
-    if (canAccessCms) {
-      unsubs.push(subscribeWebsiteDraft('sampriti', setWebsiteDraft, () => setWebsiteDraft(null)));
-      unsubs.push(subscribeWebsitePages(setWebsitePages, () => setWebsitePages([])));
-      unsubs.push(subscribePublications(setPublications, () => setPublications([])));
-      unsubs.push(subscribeEditorialBoards(setEditorialBoards, () => setEditorialBoards([])));
-      unsubs.push(subscribeMediaAssets(setMediaAssets, () => setMediaAssets([])));
-    } else {
-      setWebsiteDraft(null);
-      setWebsitePages([]);
-      unsubs.push(subscribePublishedPublicationsOnly(setPublications, () => setPublications([])));
-      unsubs.push(subscribePublishedEditorialBoardsOnly(setEditorialBoards, () => setEditorialBoards([])));
-      unsubs.push(subscribePublishedMediaAssetsOnly(setMediaAssets, () => setMediaAssets([])));
-    }
+      if (canAccessCms) {
+        unsubs.push(subscribeWebsiteDraft('sampriti', setWebsiteDraft, () => setWebsiteDraft(null)));
+        unsubs.push(subscribeWebsitePages(setWebsitePages, () => setWebsitePages([])));
+        unsubs.push(subscribePublications(setPublications, () => setPublications([])));
+        unsubs.push(subscribeEditorialBoards(setEditorialBoards, () => setEditorialBoards([])));
+        unsubs.push(subscribeMediaAssets(setMediaAssets, () => setMediaAssets([])));
+      } else {
+        setWebsiteDraft(null);
+        setWebsitePages([]);
+        unsubs.push(subscribePublishedPublicationsOnly(setPublications, () => setPublications([])));
+        unsubs.push(subscribePublishedEditorialBoardsOnly(setEditorialBoards, () => setEditorialBoards([])));
+        unsubs.push(subscribePublishedMediaAssetsOnly(setMediaAssets, () => setMediaAssets([])));
+      }
 
-    if (canReadBackups) {
-      unsubs.push(subscribeBackupRecords(setBackupRecords, () => setBackupRecords([])));
-      unsubs.push(subscribeHandoverRecords(setHandoverRecords, () => setHandoverRecords([])));
-    } else {
-      setBackupRecords([]);
-      setHandoverRecords([]);
-    }
+      if (canReadBackups) {
+        unsubs.push(subscribeBackupRecords(setBackupRecords, () => setBackupRecords([])));
+        unsubs.push(subscribeHandoverRecords(setHandoverRecords, () => setHandoverRecords([])));
+      } else {
+        setBackupRecords([]);
+        setHandoverRecords([]);
+      }
 
-    if (canReadRecovery) {
-      unsubs.push(subscribeRecoveryLogs(setRecoveryLogs, () => setRecoveryLogs([])));
-    } else {
-      setRecoveryLogs([]);
-    }
+      if (canReadRecovery) {
+        unsubs.push(subscribeRecoveryLogs(setRecoveryLogs, () => setRecoveryLogs([])));
+      } else {
+        setRecoveryLogs([]);
+      }
 
-    if (canReadAssets) {
-      unsubs.push(subscribeInstitutionalAssets(setInstitutionalAssets, () => setInstitutionalAssets([])));
-    } else {
-      setInstitutionalAssets([]);
-    }
+      if (canReadAssets) {
+        unsubs.push(subscribeInstitutionalAssets(setInstitutionalAssets, () => setInstitutionalAssets([])));
+      } else {
+        setInstitutionalAssets([]);
+      }
 
-    if (effectiveRole === 'super_admin' && identity.emailVerified) {
-      unsubs.push(subscribeExportManifests(setExportManifests, () => setExportManifests([])));
-    } else {
-      setExportManifests([]);
-    }
+      if (effectiveRole === 'super_admin' && identityEmailVerified) {
+        unsubs.push(subscribeExportManifests(setExportManifests, () => setExportManifests([])));
+      } else {
+        setExportManifests([]);
+      }
+    }, 0);
 
     return () => {
+      cancelled = true;
+      window.clearTimeout(timer);
       unsubs.forEach((u) => u());
     };
   }, [
     gateState,
-    identity,
+    identityUid,
+    identityEmailVerified,
     effectiveRole,
     canReadAllTasks,
     canReadAllSubmissions,
@@ -637,6 +688,8 @@ export const PortalDataProvider: React.FC<{ children: React.ReactNode }> = ({ ch
         legacyBaselineSessionId,
         events,
         tasks,
+        tasksLoading,
+        submissionsLoading,
         projects,
         projectTemplates,
         scopedEvents,

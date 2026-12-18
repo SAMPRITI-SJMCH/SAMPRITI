@@ -98,17 +98,18 @@ export function formatDateInTimezone(
 export function getTimeAppropriateGreeting(
   timeZone = DEFAULT_OPERATIONAL_TIMEZONE,
   nowMs = Date.now(),
-): 'Good morning' | 'Good afternoon' | 'Good evening' {
+): 'Good morning' | 'Good afternoon' | 'Good evening' | 'Welcome back' {
   const tz = resolveOperationalTimezone(timeZone);
   const hourStr = new Intl.DateTimeFormat('en-US', {
     timeZone: tz,
     hour: '2-digit',
     hour12: false,
   }).format(new Date(nowMs));
-  const hour = Number(hourStr);
-  if (hour < 12) return 'Good morning';
-  if (hour < 17) return 'Good afternoon';
-  return 'Good evening';
+  const hour = Number(hourStr) % 24;
+  if (hour >= 5 && hour < 12) return 'Good morning';
+  if (hour >= 12 && hour < 17) return 'Good afternoon';
+  if (hour >= 17 && hour < 22) return 'Good evening';
+  return 'Welcome back';
 }
 
 /**

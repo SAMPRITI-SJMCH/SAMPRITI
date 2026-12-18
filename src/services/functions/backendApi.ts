@@ -39,6 +39,7 @@ async function callBackend<TReq, TRes>(name: string, payload: TReq): Promise<TRe
 const cloudFunctionsApi = {
   syncSelfMemberProfile: (payload: {
     name?: string;
+    preferredName?: string;
     designation?: string;
     batchOrDepartment?: string;
     phone?: string;

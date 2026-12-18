@@ -46,6 +46,8 @@ export const ConfigurationProvider: React.FC<{ children: React.ReactNode }> = ({
 
   const isStaff = effectiveRole === 'super_admin' || effectiveRole === 'secretary';
 
+  const identityUid = identity?.uid || '';
+
   useEffect(() => {
     if (gateState !== 'authenticated' && gateState !== 'pending_approval') {
       setPublishedConfig(DEFAULT_PUBLISHED_CONFIG);
@@ -56,35 +58,41 @@ export const ConfigurationProvider: React.FC<{ children: React.ReactNode }> = ({
       return;
     }
 
+    let cancelled = false;
     const unsubs: Array<() => void> = [];
-    unsubs.push(
-      subscribePublishedConfig((cfg, existsFlag) => {
-        setPublishedConfig(cfg);
-        setHasPublishedDoc(existsFlag);
-      }),
-    );
+    const timer = window.setTimeout(() => {
+      if (cancelled) return;
+      unsubs.push(
+        subscribePublishedConfig((cfg, existsFlag) => {
+          setPublishedConfig(cfg);
+          setHasPublishedDoc(existsFlag);
+        }),
+      );
 
-    if (gateState === 'authenticated' && isStaff && identity) {
-      unsubs.push(
-        subscribeDraftConfig((draft) => {
-          setDraftConfig(draft);
-        }),
-      );
-      unsubs.push(
-        subscribeConfigVersions((vers) => {
-          setVersions(vers);
-        }),
-      );
-    } else {
-      setDraftConfig(null);
-      setVersions([]);
-      setIsPreviewingDraft(false);
-    }
+      if (gateState === 'authenticated' && isStaff && identityUid) {
+        unsubs.push(
+          subscribeDraftConfig((draft) => {
+            setDraftConfig(draft);
+          }),
+        );
+        unsubs.push(
+          subscribeConfigVersions((vers) => {
+            setVersions(vers);
+          }),
+        );
+      } else {
+        setDraftConfig(null);
+        setVersions([]);
+        setIsPreviewingDraft(false);
+      }
+    }, 0);
 
     return () => {
+      cancelled = true;
+      window.clearTimeout(timer);
       unsubs.forEach((u) => u());
     };
-  }, [gateState, isStaff, identity]);
+  }, [gateState, isStaff, identityUid]);
 
   // Isolated live preview strictly in caller's own session
   const activeConfig: PublishedPortalConfiguration = useMemo(() => {

@@ -388,6 +388,7 @@ async function syncProjectAggregateSpark(
 export const sparkBackendApi = {
   async syncSelfMemberProfile(payload: {
     name?: string;
+    preferredName?: string;
     designation?: string;
     batchOrDepartment?: string;
     phone?: string;
@@ -580,6 +581,7 @@ export const sparkBackendApi = {
     if (Object.keys(payload).length > 0) {
       const updates: Record<string, unknown> = { updatedAt: now };
       if (payload.name !== undefined) updates.name = payload.name.trim().slice(0, 120);
+      if (payload.preferredName !== undefined) updates.preferredName = payload.preferredName.trim().slice(0, 60);
       if (payload.designation !== undefined) updates.designation = payload.designation.trim().slice(0, 120);
       if (payload.batchOrDepartment !== undefined) updates.batchOrDepartment = payload.batchOrDepartment.trim().slice(0, 120);
       if (payload.bio !== undefined) updates.bio = payload.bio.trim().slice(0, 800);
@@ -1225,8 +1227,8 @@ export const sparkBackendApi = {
     const existing = payload.teamId ? await getDoc(ref) : null;
     const isAppointedTeamLeader = Boolean(
       payload.teamId &&
-        existing?.exists() &&
-        existing.data().leaderUid === user.uid,
+      existing?.exists() &&
+      existing.data().leaderUid === user.uid,
     );
 
     if (!hasGlobalTeamPerm && !isAppointedTeamLeader) {
@@ -1585,8 +1587,8 @@ export const sparkBackendApi = {
     });
     const hasGlobalProjAccess = Boolean(
       callerCtx.permissions['projects.manage'] ||
-        callerCtx.permissions['tasks.manage'] ||
-        callerCtx.permissions['submissions.review'],
+      callerCtx.permissions['tasks.manage'] ||
+      callerCtx.permissions['submissions.review'],
     );
     const projectIdsToSync = Array.from(
       new Set([projectIdTrimmed, String(existingData?.projectId || '')].filter(Boolean)),
@@ -1616,8 +1618,8 @@ export const sparkBackendApi = {
         user.uid,
         Boolean(
           callerCtx.permissions['projects.manage'] ||
-            callerCtx.permissions['tasks.manage'] ||
-            callerCtx.permissions['submissions.review'],
+          callerCtx.permissions['tasks.manage'] ||
+          callerCtx.permissions['submissions.review'],
         ),
       );
     }
@@ -1783,8 +1785,8 @@ export const sparkBackendApi = {
       }
 
       const wfSnapshot = taskData.workflowSnapshot as WorkflowTemplateDefinition | undefined;
-      if (wfSnapshot) {
-        const reqs = wfSnapshot.submissionRequirements;
+      const reqs = wfSnapshot?.submissionRequirements;
+      if (wfSnapshot && reqs) {
         const trimmedSummary = payload.summary.trim();
         if (reqs.requireSummary && trimmedSummary.length < (reqs.minSummaryLength || 0)) {
           throw new Error(
@@ -2123,8 +2125,8 @@ export const sparkBackendApi = {
         user.uid,
         Boolean(
           callerCtx.permissions['projects.manage'] ||
-            callerCtx.permissions['tasks.manage'] ||
-            callerCtx.permissions['submissions.review'],
+          callerCtx.permissions['tasks.manage'] ||
+          callerCtx.permissions['submissions.review'],
         ),
       );
     }
@@ -2138,7 +2140,7 @@ export const sparkBackendApi = {
           ? `Approved by ${reviewerName}. +${txResult.creditsAwarded} verified credits.`
           : payload.reviewNotes || 'Review status updated.',
       actionRoute: '/tasks',
-    }).catch(() => {});
+    }).catch(() => { });
     await writeAudit({
       actorUid: user.uid,
       actorEmail: user.email,
