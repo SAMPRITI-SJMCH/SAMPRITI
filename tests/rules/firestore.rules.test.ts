@@ -4947,3 +4947,226 @@ describe('5D.2C.1: direct untrusted client writes', () => {
     await assertFails(deleteDoc(doc(adminDb, 'institutional_report_versions', 'rpt_1_v1')));
   });
 });
+
+describe('26. Phase 5D.3C-A — Certification, Recognition & Official Letters Security', () => {
+  it('enforces restricted high-trust perms, non-self-approval, immutable snapshots, anti-enumeration, monotonic counters, and executive-only letter isolation', async () => {
+    const adminDb = testEnv
+      .authenticatedContext('admin1', { email: 'official-society@example.org', email_verified: true })
+      .firestore();
+    const secDb = testEnv
+      .authenticatedContext('sec1', { email: 'sec1@example.org', email_verified: true })
+      .firestore();
+    const mem1Db = testEnv
+      .authenticatedContext('mem1', { email: 'mem1@example.org', email_verified: true })
+      .firestore();
+    const mem2Db = testEnv
+      .authenticatedContext('mem2', { email: 'mem2@example.org', email_verified: true })
+      .firestore();
+    const unauthDb = testEnv.unauthenticatedContext().firestore();
+
+    // Seed archived session for archived-session write rejection test
+    await testEnv.withSecurityRulesDisabled(async (ctx) => {
+      await setDoc(doc(ctx.firestore(), 'academic_sessions', 'sess_archived_5d3ca'), {
+        id: 'sess_archived_5d3ca',
+        status: 'archived',
+      });
+    });
+
+    // Built-in secretary CANNOT manage certificate templates (restricted permission)
+    await assertFails(
+      setDoc(doc(secDb, 'certificate_templates', 'tpl_cert_1'), {
+        id: 'tpl_cert_1',
+        name: 'Rogue Template',
+        kind: 'certificate',
+        status: 'draft',
+      }),
+    );
+
+    // Super Admin creates template & immutable version
+    await assertSucceeds(
+      setDoc(doc(adminDb, 'certificate_templates', 'tpl_cert_1'), {
+        id: 'tpl_cert_1',
+        name: 'SAMPRITI Participation Certificate',
+        kind: 'certificate',
+        status: 'active',
+        currentVersion: 1,
+      }),
+    );
+    await assertSucceeds(
+      setDoc(doc(adminDb, 'certificate_template_versions', 'tpl_cert_1__v1'), {
+        id: 'tpl_cert_1__v1',
+        templateId: 'tpl_cert_1',
+        versionNumber: 1,
+      }),
+    );
+    await assertFails(
+      updateDoc(doc(adminDb, 'certificate_template_versions', 'tpl_cert_1__v1'), { versionNumber: 2 }),
+    );
+    await assertFails(deleteDoc(doc(adminDb, 'certificate_template_versions', 'tpl_cert_1__v1')));
+
+    // Draft in archived session denied
+    await assertFails(
+      setDoc(doc(secDb, 'certificates', 'cert_archived'), {
+        id: 'cert_archived',
+        sessionId: 'sess_archived_5d3ca',
+        preparedByUid: 'sec1',
+        recipientUid: 'mem1',
+        status: 'draft',
+        referenceNumber: null,
+        verificationId: null,
+        contentRevision: 1,
+      }),
+    );
+
+    // Ordinary member CANNOT create certificate draft
+    await assertFails(
+      setDoc(doc(mem1Db, 'certificates', 'cert_rogue'), {
+        id: 'cert_rogue',
+        preparedByUid: 'mem1',
+        recipientUid: 'mem1',
+        status: 'draft',
+        referenceNumber: null,
+        verificationId: null,
+        contentRevision: 1,
+      }),
+    );
+
+    // Secretary prepares draft for mem1 and submits for approval
+    await assertSucceeds(
+      setDoc(doc(secDb, 'certificates', 'cert_1'), {
+        id: 'cert_1',
+        preparedByUid: 'sec1',
+        recipientUid: 'mem1',
+        status: 'draft',
+        referenceNumber: null,
+        verificationId: null,
+        contentRevision: 1,
+      }),
+    );
+    // Ordinary member cannot read unpublished draft
+    await assertFails(getDoc(doc(mem1Db, 'certificates', 'cert_1')));
+    await assertSucceeds(
+      updateDoc(doc(secDb, 'certificates', 'cert_1'), { status: 'pending_approval' }),
+    );
+
+    // Self-approval by preparer (sec1) denied
+    await assertFails(
+      updateDoc(doc(secDb, 'certificates', 'cert_1'), { status: 'approved', approvedContentRevision: 1 }),
+    );
+
+    // Super Admin approves (distinct from preparer & recipient)
+    await assertSucceeds(
+      updateDoc(doc(adminDb, 'certificates', 'cert_1'), { status: 'approved', approvedContentRevision: 1 }),
+    );
+
+    // Built-in secretary CANNOT issue (certificates.issue is restricted)
+    await assertFails(
+      updateDoc(doc(secDb, 'certificates', 'cert_1'), {
+        status: 'issued',
+        referenceNumber: 'SMP/2026-27/CERT/0001',
+        verificationId: '0123456789abcdef0123456789abcdef',
+        snapshotHashSha256: 'abc123',
+      }),
+    );
+
+    // Monotonic counter creation & update; decrement denied
+    await assertSucceeds(
+      setDoc(doc(adminDb, 'certificate_counters', '2026-27__certificate'), {
+        id: '2026-27__certificate',
+        sessionId: '2026-27',
+        prefix: 'CERT',
+        kind: 'certificate',
+        nextSeq: 2,
+      }),
+    );
+    await assertFails(
+      updateDoc(doc(adminDb, 'certificate_counters', '2026-27__certificate'), { nextSeq: 1 }),
+    );
+    await assertSucceeds(
+      updateDoc(doc(adminDb, 'certificate_counters', '2026-27__certificate'), { nextSeq: 3 }),
+    );
+
+    // Super Admin issues certificate, writes immutable snapshot, dedupe lock, and verification index
+    await assertSucceeds(
+      updateDoc(doc(adminDb, 'certificates', 'cert_1'), {
+        status: 'issued',
+        referenceNumber: 'SMP/2026-27/CERT/0001',
+        verificationId: '0123456789abcdef0123456789abcdef',
+        snapshotHashSha256: 'a'.repeat(64),
+      }),
+    );
+    await assertSucceeds(
+      setDoc(doc(adminDb, 'certificate_dedupe', 'cert__part__2026__evt1__mem1'), {
+        id: 'cert__part__2026__evt1__mem1',
+        dedupeKey: 'cert__part__2026__evt1__mem1',
+        credentialId: 'cert_1',
+      }),
+    );
+    await assertFails(
+      setDoc(doc(adminDb, 'certificate_dedupe', 'cert__part__2026__evt1__mem1'), {
+        id: 'cert__part__2026__evt1__mem1',
+        dedupeKey: 'cert__part__2026__evt1__mem1',
+        credentialId: 'cert_2',
+      }),
+    );
+    await assertSucceeds(
+      setDoc(doc(adminDb, 'certificate_versions', 'cert_1__issued'), {
+        id: 'cert_1__issued',
+        credentialId: 'cert_1',
+        recipientUid: 'mem1',
+        referenceNumber: 'SMP/2026-27/CERT/0001',
+      }),
+    );
+    await assertFails(updateDoc(doc(adminDb, 'certificate_versions', 'cert_1__issued'), { referenceNumber: 'TAMPER' }));
+    await assertFails(deleteDoc(doc(adminDb, 'certificate_versions', 'cert_1__issued')));
+
+    // Recipient mem1 can read own issued cert; peer mem2 cannot
+    await assertSucceeds(getDoc(doc(mem1Db, 'certificates', 'cert_1')));
+    await assertFails(getDoc(doc(mem2Db, 'certificates', 'cert_1')));
+
+    // Verification index: point get allowed for signed-in member, denied for unauth, list ALWAYS denied
+    await assertSucceeds(
+      setDoc(doc(adminDb, 'certificate_verification_index', '0123456789abcdef0123456789abcdef'), {
+        verificationId: '0123456789abcdef0123456789abcdef',
+        referenceNumber: 'SMP/2026-27/CERT/0001',
+        status: 'valid',
+      }),
+    );
+    await assertSucceeds(
+      getDoc(doc(mem2Db, 'certificate_verification_index', '0123456789abcdef0123456789abcdef')),
+    );
+    await assertFails(
+      getDoc(doc(unauthDb, 'certificate_verification_index', '0123456789abcdef0123456789abcdef')),
+    );
+    await assertFails(getDocs(collection(mem1Db, 'certificate_verification_index')));
+
+    // Revocation requires reason >= 5 chars and revoked cert cannot be reactivated
+    await assertFails(
+      updateDoc(doc(adminDb, 'certificates', 'cert_1'), { status: 'revoked', revocationReason: 'bad' }),
+    );
+    await assertSucceeds(
+      updateDoc(doc(adminDb, 'certificates', 'cert_1'), {
+        status: 'revoked',
+        revocationReason: 'Issued in error — duplicate workshop entry',
+      }),
+    );
+    await assertFails(updateDoc(doc(adminDb, 'certificates', 'cert_1'), { status: 'issued' }));
+    await assertFails(deleteDoc(doc(adminDb, 'certificates', 'cert_1')));
+
+    // Executive-only letter strictly isolated from both ordinary members and regular Secretary
+    await testEnv.withSecurityRulesDisabled(async (ctx) => {
+      await setDoc(doc(ctx.firestore(), 'official_letters', 'ltr_exec_1'), {
+        id: 'ltr_exec_1',
+        letterType: 'clarification_notice',
+        confidentialityLevel: 'executive_only',
+        recipientUid: 'mem1',
+        preparedByUid: 'admin1',
+        status: 'issued',
+        referenceNumber: 'SMP/2026-27/LTR/0001',
+      });
+    });
+    await assertFails(getDoc(doc(mem1Db, 'official_letters', 'ltr_exec_1')));
+    await assertFails(getDoc(doc(secDb, 'official_letters', 'ltr_exec_1')));
+    await assertSucceeds(getDoc(doc(adminDb, 'official_letters', 'ltr_exec_1')));
+  });
+});

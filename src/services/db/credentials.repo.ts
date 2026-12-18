@@ -1,0 +1,457 @@
+import {
+  collection,
+  doc,
+  getDoc,
+  getDocs,
+  limit,
+  orderBy,
+  query,
+  runTransaction,
+  startAfter,
+  where,
+  writeBatch,
+  type QueryConstraint,
+  type QueryDocumentSnapshot,
+} from 'firebase/firestore';
+import { getFirebaseClient } from '@/services/firebase/client';
+import { COLLECTIONS } from '@/services/db/collections';
+import {
+  buildCredentialCounterId,
+  buildMinimalVerificationIndexRecord,
+  canTransitionCredentialStatus,
+  computeCredentialSnapshotHash,
+  formatReferenceNumber,
+  generateVerificationId,
+  isApprovalQuorumSatisfied,
+  reserveSequenceRange,
+  validateCertificateTemplateElements,
+} from '@/utils/credentialsEngine';
+import type {
+  CertificateCounterRecord,
+  CertificateRecord,
+  CertificateSnapshotVersion,
+  CertificateTemplateRecord,
+  CertificateTemplateVersion,
+  CredentialCorrectionRequest,
+  CredentialKind,
+  CredentialVerificationIndexRecord,
+  OfficialLetterRecord,
+  OfficialLetterSnapshotVersion,
+  RecognitionRecord,
+} from '@/types/domain';
+
+const DEFAULT_PAGE_SIZE = 25;
+
+export interface PaginatedResult<T> {
+  items: T[];
+  lastCursor: QueryDocumentSnapshot | null;
+  hasMore: boolean;
+}
+
+export async function listCertificateTemplates(options: {
+  kind?: CredentialKind;
+  status?: 'draft' | 'active' | 'archived';
+  pageSize?: number;
+  cursor?: QueryDocumentSnapshot | null;
+} = {}): Promise<PaginatedResult<CertificateTemplateRecord>> {
+  const { db } = getFirebaseClient();
+  const pageSize = Math.min(options.pageSize || DEFAULT_PAGE_SIZE, 50);
+  const constraints: QueryConstraint[] = [];
+  if (options.kind) constraints.push(where('kind', '==', options.kind));
+  if (options.status) constraints.push(where('status', '==', options.status));
+  constraints.push(orderBy('updatedAt', 'desc'));
+  if (options.cursor) constraints.push(startAfter(options.cursor));
+  constraints.push(limit(pageSize + 1));
+
+  const snap = await getDocs(query(collection(db, COLLECTIONS.CERTIFICATE_TEMPLATES), ...constraints));
+  const hasMore = snap.docs.length > pageSize;
+  const pageDocs = hasMore ? snap.docs.slice(0, pageSize) : snap.docs;
+  return {
+    items: pageDocs.map((d) => d.data() as CertificateTemplateRecord),
+    lastCursor: pageDocs.length > 0 ? pageDocs[pageDocs.length - 1] : null,
+    hasMore,
+  };
+}
+
+export async function saveCertificateTemplateDraft(template: CertificateTemplateRecord): Promise<void> {
+  const validation = validateCertificateTemplateElements(template.elements);
+  if (!validation.valid) {
+    throw new Error(`Invalid certificate template elements: ${validation.errors.join(' ')}`);
+  }
+  const { db } = getFirebaseClient();
+  await writeBatch(db)
+    .set(doc(db, COLLECTIONS.CERTIFICATE_TEMPLATES, template.id), template, { merge: false })
+    .commit();
+}
+
+export async function publishCertificateTemplateVersion(params: {
+  template: CertificateTemplateRecord;
+  publishedByUid: string;
+  publishedByName: string;
+}): Promise<CertificateTemplateVersion> {
+  const validation = validateCertificateTemplateElements(params.template.elements);
+  if (!validation.valid) {
+    throw new Error(`Invalid certificate template elements: ${validation.errors.join(' ')}`);
+  }
+  const { db } = getFirebaseClient();
+  const nextVersion = params.template.currentVersion + 1;
+  const versionId = `${params.template.id}__v${nextVersion}`;
+  const now = new Date().toISOString();
+
+  const versionDoc: CertificateTemplateVersion = {
+    id: versionId,
+    templateId: params.template.id,
+    versionNumber: nextVersion,
+    name: params.template.name,
+    kind: params.template.kind,
+    categoryKey: params.template.categoryKey,
+    layout: params.template.layout,
+    elements: params.template.elements,
+    signatorySlots: params.template.signatorySlots,
+    ...(params.template.assetRefs ? { assetRefs: params.template.assetRefs } : {}),
+    footerDisclaimer: params.template.footerDisclaimer,
+    publishedByUid: params.publishedByUid,
+    publishedByName: params.publishedByName,
+    publishedAt: now,
+  };
+
+  const batch = writeBatch(db);
+  batch.set(doc(db, COLLECTIONS.CERTIFICATE_TEMPLATES, params.template.id), {
+    ...params.template,
+    status: 'active',
+    currentVersion: nextVersion,
+    updatedByUid: params.publishedByUid,
+    updatedAt: now,
+  });
+  batch.set(doc(db, COLLECTIONS.CERTIFICATE_TEMPLATE_VERSIONS, versionId), versionDoc);
+  await batch.commit();
+  return versionDoc;
+}
+
+/**
+ * Transaction-safe single or bulk sequence allocation.
+ * Unused numbers from a failed bulk operation are NEVER returned or reused.
+ */
+export async function allocateCredentialReferenceRange(params: {
+  sessionId: string;
+  kind: CredentialKind;
+  format: string;
+  count: number;
+}): Promise<{ counterId: string; startSeq: number; endSeqInclusive: number; referenceNumbers: string[] }> {
+  const { db } = getFirebaseClient();
+  const counterId = buildCredentialCounterId(params.sessionId, params.kind);
+  const counterRef = doc(db, COLLECTIONS.CERTIFICATE_COUNTERS, counterId);
+  const now = new Date().toISOString();
+
+  const result = await runTransaction(db, async (tx) => {
+    const snap = await tx.get(counterRef);
+    const existing = snap.exists() ? (snap.data() as CertificateCounterRecord) : null;
+    const currentNextSeq = existing ? existing.nextSeq : 1;
+    const reservation = reserveSequenceRange(currentNextSeq, params.count);
+    const updated: CertificateCounterRecord = {
+      id: counterId,
+      sessionId: params.sessionId,
+      prefix: params.kind === 'certificate' ? 'CERT' : params.kind === 'award' ? 'AWD' : 'LTR',
+      kind: params.kind,
+      nextSeq: reservation.newNextSeq,
+      reservedCount: (existing?.reservedCount || 0) + params.count,
+      updatedAt: now,
+    };
+    tx.set(counterRef, updated);
+    return reservation;
+  });
+
+  return {
+    counterId,
+    startSeq: result.startSeq,
+    endSeqInclusive: result.endSeqInclusive,
+    referenceNumbers: result.numbers.map((sequenceNumber) =>
+      formatReferenceNumber({
+        format: params.format,
+        sessionId: params.sessionId,
+        sequenceNumber,
+        kind: params.kind,
+      }),
+    ),
+  };
+}
+
+export async function issueApprovedCertificate(params: {
+  certificateId: string;
+  templateVersion: CertificateTemplateVersion;
+  format: string;
+  actorUid: string;
+  actorName: string;
+  issuerLine?: string;
+}): Promise<{ certificate: CertificateRecord; snapshot: CertificateSnapshotVersion; verification: CredentialVerificationIndexRecord }> {
+  const { db } = getFirebaseClient();
+  const certRef = doc(db, COLLECTIONS.CERTIFICATES, params.certificateId);
+  const now = new Date().toISOString();
+
+  // Pre-generate candidate verificationId outside the transaction (checked for collision inside).
+  const candidateVerificationId = generateVerificationId();
+
+  const txResult = await runTransaction(db, async (tx) => {
+    const certSnap = await tx.get(certRef);
+    if (!certSnap.exists()) {
+      throw new Error('Certificate record not found.');
+    }
+    const cert = certSnap.data() as CertificateRecord;
+
+    // Idempotent retry: if already issued, return existing state without consuming another counter number.
+    if (cert.status === 'issued' && cert.referenceNumber && cert.verificationId) {
+      const existingVerSnap = await tx.get(doc(db, COLLECTIONS.CERTIFICATE_VERSIONS, `${cert.id}__issued`));
+      const existingIdxSnap = await tx.get(doc(db, COLLECTIONS.CERTIFICATE_VERIFICATION_INDEX, cert.verificationId));
+      return {
+        alreadyIssued: true,
+        certificate: cert,
+        snapshot: existingVerSnap.data() as CertificateSnapshotVersion,
+        verification: existingIdxSnap.data() as CredentialVerificationIndexRecord,
+      };
+    }
+
+    if (!canTransitionCredentialStatus(cert.status, 'issued')) {
+      throw new Error(`Certificate cannot be issued from status "${cert.status}".`);
+    }
+    if (
+      !isApprovalQuorumSatisfied({
+        mode: cert.approvalMode,
+        slots: cert.approvalSlots,
+        committeeQuorum: cert.committeeQuorum,
+        contentRevision: cert.contentRevision,
+        approvedContentRevision: cert.approvedContentRevision,
+      })
+    ) {
+      throw new Error('Required distinct approvals for the current content revision are not satisfied.');
+    }
+
+    const dedupeRef = doc(db, COLLECTIONS.CERTIFICATE_DEDUPE, cert.dedupeKey);
+    const dedupeSnap = await tx.get(dedupeRef);
+    if (dedupeSnap.exists() && dedupeSnap.data()?.credentialId !== cert.id) {
+      throw new Error('Duplicate issuance blocked: another credential already holds this dedupe key.');
+    }
+
+    const verificationRef = doc(db, COLLECTIONS.CERTIFICATE_VERIFICATION_INDEX, candidateVerificationId);
+    const verificationCollision = await tx.get(verificationRef);
+    if (verificationCollision.exists()) {
+      throw new Error('Verification ID collision detected. Please retry issuance.');
+    }
+
+    const counterId = buildCredentialCounterId(cert.sessionId, 'certificate');
+    const counterRef = doc(db, COLLECTIONS.CERTIFICATE_COUNTERS, counterId);
+    const counterSnap = await tx.get(counterRef);
+    const currentNextSeq = counterSnap.exists() ? (counterSnap.data() as CertificateCounterRecord).nextSeq : 1;
+    const referenceNumber = formatReferenceNumber({
+      format: params.format,
+      sessionId: cert.sessionId,
+      sequenceNumber: currentNextSeq,
+      kind: 'certificate',
+    });
+
+    const snapshotBase = {
+      id: `${cert.id}__issued`,
+      credentialId: cert.id,
+      kind: 'certificate' as const,
+      eventType: 'issued' as const,
+      referenceNumber,
+      verificationId: candidateVerificationId,
+      sessionId: cert.sessionId,
+      sessionLabel: cert.sessionLabel,
+      categoryKey: cert.categoryKey,
+      categoryLabel: cert.categoryLabel,
+      recipientUid: cert.recipientUid,
+      recipientName: cert.recipientName,
+      ...(cert.recipientDesignation ? { recipientDesignation: cert.recipientDesignation } : {}),
+      title: cert.title,
+      citation: cert.citation,
+      ...(cert.sourceRef ? { sourceRef: cert.sourceRef } : {}),
+      signatories: cert.signatoriesSnapshot,
+      templateVersionId: params.templateVersion.id,
+      layoutSnapshot: params.templateVersion.layout,
+      elementsSnapshot: params.templateVersion.elements,
+      signatorySlotsSnapshot: params.templateVersion.signatorySlots,
+      footerDisclaimer: params.templateVersion.footerDisclaimer,
+      approvalHistory: cert.approvalSlots,
+      issuedByUid: params.actorUid,
+      issuedByName: params.actorName,
+      issuedAt: now,
+    };
+
+    const snapshotHashSha256 = await computeCredentialSnapshotHash(snapshotBase);
+    const snapshot: CertificateSnapshotVersion = { ...snapshotBase, snapshotHashSha256 };
+    const verification = buildMinimalVerificationIndexRecord({
+      snapshot,
+      status: 'valid',
+      credentialType: cert.categoryLabel,
+      issuerLine: params.issuerLine,
+      nowIso: now,
+    });
+
+    const updatedCert: CertificateRecord = {
+      ...cert,
+      referenceNumber,
+      verificationId: candidateVerificationId,
+      templateVersionId: params.templateVersion.id,
+      status: 'issued',
+      issuedByUid: params.actorUid,
+      issuedByName: params.actorName,
+      issuedAt: now,
+      snapshotHashSha256,
+      history: [
+        ...cert.history,
+        { at: now, actorUid: params.actorUid, actorName: params.actorName, action: 'issued', note: referenceNumber },
+      ],
+      updatedAt: now,
+    };
+
+    tx.set(counterRef, {
+      id: counterId,
+      sessionId: cert.sessionId,
+      prefix: 'CERT',
+      kind: 'certificate',
+      nextSeq: currentNextSeq + 1,
+      reservedCount: (counterSnap.exists() ? (counterSnap.data() as CertificateCounterRecord).reservedCount || 0 : 0) + 1,
+      updatedAt: now,
+    });
+    tx.set(dedupeRef, {
+      id: cert.dedupeKey,
+      dedupeKey: cert.dedupeKey,
+      credentialId: cert.id,
+      kind: 'certificate',
+      sessionId: cert.sessionId,
+      createdAt: now,
+      createdByUid: params.actorUid,
+    });
+    tx.set(certRef, updatedCert);
+    tx.set(doc(db, COLLECTIONS.CERTIFICATE_VERSIONS, snapshot.id), snapshot);
+    tx.set(verificationRef, verification);
+
+    return {
+      alreadyIssued: false,
+      certificate: updatedCert,
+      snapshot,
+      verification,
+    };
+  });
+
+  return {
+    certificate: txResult.certificate,
+    snapshot: txResult.snapshot,
+    verification: txResult.verification,
+  };
+}
+
+export async function listCertificatesForMember(options: {
+  recipientUid: string;
+  pageSize?: number;
+  cursor?: QueryDocumentSnapshot | null;
+}): Promise<PaginatedResult<CertificateRecord>> {
+  const { db } = getFirebaseClient();
+  const pageSize = Math.min(options.pageSize || DEFAULT_PAGE_SIZE, 50);
+  const constraints: QueryConstraint[] = [
+    where('recipientUid', '==', options.recipientUid),
+    where('status', 'in', ['issued', 'revoked', 'superseded', 'archived']),
+    orderBy('updatedAt', 'desc'),
+  ];
+  if (options.cursor) constraints.push(startAfter(options.cursor));
+  constraints.push(limit(pageSize + 1));
+
+  const snap = await getDocs(query(collection(db, COLLECTIONS.CERTIFICATES), ...constraints));
+  const hasMore = snap.docs.length > pageSize;
+  const pageDocs = hasMore ? snap.docs.slice(0, pageSize) : snap.docs;
+  return {
+    items: pageDocs.map((d) => d.data() as CertificateRecord),
+    lastCursor: pageDocs.length > 0 ? pageDocs[pageDocs.length - 1] : null,
+    hasMore,
+  };
+}
+
+export async function getVerificationIndexRecord(
+  verificationId: string,
+): Promise<CredentialVerificationIndexRecord | null> {
+  const { db } = getFirebaseClient();
+  const snap = await getDoc(doc(db, COLLECTIONS.CERTIFICATE_VERIFICATION_INDEX, verificationId));
+  return snap.exists() ? (snap.data() as CredentialVerificationIndexRecord) : null;
+}
+
+export async function listRecognitionRecords(options: {
+  sessionId?: string;
+  recipientUid?: string;
+  pageSize?: number;
+  cursor?: QueryDocumentSnapshot | null;
+} = {}): Promise<PaginatedResult<RecognitionRecord>> {
+  const { db } = getFirebaseClient();
+  const pageSize = Math.min(options.pageSize || DEFAULT_PAGE_SIZE, 50);
+  const constraints: QueryConstraint[] = [];
+  if (options.sessionId) constraints.push(where('sessionId', '==', options.sessionId));
+  if (options.recipientUid) constraints.push(where('recipientUid', '==', options.recipientUid));
+  constraints.push(orderBy('updatedAt', 'desc'));
+  if (options.cursor) constraints.push(startAfter(options.cursor));
+  constraints.push(limit(pageSize + 1));
+
+  const snap = await getDocs(query(collection(db, COLLECTIONS.RECOGNITION_RECORDS), ...constraints));
+  const hasMore = snap.docs.length > pageSize;
+  const pageDocs = hasMore ? snap.docs.slice(0, pageSize) : snap.docs;
+  return {
+    items: pageDocs.map((d) => d.data() as RecognitionRecord),
+    lastCursor: pageDocs.length > 0 ? pageDocs[pageDocs.length - 1] : null,
+    hasMore,
+  };
+}
+
+export async function listOfficialLettersForMember(options: {
+  recipientUid: string;
+  pageSize?: number;
+  cursor?: QueryDocumentSnapshot | null;
+}): Promise<PaginatedResult<OfficialLetterRecord>> {
+  const { db } = getFirebaseClient();
+  const pageSize = Math.min(options.pageSize || DEFAULT_PAGE_SIZE, 50);
+  const constraints: QueryConstraint[] = [
+    where('recipientUid', '==', options.recipientUid),
+    where('confidentialityLevel', '==', 'recipient_and_officers'),
+    where('status', 'in', ['issued', 'revoked', 'superseded', 'archived']),
+    orderBy('updatedAt', 'desc'),
+  ];
+  if (options.cursor) constraints.push(startAfter(options.cursor));
+  constraints.push(limit(pageSize + 1));
+
+  const snap = await getDocs(query(collection(db, COLLECTIONS.OFFICIAL_LETTERS), ...constraints));
+  const hasMore = snap.docs.length > pageSize;
+  const pageDocs = hasMore ? snap.docs.slice(0, pageSize) : snap.docs;
+  return {
+    items: pageDocs.map((d) => d.data() as OfficialLetterRecord),
+    lastCursor: pageDocs.length > 0 ? pageDocs[pageDocs.length - 1] : null,
+    hasMore,
+  };
+}
+
+export async function getOfficialLetterSnapshot(
+  snapshotId: string,
+): Promise<OfficialLetterSnapshotVersion | null> {
+  const { db } = getFirebaseClient();
+  const snap = await getDoc(doc(db, COLLECTIONS.OFFICIAL_LETTER_VERSIONS, snapshotId));
+  return snap.exists() ? (snap.data() as OfficialLetterSnapshotVersion) : null;
+}
+
+export async function listCorrectionRequests(options: {
+  requestedByUid?: string;
+  pageSize?: number;
+  cursor?: QueryDocumentSnapshot | null;
+} = {}): Promise<PaginatedResult<CredentialCorrectionRequest>> {
+  const { db } = getFirebaseClient();
+  const pageSize = Math.min(options.pageSize || DEFAULT_PAGE_SIZE, 50);
+  const constraints: QueryConstraint[] = [];
+  if (options.requestedByUid) constraints.push(where('requestedByUid', '==', options.requestedByUid));
+  constraints.push(orderBy('updatedAt', 'desc'));
+  if (options.cursor) constraints.push(startAfter(options.cursor));
+  constraints.push(limit(pageSize + 1));
+
+  const snap = await getDocs(query(collection(db, COLLECTIONS.CREDENTIAL_CORRECTION_REQUESTS), ...constraints));
+  const hasMore = snap.docs.length > pageSize;
+  const pageDocs = hasMore ? snap.docs.slice(0, pageSize) : snap.docs;
+  return {
+    items: pageDocs.map((d) => d.data() as CredentialCorrectionRequest),
+    lastCursor: pageDocs.length > 0 ? pageDocs[pageDocs.length - 1] : null,
+    hasMore,
+  };
+}

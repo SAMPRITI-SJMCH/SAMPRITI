@@ -120,10 +120,16 @@ describe('Stage 2.6 Institutional Continuity, Backup, Recovery, Assets & Handboo
     ]);
   });
 
-  it('covers all 14 export categories, 21 handbook topics, and blocks continuity defaults for regular secretaries', () => {
-    expect(BACKUP_CATEGORY_CATALOG).toHaveLength(14);
+  it('covers all 15 export categories, 21 handbook topics, and blocks continuity defaults for regular secretaries', () => {
+    expect(BACKUP_CATEGORY_CATALOG).toHaveLength(15);
     expect(BACKUP_CATEGORY_CATALOG.map((c) => c.id)).toEqual(
-      expect.arrayContaining(['projects_planning', 'meetings_governance', 'calendar_communications', 'contributions_reports']),
+      expect.arrayContaining([
+        'projects_planning',
+        'meetings_governance',
+        'calendar_communications',
+        'contributions_reports',
+        'credentials_recognition',
+      ]),
     );
     expect(ADMINISTRATOR_HANDBOOK_ARTICLES).toHaveLength(21);
 

@@ -32,6 +32,16 @@ export type PermissionKey =
   | 'reports.approve'
   | 'reports.export'
   | 'reports.templates.manage'
+  | 'certificates.prepare'
+  | 'certificates.approve'
+  | 'certificates.issue'
+  | 'certificates.revoke'
+  | 'certificates.templates.manage'
+  | 'recognition.nominate'
+  | 'recognition.approve'
+  | 'letters.prepare'
+  | 'letters.approve'
+  | 'letters.issue'
   | 'config.edit_draft'
   | 'cms.content.edit'
   | 'cms.pages.manage'
@@ -906,6 +916,7 @@ export interface PublishedPortalConfiguration {
   leadershipConfig?: LeadershipConfigSettings;
   contributionConfig?: ContributionConfigSettings;
   reportConfig?: ReportConfigSettings;
+  credentialsConfig?: CredentialsConfigSettings;
 }
 
 export interface DraftPortalConfiguration extends PublishedPortalConfiguration {
@@ -1909,7 +1920,8 @@ export type BackupCategoryId =
   | 'credits_achievements'
   | 'website_content'
   | 'publications_boards'
-  | 'media_metadata';
+  | 'media_metadata'
+  | 'credentials_recognition';
 
 export type BackupFormat = 'json' | 'csv';
 
@@ -3212,4 +3224,480 @@ export interface ReportConfigSettings {
   primarySignatureLabel: string;
   secondarySignatureLabel: string;
   showPageNumbers: boolean;
+}
+
+// ============================================================================
+// PHASE 5D.3C-A — INSTITUTIONAL RECOGNITION, CERTIFICATION & CREDENTIALS TYPES
+// ============================================================================
+
+export type CredentialKind = 'certificate' | 'award' | 'letter';
+
+export type CredentialLifecycleStatus =
+  | 'draft'
+  | 'pending_approval'
+  | 'revision_requested'
+  | 'approved'
+  | 'issued'
+  | 'revoked'
+  | 'superseded'
+  | 'archived';
+
+export type CredentialApprovalMode = 'single' | 'joint' | 'sequential' | 'committee';
+
+export type OfficialLetterType =
+  | 'recommendation'
+  | 'noc'
+  | 'appreciation'
+  | 'office_bearer_verification'
+  | 'bonafide_membership'
+  | 'clarification_notice';
+
+export type LetterConfidentialityLevel =
+  | 'recipient_and_officers'
+  | 'officers_only'
+  | 'executive_only';
+
+export type RecognitionStatus =
+  | 'draft'
+  | 'nominated'
+  | 'under_review'
+  | 'approved'
+  | 'rejected'
+  | 'revoked'
+  | 'archived';
+
+export type CredentialCorrectionStatus =
+  | 'open'
+  | 'under_review'
+  | 'approved_superseded'
+  | 'rejected'
+  | 'withdrawn';
+
+export interface CredentialCategoryConfig {
+  key: string;
+  label: string;
+  description?: string;
+  kind: CredentialKind;
+  enabled: boolean;
+  defaultApprovalMode: CredentialApprovalMode;
+  defaultQuorum: number;
+  builtIn?: boolean;
+  sortOrder: number;
+}
+
+export interface CredentialSignatoryAssignment {
+  slotId: string;
+  label: string;
+  designation: string;
+  /** Optional portal UID for internal officers; undefined for external signatories (e.g., Dean/Principal). */
+  memberUid?: string;
+  displayName?: string;
+  isExternal?: boolean;
+  /** Explicitly never grants CMS access or proves approval on its own. */
+  active: boolean;
+}
+
+export interface CredentialsConfigSettings {
+  enabled: boolean;
+  institutionHeader: string;
+  institutionSubheader: string;
+  certificateCategories: CredentialCategoryConfig[];
+  recognitionCategories: CredentialCategoryConfig[];
+  numberingFormats: {
+    certificate: string;
+    award: string;
+    letter: string;
+  };
+  defaultApprovalMode: CredentialApprovalMode;
+  defaultCommitteeQuorum: number;
+  /** Signatories configured independently per academic session. */
+  sessionSignatories: Record<string, CredentialSignatoryAssignment[]>;
+  verificationDisclaimer: string;
+  /** MUST remain false on Firebase Spark without a rate-limited trusted backend. */
+  publicVerificationEnabled: boolean;
+}
+
+export type CertificateTemplateElementType =
+  | 'text'
+  | 'heading'
+  | 'divider'
+  | 'badge'
+  | 'qr_box'
+  | 'reference_slot'
+  | 'date_slot';
+
+export interface CertificateTemplateElement {
+  id: string;
+  type: CertificateTemplateElementType;
+  /** Strictly declarative plain text / {{placeholder}} tokens; never HTML or JS. */
+  text?: string;
+  xMm: number;
+  yMm: number;
+  widthMm: number;
+  align?: 'left' | 'center' | 'right';
+  fontSize?: number;
+  fontWeight?: 'normal' | 'bold';
+  colorHex?: string;
+}
+
+export interface CertificateTemplateSignatorySlot {
+  slotId: string;
+  label: string;
+  defaultDesignation: string;
+  xMm: number;
+  yMm: number;
+  widthMm: number;
+  align: 'left' | 'center' | 'right';
+}
+
+export interface CertificateTemplateLayout {
+  pageSize: 'A4';
+  orientation: 'portrait' | 'landscape';
+  marginMm: number;
+  primaryColorHex: string;
+  accentColorHex: string;
+  backgroundColorHex: string;
+  borderStyle: 'none' | 'minimal' | 'double' | 'institutional';
+  fontFamily: 'helvetica' | 'times' | 'courier';
+}
+
+export interface CertificateTemplateRecord {
+  id: string;
+  name: string;
+  description: string;
+  kind: CredentialKind;
+  categoryKey: string;
+  status: 'draft' | 'active' | 'archived';
+  currentVersion: number;
+  orientation: 'portrait' | 'landscape';
+  layout: CertificateTemplateLayout;
+  elements: CertificateTemplateElement[];
+  signatorySlots: CertificateTemplateSignatorySlot[];
+  /** Optional references to branding asset keys; never inline personal handwritten signatures without consent. */
+  assetRefs?: {
+    logoAssetKey?: string;
+    sealAssetKey?: string;
+  };
+  footerDisclaimer: string;
+  createdByUid: string;
+  updatedByUid: string;
+  createdAt: string;
+  updatedAt: string;
+  archivedAt?: string;
+}
+
+export interface CertificateTemplateVersion {
+  id: string;
+  templateId: string;
+  versionNumber: number;
+  name: string;
+  kind: CredentialKind;
+  categoryKey: string;
+  layout: CertificateTemplateLayout;
+  elements: CertificateTemplateElement[];
+  signatorySlots: CertificateTemplateSignatorySlot[];
+  assetRefs?: {
+    logoAssetKey?: string;
+    sealAssetKey?: string;
+  };
+  footerDisclaimer: string;
+  publishedByUid: string;
+  publishedByName: string;
+  publishedAt: string;
+}
+
+export interface CredentialApprovalSlot {
+  slotId: string;
+  label: string;
+  designationLabel: string;
+  requiredOrder?: number;
+  status: 'pending' | 'approved' | 'revision_requested';
+  actorUid?: string;
+  actorName?: string;
+  actorDesignation?: string;
+  actedAt?: string;
+  note?: string;
+}
+
+export interface CredentialHistoryEntry {
+  at: string;
+  actorUid: string;
+  actorName: string;
+  action:
+    | 'created'
+    | 'updated'
+    | 'submitted_for_approval'
+    | 'approved_slot'
+    | 'revision_requested'
+    | 'approvals_invalidated'
+    | 'fully_approved'
+    | 'issued'
+    | 'revoked'
+    | 'superseded'
+    | 'archived';
+  note?: string;
+}
+
+export interface CredentialSourceRef {
+  module: 'event' | 'competition' | 'project' | 'meeting' | 'publication' | 'claim' | 'recognition' | 'manual';
+  id: string;
+  label: string;
+}
+
+export interface CertificateCounterRecord {
+  id: string;
+  sessionId: string;
+  prefix: string;
+  kind: CredentialKind;
+  nextSeq: number;
+  /** Number of allocated/reserved numbers including failed/unused reservations never reused. */
+  reservedCount?: number;
+  updatedAt: string;
+}
+
+export interface CredentialDedupeLock {
+  id: string;
+  dedupeKey: string;
+  credentialId: string;
+  kind: CredentialKind;
+  sessionId: string;
+  createdAt: string;
+  createdByUid: string;
+}
+
+export interface CertificateRecord {
+  id: string;
+  kind: 'certificate';
+  categoryKey: string;
+  categoryLabel: string;
+  sessionId: string;
+  sessionLabel: string;
+  templateId: string;
+  templateVersionId: string;
+  recipientUid: string | null;
+  recipientName: string;
+  recipientDesignation?: string;
+  /** Stored only inside restricted records; never exposed in verification index. */
+  recipientEmailLower?: string;
+  title: string;
+  citation: string;
+  sourceRef?: CredentialSourceRef;
+  dedupeKey: string;
+  referenceNumber: string | null;
+  verificationId: string | null;
+  status: CredentialLifecycleStatus;
+  /** Incremented on every material edit so stale approvals are automatically invalidated. */
+  contentRevision: number;
+  approvedContentRevision?: number;
+  approvalMode: CredentialApprovalMode;
+  committeeQuorum: number;
+  approvalSlots: CredentialApprovalSlot[];
+  signatoriesSnapshot: Array<{
+    slotId: string;
+    label: string;
+    designation: string;
+    displayName: string;
+  }>;
+  preparedByUid: string;
+  preparedByName: string;
+  issuedByUid?: string;
+  issuedByName?: string;
+  issuedAt?: string;
+  supersedesId?: string | null;
+  supersededById?: string | null;
+  revocationReason?: string;
+  revokedByUid?: string;
+  revokedAt?: string;
+  snapshotHashSha256?: string;
+  /** Stripped from backups & member views. */
+  reviewerInternalNote?: string;
+  history: CredentialHistoryEntry[];
+  createdAt: string;
+  updatedAt: string;
+}
+
+export interface CertificateSnapshotVersion {
+  id: string;
+  credentialId: string;
+  kind: 'certificate';
+  eventType: 'issued' | 'revoked' | 'superseded';
+  referenceNumber: string;
+  verificationId: string;
+  sessionId: string;
+  sessionLabel: string;
+  categoryKey: string;
+  categoryLabel: string;
+  recipientUid: string | null;
+  recipientName: string;
+  recipientDesignation?: string;
+  title: string;
+  citation: string;
+  sourceRef?: CredentialSourceRef;
+  signatories: Array<{
+    slotId: string;
+    label: string;
+    designation: string;
+    displayName: string;
+  }>;
+  templateVersionId: string;
+  layoutSnapshot: CertificateTemplateLayout;
+  elementsSnapshot: CertificateTemplateElement[];
+  signatorySlotsSnapshot: CertificateTemplateSignatorySlot[];
+  footerDisclaimer: string;
+  approvalHistory: CredentialApprovalSlot[];
+  issuedByUid: string;
+  issuedByName: string;
+  issuedAt: string;
+  revocationReason?: string;
+  supersededById?: string | null;
+  snapshotHashSha256: string;
+}
+
+export interface CredentialVerificationIndexRecord {
+  verificationId: string;
+  referenceNumber: string;
+  kind: CredentialKind;
+  status: 'valid' | 'revoked' | 'superseded';
+  credentialType: string;
+  categoryLabel: string;
+  sessionLabel: string;
+  recipientDisplayName: string;
+  title: string;
+  issuedDate: string;
+  revokedDate?: string;
+  revocationSummary?: string;
+  supersededByRef?: string;
+  issuerLine: string;
+  /** Integrity checksum only — NOT a cryptographic digital signature (PKI/DSC). */
+  snapshotHashSha256: string;
+  updatedAt: string;
+}
+
+export interface RecognitionRecord {
+  id: string;
+  sessionId: string;
+  sessionLabel: string;
+  categoryKey: string;
+  categoryLabel: string;
+  recipientUid: string;
+  recipientName: string;
+  recipientDesignation?: string;
+  title: string;
+  citation: string;
+  evidenceRefs: CredentialSourceRef[];
+  nominatedByUid: string;
+  nominatedByName: string;
+  status: RecognitionStatus;
+  contentRevision: number;
+  approvedContentRevision?: number;
+  approvalMode: CredentialApprovalMode;
+  committeeQuorum: number;
+  approvalSlots: CredentialApprovalSlot[];
+  publicShowcaseOptIn: boolean;
+  linkedCertificateId?: string | null;
+  /** Stripped from backups & public views. */
+  internalCommitteeNote?: string;
+  revocationReason?: string;
+  revokedByUid?: string;
+  revokedAt?: string;
+  history: CredentialHistoryEntry[];
+  createdAt: string;
+  updatedAt: string;
+}
+
+export interface OfficialLetterRecord {
+  id: string;
+  kind: 'letter';
+  letterType: OfficialLetterType;
+  confidentialityLevel: LetterConfidentialityLevel;
+  sessionId: string;
+  sessionLabel: string;
+  templateId: string;
+  templateVersionId: string;
+  recipientUid: string | null;
+  recipientName: string;
+  recipientDesignation?: string;
+  recipientEmailLower?: string;
+  subject: string;
+  bodyParagraphs: string[];
+  referenceNumber: string | null;
+  verificationId: string | null;
+  status: CredentialLifecycleStatus;
+  contentRevision: number;
+  approvedContentRevision?: number;
+  approvalMode: CredentialApprovalMode;
+  committeeQuorum: number;
+  approvalSlots: CredentialApprovalSlot[];
+  signatoriesSnapshot: Array<{
+    slotId: string;
+    label: string;
+    designation: string;
+    displayName: string;
+  }>;
+  preparedByUid: string;
+  preparedByName: string;
+  issuedByUid?: string;
+  issuedByName?: string;
+  issuedAt?: string;
+  supersedesId?: string | null;
+  supersededById?: string | null;
+  revocationReason?: string;
+  revokedByUid?: string;
+  revokedAt?: string;
+  snapshotHashSha256?: string;
+  reviewerInternalNote?: string;
+  history: CredentialHistoryEntry[];
+  createdAt: string;
+  updatedAt: string;
+}
+
+export interface OfficialLetterSnapshotVersion {
+  id: string;
+  letterId: string;
+  kind: 'letter';
+  eventType: 'issued' | 'revoked' | 'superseded';
+  letterType: OfficialLetterType;
+  confidentialityLevel: LetterConfidentialityLevel;
+  referenceNumber: string;
+  verificationId: string | null;
+  sessionId: string;
+  sessionLabel: string;
+  recipientUid: string | null;
+  recipientName: string;
+  recipientDesignation?: string;
+  subject: string;
+  bodyParagraphs: string[];
+  signatories: Array<{
+    slotId: string;
+    label: string;
+    designation: string;
+    displayName: string;
+  }>;
+  templateVersionId: string;
+  layoutSnapshot: CertificateTemplateLayout;
+  footerDisclaimer: string;
+  approvalHistory: CredentialApprovalSlot[];
+  issuedByUid: string;
+  issuedByName: string;
+  issuedAt: string;
+  revocationReason?: string;
+  supersededById?: string | null;
+  snapshotHashSha256: string;
+}
+
+export interface CredentialCorrectionRequest {
+  id: string;
+  credentialId: string;
+  credentialKind: CredentialKind;
+  requestedByUid: string;
+  requestedByName: string;
+  requestedFields: Array<'spelling' | 'designation' | 'session' | 'category' | 'citation' | 'other'>;
+  description: string;
+  status: CredentialCorrectionStatus;
+  resolvedByUid?: string;
+  resolvedAt?: string;
+  resolutionNote?: string;
+  replacementCredentialId?: string;
+  createdAt: string;
+  updatedAt: string;
 }

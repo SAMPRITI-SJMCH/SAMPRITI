@@ -2,6 +2,7 @@ import { DEFAULT_CREDIT_POLICY, DEFAULT_PORTAL_CONFIG } from '@/services/db/admi
 import { DEFAULT_OPERATIONAL_TIMEZONE, isValidTimezone } from '@/utils/deadlineEngine';
 import type {
   CalendarConfigSettings,
+  CredentialsConfigSettings,
   CreditPolicySettings,
   DashboardConfigSettings,
   DashboardSectionKey,
@@ -410,6 +411,49 @@ export const DEFAULT_REPORT_CONFIG: import('@/types/domain').ReportConfigSetting
   showPageNumbers: true,
 };
 
+export const DEFAULT_CREDENTIALS_CONFIG: CredentialsConfigSettings = {
+  enabled: true,
+  institutionHeader: 'SAMPRITI — JOURNAL SOCIETY',
+  institutionSubheader: 'SHRI JAGANNATH MEDICAL COLLEGE & HOSPITAL, PURI',
+  certificateCategories: [
+    { key: 'membership', label: 'Membership Certificate', kind: 'certificate', enabled: true, defaultApprovalMode: 'single', defaultQuorum: 1, builtIn: true, sortOrder: 1 },
+    { key: 'active_service', label: 'Active Service Certificate', kind: 'certificate', enabled: true, defaultApprovalMode: 'joint', defaultQuorum: 2, builtIn: true, sortOrder: 2 },
+    { key: 'participation', label: 'Participation Certificate', kind: 'certificate', enabled: true, defaultApprovalMode: 'single', defaultQuorum: 1, builtIn: true, sortOrder: 3 },
+    { key: 'achievement', label: 'Achievement Certificate', kind: 'certificate', enabled: true, defaultApprovalMode: 'joint', defaultQuorum: 2, builtIn: true, sortOrder: 4 },
+    { key: 'competition_winner', label: 'Competition Winner Certificate', kind: 'certificate', enabled: true, defaultApprovalMode: 'joint', defaultQuorum: 2, builtIn: true, sortOrder: 5 },
+    { key: 'editorial_contribution', label: 'Editorial Contribution Certificate', kind: 'certificate', enabled: true, defaultApprovalMode: 'sequential', defaultQuorum: 2, builtIn: true, sortOrder: 6 },
+    { key: 'research_contribution', label: 'Research Contribution Certificate', kind: 'certificate', enabled: true, defaultApprovalMode: 'sequential', defaultQuorum: 2, builtIn: true, sortOrder: 7 },
+    { key: 'publication_contribution', label: 'Publication Contribution Certificate', kind: 'certificate', enabled: true, defaultApprovalMode: 'sequential', defaultQuorum: 2, builtIn: true, sortOrder: 8 },
+    { key: 'project_completion', label: 'Project Completion Certificate', kind: 'certificate', enabled: true, defaultApprovalMode: 'single', defaultQuorum: 1, builtIn: true, sortOrder: 9 },
+    { key: 'leadership_office_bearer', label: 'Leadership & Office-Bearer Certificate', kind: 'certificate', enabled: true, defaultApprovalMode: 'joint', defaultQuorum: 2, builtIn: true, sortOrder: 10 },
+    { key: 'appreciation', label: 'Certificate of Appreciation', kind: 'certificate', enabled: true, defaultApprovalMode: 'single', defaultQuorum: 1, builtIn: true, sortOrder: 11 },
+    { key: 'volunteer_service', label: 'Volunteer / Organizing Service Certificate', kind: 'certificate', enabled: true, defaultApprovalMode: 'single', defaultQuorum: 1, builtIn: true, sortOrder: 12 },
+    { key: 'custom', label: 'Custom Institutional Certificate', kind: 'certificate', enabled: true, defaultApprovalMode: 'joint', defaultQuorum: 2, builtIn: true, sortOrder: 13 },
+  ],
+  recognitionCategories: [
+    { key: 'editorial_excellence', label: 'Editorial Excellence', kind: 'award', enabled: true, defaultApprovalMode: 'committee', defaultQuorum: 2, builtIn: true, sortOrder: 1 },
+    { key: 'research_merit', label: 'Research Merit', kind: 'award', enabled: true, defaultApprovalMode: 'committee', defaultQuorum: 2, builtIn: true, sortOrder: 2 },
+    { key: 'best_contributor', label: 'Best Contributor', kind: 'award', enabled: true, defaultApprovalMode: 'committee', defaultQuorum: 2, builtIn: true, sortOrder: 3 },
+    { key: 'leadership_service', label: 'Leadership & Governance Service', kind: 'award', enabled: true, defaultApprovalMode: 'committee', defaultQuorum: 2, builtIn: true, sortOrder: 4 },
+    { key: 'event_excellence', label: 'Event Organization Excellence', kind: 'award', enabled: true, defaultApprovalMode: 'committee', defaultQuorum: 2, builtIn: true, sortOrder: 5 },
+    { key: 'community_outreach', label: 'Community & Academic Outreach', kind: 'award', enabled: true, defaultApprovalMode: 'committee', defaultQuorum: 2, builtIn: true, sortOrder: 6 },
+    { key: 'innovation_initiative', label: 'Innovation & Initiative', kind: 'award', enabled: true, defaultApprovalMode: 'committee', defaultQuorum: 2, builtIn: true, sortOrder: 7 },
+    { key: 'rising_member', label: 'Rising Member Recognition', kind: 'award', enabled: true, defaultApprovalMode: 'committee', defaultQuorum: 2, builtIn: true, sortOrder: 8 },
+    { key: 'special_mention', label: 'Special Mention', kind: 'award', enabled: true, defaultApprovalMode: 'committee', defaultQuorum: 2, builtIn: true, sortOrder: 9 },
+  ],
+  numberingFormats: {
+    certificate: 'SMP/{SESSION}/CERT/{NNNN}',
+    award: 'SMP/{SESSION}/AWD/{NNNN}',
+    letter: 'SMP/{SESSION}/LTR/{NNNN}',
+  },
+  defaultApprovalMode: 'joint',
+  defaultCommitteeQuorum: 2,
+  sessionSignatories: {},
+  verificationDisclaimer:
+    'Portal approvals, verification IDs, and SHA-256 checksums confirm internal society record integrity only. They do not constitute legally certified cryptographic digital signatures (PKI/DSC).',
+  publicVerificationEnabled: false,
+};
+
 export function hydratePublishedConfig(
   rawPublished: Partial<PublishedPortalConfiguration> | null,
   legacy?: {
@@ -741,6 +785,31 @@ export function hydratePublishedConfig(
       ...DEFAULT_REPORT_CONFIG,
       ...(rawPublished.reportConfig || {}),
     }))(),
+    credentialsConfig: (() => {
+      const rawCred = rawPublished.credentialsConfig;
+      return {
+        ...DEFAULT_CREDENTIALS_CONFIG,
+        ...(rawCred || {}),
+        certificateCategories:
+          Array.isArray(rawCred?.certificateCategories) && rawCred!.certificateCategories.length > 0
+            ? rawCred!.certificateCategories
+            : DEFAULT_CREDENTIALS_CONFIG.certificateCategories,
+        recognitionCategories:
+          Array.isArray(rawCred?.recognitionCategories) && rawCred!.recognitionCategories.length > 0
+            ? rawCred!.recognitionCategories
+            : DEFAULT_CREDENTIALS_CONFIG.recognitionCategories,
+        numberingFormats: {
+          ...DEFAULT_CREDENTIALS_CONFIG.numberingFormats,
+          ...(rawCred?.numberingFormats || {}),
+        },
+        sessionSignatories: {
+          ...DEFAULT_CREDENTIALS_CONFIG.sessionSignatories,
+          ...(rawCred?.sessionSignatories || {}),
+        },
+        // Fail-safe on Spark: never silently enable unauthenticated public verification.
+        publicVerificationEnabled: rawCred?.publicVerificationEnabled === true ? false : false,
+      };
+    })(),
     dashboardPreferences: (() => {
       const rawDash = rawPublished.dashboardPreferences;
       const incomingOrder = Array.isArray(rawDash?.sectionOrder)

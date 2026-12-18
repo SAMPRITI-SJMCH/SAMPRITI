@@ -154,6 +154,22 @@ export const BACKUP_CATEGORY_CATALOG: BackupCategoryDefinition[] = [
     collections: [COLLECTIONS.MEDIA_ASSETS],
     containsMetadataOnly: true,
   },
+  {
+    id: 'credentials_recognition',
+    label: 'Certificates, Recognition, Official Letters & Templates',
+    description: 'Certificate/letter templates, immutable template versions, issued snapshots, reference counters, recognition awards, official letters (excluding executive-only notices), and correction requests. Strips private committee notes, reviewer notes, verification index token lists, signature assets, and personal email addresses.',
+    collections: [
+      COLLECTIONS.CERTIFICATE_TEMPLATES,
+      COLLECTIONS.CERTIFICATE_TEMPLATE_VERSIONS,
+      COLLECTIONS.CERTIFICATE_COUNTERS,
+      COLLECTIONS.CERTIFICATES,
+      COLLECTIONS.CERTIFICATE_VERSIONS,
+      COLLECTIONS.RECOGNITION_RECORDS,
+      COLLECTIONS.OFFICIAL_LETTERS,
+      COLLECTIONS.OFFICIAL_LETTER_VERSIONS,
+      COLLECTIONS.CREDENTIAL_CORRECTION_REQUESTS,
+    ],
+  },
 ];
 
 const SECRET_FIELD_NAMES = new Set([
@@ -186,7 +202,19 @@ export function sanitizeRecordForExport(
     const keyLower = k.toLowerCase();
     if (SECRET_FIELD_NAMES.has(keyLower)) continue;
     if (keyLower === 'phone' && !options.allowPrivatePhone) continue;
-    if (keyLower === 'uploadkey' || keyLower === 'deviceids' || keyLower === 'absencereason' || keyLower === 'reviewerinternalnote' || keyLower === 'evidencelinks') continue;
+    if (
+      keyLower === 'uploadkey' ||
+      keyLower === 'deviceids' ||
+      keyLower === 'absencereason' ||
+      keyLower === 'reviewerinternalnote' ||
+      keyLower === 'internalcommitteenote' ||
+      keyLower === 'recipientemaillower' ||
+      keyLower === 'handwrittensignatureurl' ||
+      keyLower === 'signaturedatauri' ||
+      keyLower === 'signatureimage' ||
+      keyLower === 'verificationsecret' ||
+      keyLower === 'evidencelinks'
+    ) continue;
     if (v && typeof v === 'object' && !Array.isArray(v)) {
       out[k] = sanitizeRecordForExport(v as Record<string, unknown>, options);
     } else if (Array.isArray(v)) {
