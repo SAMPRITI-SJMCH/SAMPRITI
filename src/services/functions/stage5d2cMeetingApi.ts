@@ -791,40 +791,42 @@ export async function releaseMeetingAttendanceCreditsSpark(payload: {
     emitProgress(true);
   }
 
-  if (awardedCount > 0) {
-    try {
-      const mSnap = await getDoc(meetingRef);
-      if (mSnap.exists()) {
-        const meeting = mSnap.data() as MeetingRecord;
-        const existingHistory = Array.isArray(meeting.history) ? meeting.history : [];
-        const now = new Date().toISOString();
-        await updateDoc(meetingRef, {
-          'attendanceCreditPolicy.releasedAt': now,
-          'attendanceCreditPolicy.releasedByUid': user.uid,
-          'attendanceCreditPolicy.approvedByUid': user.uid,
-          'attendanceCreditPolicy.approvedByName': payload.actorName,
-          'attendanceCreditPolicy.approvedAt': now,
-          history: [
-            ...existingHistory.slice(-49),
-            {
-              action: 'credits_released',
-              actorUid: user.uid,
-              actorName: payload.actorName,
-              note: `Verified attendance credit release (${awardedCount} awarded of ${totalEligible} eligible)`,
-              timestamp: now,
-            },
-          ],
-          updatedAt: now,
-        });
-      }
-    } catch {
-      // Recipient ledgers are already committed atomically; metadata update is non-blocking.
-    }
-  }
-
   emitProgress(false);
   const finalStatus: 'completed' | 'partial' | 'failed' =
     failedRecipients.length === 0 ? 'completed' : awardedCount > 0 || alreadyProcessedCount > 0 ? 'partial' : 'failed';
+
+  if (awardedCount > 0) {
+    void (async () => {
+      try {
+        const mSnap = await getDoc(meetingRef);
+        if (mSnap.exists()) {
+          const meeting = mSnap.data() as MeetingRecord;
+          const existingHistory = Array.isArray(meeting.history) ? meeting.history : [];
+          const now = new Date().toISOString();
+          await updateDoc(meetingRef, {
+            'attendanceCreditPolicy.releasedAt': now,
+            'attendanceCreditPolicy.releasedByUid': user.uid,
+            'attendanceCreditPolicy.approvedByUid': user.uid,
+            'attendanceCreditPolicy.approvedByName': payload.actorName,
+            'attendanceCreditPolicy.approvedAt': now,
+            history: [
+              ...existingHistory.slice(-49),
+              {
+                action: 'credits_released',
+                actorUid: user.uid,
+                actorName: payload.actorName,
+                note: `Verified attendance credit release (${awardedCount} awarded of ${totalEligible} eligible)`,
+                timestamp: now,
+              },
+            ],
+            updatedAt: now,
+          });
+        }
+      } catch {
+        // Recipient ledgers are already committed atomically; metadata update is non-blocking.
+      }
+    })();
+  }
 
   return {
     awardedCount,

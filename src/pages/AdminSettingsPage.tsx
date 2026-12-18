@@ -41,6 +41,7 @@ import { FormBuilderTab } from '@/components/admin/FormBuilderTab';
 import { JudgingResultsStudioTab } from '@/components/admin/JudgingResultsStudioTab';
 import { CalendarConfigTab } from '@/components/admin/CalendarConfigTab';
 import { MeetingsConfigTab } from '@/components/admin/MeetingsConfigTab';
+import { LeadershipConfigTab } from '@/components/admin/LeadershipConfigTab';
 import { WebsiteStudioWorkspace } from '@/components/admin/website/WebsiteStudioWorkspace';
 import { SystemContinuityWorkspace } from '@/components/admin/continuity/SystemContinuityWorkspace';
 import { ConfirmActionModal } from '@/components/admin/ConfirmActionModal';
@@ -52,6 +53,7 @@ type StudioSection =
   | 'branding'
   | 'calendar'
   | 'meetings'
+  | 'leadership'
   | 'members'
   | 'sessions'
   | 'events'
@@ -94,6 +96,13 @@ const STUDIO_NAV_ITEMS: Array<{
     route: '/admin/meetings',
     icon: <Users className="h-4 w-4" />,
     subtitle: 'Proposals, minutes & room policy',
+  },
+  {
+    id: 'leadership',
+    label: 'Leadership & Analytics',
+    route: '/admin/leadership',
+    icon: <Sliders className="h-4 w-4" />,
+    subtitle: 'Risk, workload & dashboard rules',
   },
   {
     id: 'members',
@@ -198,6 +207,7 @@ export const AdminSettingsPage: React.FC = () => {
     if (seg === 'branding') return 'branding';
     if (seg === 'calendar') return 'calendar';
     if (seg === 'meetings') return 'meetings';
+    if (seg === 'leadership') return 'leadership';
     if (seg === 'members' || seg === 'roles') return 'members';
     if (seg === 'sessions') return 'sessions';
     if (seg === 'events-config' || seg === 'taxonomy') return 'events';
@@ -232,6 +242,7 @@ export const AdminSettingsPage: React.FC = () => {
     workflows: 'tasks-workflows',
     calendar: 'calendar-scheduling',
     meetings: 'meetings-records',
+    leadership: 'getting-started',
     website: 'website-pages',
     system: 'backup-recovery',
   };
@@ -799,6 +810,11 @@ export const AdminSettingsPage: React.FC = () => {
           {/* MEETINGS & ROOMS */}
           {currentSection === 'meetings' && (
             <MeetingsConfigTab draft={localDraft} onChangeDraft={updateLocalDraft} />
+          )}
+
+          {/* LEADERSHIP & ANALYTICS */}
+          {currentSection === 'leadership' && (
+            <LeadershipConfigTab draft={localDraft} onChangeDraft={updateLocalDraft} />
           )}
 
           {/* MEMBERS & GOVERNANCE */}

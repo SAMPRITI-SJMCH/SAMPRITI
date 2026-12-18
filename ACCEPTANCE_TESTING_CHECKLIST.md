@@ -334,6 +334,11 @@
 - [x] Verified zero extra Firestore writes / zero extra background listeners on initial login and preserved the 13-category backup architecture.
 - [x] Verified 152/152 automated tests (`56` unit, `44` Firestore rules, `10` Storage rules, `42` Playwright browser tests).
 
+### Phase 5D.3A.1 Leadership Completeness Audit & Operational Refinement
+
+- [x] Scoped leadership access verified (`society_wide`, `project_coordinator`, `team_leader`, `none`) without granting society-wide KPIs or `tasks.view_all`.
+- [x] Project Health Monitoring (7 states), Team & Member Workload (neutral indicators), Review Bottlenecks (avg/median turnaround + sample size `n`), deduplicated Attention Required Centre, Quick Actions & cooldown-protected Reminders, global period/project/team/member filters, and Admin Studio `/admin/leadership` config tab verified.
+
 
 
 

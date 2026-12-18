@@ -890,6 +890,7 @@ export interface PublishedPortalConfiguration {
   dashboardPreferences?: DashboardConfigSettings;
   calendarConfig?: CalendarConfigSettings;
   meetingConfig?: MeetingConfigSettings;
+  leadershipConfig?: LeadershipConfigSettings;
 }
 
 export interface DraftPortalConfiguration extends PublishedPortalConfiguration {
@@ -2935,4 +2936,61 @@ export interface MeetingConfigSettings {
   rooms: SocietyRoomConfig[];
   roomPolicyNotes: string;
   autoArchiveCompletedDays: number;
+}
+
+export type LeadershipReportingPeriod =
+  | 'today'
+  | 'this_week'
+  | 'last_7_days'
+  | 'this_month'
+  | 'last_30_days'
+  | 'current_session'
+  | 'custom';
+
+export type LeadershipSectionId =
+  | 'kpis'
+  | 'attention_centre'
+  | 'quick_actions'
+  | 'project_health'
+  | 'team_workload'
+  | 'review_bottlenecks'
+  | 'meeting_analytics'
+  | 'trends_credits'
+  | 'continuity_signals';
+
+export interface LeadershipSectionConfig {
+  id: LeadershipSectionId;
+  label: string;
+  visible: boolean;
+  sortOrder: number;
+}
+
+export interface LeadershipConfigSettings {
+  defaultPeriod: LeadershipReportingPeriod;
+  sections: LeadershipSectionConfig[];
+  projectRiskThresholds: {
+    delayedDaysPastDeadline: number;
+    atRiskProgressGapPct: number;
+    attentionBlockedTasks: number;
+    attentionOverdueTasks: number;
+  };
+  reviewEscalationThresholds: {
+    delayedReviewHours: number;
+    highReviewerQueueCount: number;
+  };
+  workloadThresholds: {
+    heavyActiveTaskCount: number;
+    moderateActiveTaskCount: number;
+  };
+  reminderCooldownMinutes: number;
+  enabledCharts: {
+    attendanceFunnel: boolean;
+    projectStatus: boolean;
+    teamWorkload: boolean;
+    creditsBySource: boolean;
+    completionTrends: boolean;
+  };
+  enabledQuickActions: string[];
+  allowCoordinatorScopedView: boolean;
+  allowTeamLeaderScopedView: boolean;
 }

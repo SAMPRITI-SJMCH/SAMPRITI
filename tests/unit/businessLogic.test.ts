@@ -2172,4 +2172,149 @@ describe('Phase 5D.1 Daily Workspace, Deadline Intelligence, Scoped Review & Das
     expect(csv).toContain('Excused');
     expect(csv).toContain('Absent');
   });
+
+  it('Phase 5D.3A.1: verifies scoped leadership, 7 project health states, workload, review bottlenecks, and deduplicated queue', async () => {
+    const {
+      resolveLeadershipAccessScope,
+      resolveDateRangeWindow,
+      computeProjectHealthRows,
+      computeTeamAndMemberWorkload,
+      computeReviewBottlenecks,
+      buildAttentionRequiredQueue,
+    } = await import('@/utils/leadershipAnalytics');
+
+    expect(
+      resolveLeadershipAccessScope({
+        uid: 'u1',
+        hasSocietyLeadership: false,
+        coordinatedProjectIds: ['p1'],
+        ledTeamIds: [],
+      }),
+    ).toBe('project_coordinator');
+    expect(
+      resolveLeadershipAccessScope({
+        uid: 'u2',
+        hasSocietyLeadership: false,
+        coordinatedProjectIds: [],
+        ledTeamIds: ['t1'],
+      }),
+    ).toBe('team_leader');
+    expect(
+      resolveLeadershipAccessScope({
+        uid: 'u2',
+        hasSocietyLeadership: false,
+        coordinatedProjectIds: [],
+        ledTeamIds: ['t1'],
+        allowTeamLeaderScopedView: false,
+      }),
+    ).toBe('none');
+
+    const now = new Date('2026-12-19T10:00:00Z');
+    const win7 = resolveDateRangeWindow('last_7_days', now);
+    expect(win7.startIso).toBeTruthy();
+    expect(win7.endIso).toBeTruthy();
+
+    const baseProj = {
+      description: '',
+      objectives: [],
+      completedObjectiveIndices: [],
+      category: 'Editorial',
+      startDate: '2026-12-01T00:00:00Z',
+      deadline: '2026-12-30T00:00:00Z',
+      coordinatorUids: ['c1'],
+      teams: [],
+      leaderUids: ['m1'],
+      participantMemberUids: ['m1'],
+      visibility: 'all_members' as const,
+      createdByUid: 'a1',
+      createdAt: '',
+      updatedAt: '',
+    };
+    const healthRows = computeProjectHealthRows({
+      projects: [
+        { ...baseProj, id: 'p_ok', title: 'OK', status: 'active', progressSummary: { totalTasks: 10, requiredTasks: 10, completedRequiredTasks: 8, blockedTasks: 0, teamAggregates: {}, updatedAt: '' } },
+        { ...baseProj, id: 'p_att', title: 'Att', status: 'active', progressSummary: { totalTasks: 10, requiredTasks: 10, completedRequiredTasks: 8, blockedTasks: 1, teamAggregates: {}, updatedAt: '' } },
+        { ...baseProj, id: 'p_risk', title: 'Risk', status: 'active', progressSummary: { totalTasks: 10, requiredTasks: 10, completedRequiredTasks: 1, blockedTasks: 0, teamAggregates: {}, updatedAt: '' } },
+        { ...baseProj, id: 'p_del', title: 'Del', status: 'active', deadline: '2026-12-10T00:00:00Z', progressSummary: { totalTasks: 10, requiredTasks: 10, completedRequiredTasks: 5, blockedTasks: 0, teamAggregates: {}, updatedAt: '' } },
+        { ...baseProj, id: 'p_hold', title: 'Hold', status: 'on_hold' },
+        { ...baseProj, id: 'p_done', title: 'Done', status: 'completed' },
+        { ...baseProj, id: 'p_ins', title: 'Ins', status: 'active' },
+      ],
+      tasks: [],
+      submissions: [],
+      milestones: [],
+      members: [],
+      thresholds: { delayedDaysPastDeadline: 1, atRiskProgressGapPct: 25, attentionBlockedTasks: 1, attentionOverdueTasks: 1 },
+      now,
+    });
+    expect(healthRows.map((r) => r.health)).toEqual([
+      'on_track',
+      'attention_required',
+      'at_risk',
+      'delayed',
+      'on_hold',
+      'completed',
+      'insufficient_data',
+    ]);
+
+    const { memberRows } = computeTeamAndMemberWorkload({
+      teams: [{ id: 't1', name: 'Editorial', description: '', leaderUid: 'm1', memberUids: ['m1'], createdAt: '', updatedAt: '' }],
+      members: [{ uid: 'm1', name: 'M1', designation: 'Lead', role: 'member', status: 'active', email: '', joinedAt: '', updatedAt: '', achievements: [], stats: { totalCredits: 0, completedTasks: 0, pendingTasks: 0, overdueTasks: 0, completionRate: 0, eventsParticipated: 0 } }],
+      tasks: [
+        { id: 'tk1', title: 'T1', description: '', assignedTo: ['m1'], createdByUid: 'a1', priority: 'medium', deadline: '2026-12-25T00:00:00Z', creditValue: 10, attachments: [], assigneeStates: { m1: { uid: 'm1', status: 'in_progress', updatedAt: '', creditsAwarded: 0 } }, createdAt: '', updatedAt: '' },
+        { id: 'tk2', title: 'T2', description: '', assignedTo: ['m1'], createdByUid: 'a1', priority: 'medium', deadline: '2026-12-25T00:00:00Z', creditValue: 10, attachments: [], assigneeStates: { m1: { uid: 'm1', status: 'submitted', updatedAt: '', creditsAwarded: 0 } }, createdAt: '', updatedAt: '' },
+      ],
+      submissions: [],
+      thresholds: { moderateActiveTaskCount: 1, heavyActiveTaskCount: 3 },
+      now,
+    });
+    expect(memberRows[0].activeAssignments).toBe(1);
+    expect(memberRows[0].waitingOnReviewer).toBe(1);
+    expect(memberRows[0].workloadLevel).toBe('moderate');
+
+    const emptyBn = computeReviewBottlenecks({
+      submissions: [],
+      tasks: [],
+      members: [],
+      thresholds: { delayedReviewHours: 72, highReviewerQueueCount: 5 },
+      now,
+    });
+    expect(emptyBn.averageTurnaroundHours).toBeNull();
+    expect(emptyBn.medianTurnaroundHours).toBeNull();
+    expect(emptyBn.turnaroundSampleSize).toBe(0);
+
+    const bn = computeReviewBottlenecks({
+      submissions: [
+        { id: 's1', taskId: 'tk1', taskTitle: 'T1', memberUid: 'm1', memberName: 'M1', notes: '', attachments: [], status: 'approved', submittedAt: '2026-12-10T00:00:00Z', reviewedAt: '2026-12-10T10:00:00Z' },
+        { id: 's2', taskId: 'tk1', taskTitle: 'T1', memberUid: 'm1', memberName: 'M1', notes: '', attachments: [], status: 'approved', isResubmission: true, submittedAt: '2026-12-10T00:00:00Z', reviewedAt: '2026-12-10T20:00:00Z' } as never,
+        { id: 's3', taskId: 'tk1', taskTitle: 'T1', memberUid: 'm1', memberName: 'M1', notes: '', attachments: [], status: 'submitted', submittedAt: '2026-12-12T00:00:00Z' },
+      ],
+      tasks: [],
+      members: [],
+      thresholds: { delayedReviewHours: 72, highReviewerQueueCount: 1 },
+      now,
+    });
+    expect(bn.pendingReviews).toBe(1);
+    expect(bn.delayedReviews).toBe(1);
+    expect(bn.resubmittedCount).toBe(1);
+    expect(bn.averageTurnaroundHours).toBe(15);
+    expect(bn.medianTurnaroundHours).toBe(15);
+
+    const queue = buildAttentionRequiredQueue({
+      projectHealthRows: healthRows,
+      tasks: [],
+      submissions: [],
+      meetings: [],
+      meetingResolutions: [],
+      meetingActionItems: [],
+      announcements: [],
+      acknowledgements: [],
+      hasUnpublishedConfigDraft: true,
+      hasUnpublishedWebsiteDraft: false,
+      now,
+    });
+    expect(queue.some((i) => i.id === 'proj_p_del')).toBe(true);
+    expect(queue.some((i) => i.id === 'inst_cfg_draft')).toBe(true);
+    expect(new Set(queue.map((i) => i.id)).size).toBe(queue.length);
+  });
 });

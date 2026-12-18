@@ -86,6 +86,8 @@ export const PortalShell: React.FC<{ children: React.ReactNode }> = ({ children 
     hasPermission,
     tasks,
     scopedTasks,
+    projects,
+    teams,
     submissions,
   } = usePortalData();
   const { config, isPreviewingDraft, setPreviewMode } = useConfiguration();
@@ -146,7 +148,15 @@ export const PortalShell: React.FC<{ children: React.ReactNode }> = ({ children 
       if (!item.visible) return false;
       if (item.moduleKey === 'reviews') return hasReviewAccess;
       if (item.moduleKey === 'leadership') {
-        return hasPermission('leadership.view') || effectiveRole === 'super_admin' || effectiveRole === 'secretary';
+        if (hasPermission('leadership.view') || effectiveRole === 'super_admin' || effectiveRole === 'secretary') return true;
+        const lCfg = config.leadershipConfig;
+        const isCoordinator =
+          (lCfg?.allowCoordinatorScopedView ?? true) &&
+          projects.some((p) => Array.isArray(p.coordinatorUids) && p.coordinatorUids.includes(uid));
+        const isTeamLeader =
+          (lCfg?.allowTeamLeaderScopedView ?? true) &&
+          teams.some((t) => t.leaderUid === uid);
+        return isCoordinator || isTeamLeader;
       }
       if (TIER_RANK[effectiveRole] >= TIER_RANK[item.minTier]) return true;
       if (item.moduleKey === 'admin' && (hasPermission('config.edit_draft') || hasPermission('events.manage'))) return true;

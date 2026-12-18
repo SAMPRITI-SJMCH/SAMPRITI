@@ -319,7 +319,57 @@ export const DEFAULT_PUBLISHED_CONFIG: PublishedPortalConfiguration = {
   dashboardPreferences: DEFAULT_DASHBOARD_PREFERENCES,
   calendarConfig: DEFAULT_CALENDAR_CONFIG,
   meetingConfig: DEFAULT_MEETING_CONFIG,
+  leadershipConfig: {
+    defaultPeriod: 'current_session',
+    sections: [
+      { id: 'kpis', label: 'Executive KPIs', visible: true, sortOrder: 1 },
+      { id: 'attention_centre', label: 'Attention Required Centre', visible: true, sortOrder: 2 },
+      { id: 'quick_actions', label: 'Quick Actions & Reminders', visible: true, sortOrder: 3 },
+      { id: 'project_health', label: 'Project Health Monitoring', visible: true, sortOrder: 4 },
+      { id: 'team_workload', label: 'Team & Member Workload', visible: true, sortOrder: 5 },
+      { id: 'review_bottlenecks', label: 'Review Bottlenecks', visible: true, sortOrder: 6 },
+      { id: 'meeting_analytics', label: 'Meeting Attendance Funnel', visible: true, sortOrder: 7 },
+      { id: 'trends_credits', label: 'Trends, Projects & Credits', visible: true, sortOrder: 8 },
+      { id: 'continuity_signals', label: 'Governance & Continuity Signals', visible: true, sortOrder: 9 },
+    ],
+    projectRiskThresholds: {
+      delayedDaysPastDeadline: 1,
+      atRiskProgressGapPct: 25,
+      attentionBlockedTasks: 1,
+      attentionOverdueTasks: 1,
+    },
+    reviewEscalationThresholds: {
+      delayedReviewHours: 72,
+      highReviewerQueueCount: 5,
+    },
+    workloadThresholds: {
+      heavyActiveTaskCount: 6,
+      moderateActiveTaskCount: 3,
+    },
+    reminderCooldownMinutes: 60,
+    enabledCharts: {
+      attendanceFunnel: true,
+      projectStatus: true,
+      teamWorkload: true,
+      creditsBySource: true,
+      completionTrends: true,
+    },
+    enabledQuickActions: [
+      'create_project',
+      'assign_task',
+      'schedule_meeting',
+      'create_event',
+      'publish_announcement',
+      'review_submissions',
+      'inspect_workload',
+      'send_reminder',
+    ],
+    allowCoordinatorScopedView: true,
+    allowTeamLeaderScopedView: true,
+  },
 };
+
+export const DEFAULT_LEADERSHIP_CONFIG = DEFAULT_PUBLISHED_CONFIG.leadershipConfig!;
 
 export function hydratePublishedConfig(
   rawPublished: Partial<PublishedPortalConfiguration> | null,
@@ -578,6 +628,37 @@ export function hydratePublishedConfig(
           rawMtg!.defaultAllowedAttendanceMethods.length > 0
             ? rawMtg!.defaultAllowedAttendanceMethods
             : DEFAULT_MEETING_CONFIG.defaultAllowedAttendanceMethods,
+      };
+    })(),
+    leadershipConfig: (() => {
+      const rawLead = rawPublished.leadershipConfig;
+      const base = DEFAULT_LEADERSHIP_CONFIG;
+      return {
+        ...base,
+        ...(rawLead || {}),
+        sections:
+          Array.isArray(rawLead?.sections) && rawLead!.sections.length > 0
+            ? rawLead!.sections
+            : base.sections,
+        projectRiskThresholds: {
+          ...base.projectRiskThresholds,
+          ...(rawLead?.projectRiskThresholds || {}),
+        },
+        reviewEscalationThresholds: {
+          ...base.reviewEscalationThresholds,
+          ...(rawLead?.reviewEscalationThresholds || {}),
+        },
+        workloadThresholds: {
+          ...base.workloadThresholds,
+          ...(rawLead?.workloadThresholds || {}),
+        },
+        enabledCharts: {
+          ...base.enabledCharts,
+          ...(rawLead?.enabledCharts || {}),
+        },
+        enabledQuickActions: Array.isArray(rawLead?.enabledQuickActions)
+          ? rawLead!.enabledQuickActions
+          : base.enabledQuickActions,
       };
     })(),
     dashboardPreferences: (() => {
