@@ -43,6 +43,9 @@ import { CalendarConfigTab } from '@/components/admin/CalendarConfigTab';
 import { MeetingsConfigTab } from '@/components/admin/MeetingsConfigTab';
 import { LeadershipConfigTab } from '@/components/admin/LeadershipConfigTab';
 import { ReportDesignerTab } from '@/components/admin/ReportDesignerTab';
+const LazyCertificateStudioTab = React.lazy(() =>
+  import('@/components/admin/certificates/CertificateStudioTab').then((m) => ({ default: m.CertificateStudioTab })),
+);
 import { WebsiteStudioWorkspace } from '@/components/admin/website/WebsiteStudioWorkspace';
 import { SystemContinuityWorkspace } from '@/components/admin/continuity/SystemContinuityWorkspace';
 import { ConfirmActionModal } from '@/components/admin/ConfirmActionModal';
@@ -56,6 +59,7 @@ type StudioSection =
   | 'meetings'
   | 'leadership'
   | 'reports'
+  | 'certificates'
   | 'members'
   | 'sessions'
   | 'events'
@@ -112,6 +116,13 @@ const STUDIO_NAV_ITEMS: Array<{
     route: '/admin/reports',
     icon: <Sliders className="h-4 w-4" />,
     subtitle: 'Templates, headers & claim policy',
+  },
+  {
+    id: 'certificates',
+    label: 'Certificate Designer',
+    route: '/admin/certificates',
+    icon: <Palette className="h-4 w-4" />,
+    subtitle: 'No-code templates & previews',
   },
   {
     id: 'members',
@@ -218,6 +229,7 @@ export const AdminSettingsPage: React.FC = () => {
     if (seg === 'meetings') return 'meetings';
     if (seg === 'leadership') return 'leadership';
     if (seg === 'reports') return 'reports';
+    if (seg === 'certificates') return 'certificates';
     if (seg === 'members' || seg === 'roles') return 'members';
     if (seg === 'sessions') return 'sessions';
     if (seg === 'events-config' || seg === 'taxonomy') return 'events';
@@ -254,6 +266,7 @@ export const AdminSettingsPage: React.FC = () => {
     meetings: 'meetings-records',
     leadership: 'getting-started',
     reports: 'backup-recovery',
+    certificates: 'backup-recovery',
     website: 'website-pages',
     system: 'backup-recovery',
   };
@@ -831,6 +844,19 @@ export const AdminSettingsPage: React.FC = () => {
           {/* REPORT DESIGNER */}
           {currentSection === 'reports' && (
             <ReportDesignerTab draft={localDraft} onChangeDraft={updateLocalDraft} />
+          )}
+
+          {/* CERTIFICATE DESIGN STUDIO */}
+          {currentSection === 'certificates' && (
+            effectiveRole === 'super_admin' || hasPermission('certificates.templates.manage') ? (
+              <React.Suspense fallback={<div className="p-6 text-xs text-slate-500">Loading Certificate Design Studio…</div>}>
+                <LazyCertificateStudioTab />
+              </React.Suspense>
+            ) : (
+              <div className="rounded-2xl border border-amber-200 bg-amber-50 p-6 text-xs text-amber-900">
+                <strong>Permission Required:</strong> Managing certificate templates requires Super Admin authority or the explicit <code>certificates.templates.manage</code> permission.
+              </div>
+            )
           )}
 
           {/* MEMBERS & GOVERNANCE */}

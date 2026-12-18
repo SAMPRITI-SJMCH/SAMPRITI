@@ -3324,20 +3324,45 @@ export type CertificateTemplateElementType =
   | 'badge'
   | 'qr_box'
   | 'reference_slot'
-  | 'date_slot';
+  | 'date_slot'
+  | 'rect'
+  | 'border_frame'
+  | 'image'
+  | 'signatory_block';
 
 export interface CertificateTemplateElement {
   id: string;
   type: CertificateTemplateElementType;
   /** Strictly declarative plain text / {{placeholder}} tokens; never HTML or JS. */
   text?: string;
+  label?: string;
   xMm: number;
   yMm: number;
   widthMm: number;
+  heightMm?: number;
+  rotationDeg?: number;
+  opacity?: number;
   align?: 'left' | 'center' | 'right';
+  fontFamily?: 'helvetica' | 'times' | 'courier';
   fontSize?: number;
   fontWeight?: 'normal' | 'bold';
+  lineHeight?: number;
+  letterSpacing?: number;
   colorHex?: string;
+  backgroundColorHex?: string;
+  borderColorHex?: string;
+  borderWidthMm?: number;
+  borderRadiusMm?: number;
+  /** Optional embedded optimized PNG/JPEG/WebP data URI (never private handwritten signatures). */
+  imageDataUrl?: string;
+  imageFit?: 'contain' | 'cover' | 'fill';
+  signatorySlotId?: string;
+  locked?: boolean;
+  hidden?: boolean;
+  groupId?: string;
+  autoFit?: boolean;
+  maxLines?: number;
+  zIndex?: number;
 }
 
 export interface CertificateTemplateSignatorySlot {
@@ -3351,14 +3376,28 @@ export interface CertificateTemplateSignatorySlot {
 }
 
 export interface CertificateTemplateLayout {
-  pageSize: 'A4';
+  pageSize: 'A4' | 'custom';
   orientation: 'portrait' | 'landscape';
+  customWidthMm?: number;
+  customHeightMm?: number;
   marginMm: number;
+  safeMarginMm?: number;
+  gridSizeMm?: number;
   primaryColorHex: string;
   accentColorHex: string;
   backgroundColorHex: string;
   borderStyle: 'none' | 'minimal' | 'double' | 'institutional';
   fontFamily: 'helvetica' | 'times' | 'courier';
+  /** Optional externally imported flattened background (Canva/Photoshop PNG/JPEG/WebP). */
+  backgroundImageDataUrl?: string;
+  backgroundImageName?: string;
+  backgroundImageFit?: 'contain' | 'cover' | 'original';
+  backgroundImageOpacity?: number;
+  backgroundImageXMm?: number;
+  backgroundImageYMm?: number;
+  backgroundImageScale?: number;
+  backgroundImageLocked?: boolean;
+  isFlattenedBackground?: boolean;
 }
 
 export interface CertificateTemplateRecord {
@@ -3369,6 +3408,7 @@ export interface CertificateTemplateRecord {
   categoryKey: string;
   status: 'draft' | 'active' | 'archived';
   currentVersion: number;
+  revisionToken?: number;
   orientation: 'portrait' | 'landscape';
   layout: CertificateTemplateLayout;
   elements: CertificateTemplateElement[];
@@ -3379,8 +3419,13 @@ export interface CertificateTemplateRecord {
     sealAssetKey?: string;
   };
   footerDisclaimer: string;
+  isSystemTemplate?: boolean;
+  clonedFromTemplateId?: string;
+  changeSummary?: string;
+  tags?: string[];
   createdByUid: string;
   updatedByUid: string;
+  lastEditedByName?: string;
   createdAt: string;
   updatedAt: string;
   archivedAt?: string;
@@ -3401,9 +3446,29 @@ export interface CertificateTemplateVersion {
     sealAssetKey?: string;
   };
   footerDisclaimer: string;
+  changeSummary?: string;
   publishedByUid: string;
   publishedByName: string;
   publishedAt: string;
+}
+
+export interface PortableCertificateTemplatePackage {
+  packageFormat: 'sampriti-certificate-template';
+  schemaVersion: 1;
+  exportedAt: string;
+  checksumSha256: string;
+  template: {
+    name: string;
+    description: string;
+    kind: CredentialKind;
+    categoryKey: string;
+    orientation: 'portrait' | 'landscape';
+    layout: CertificateTemplateLayout;
+    elements: CertificateTemplateElement[];
+    signatorySlots: CertificateTemplateSignatorySlot[];
+    footerDisclaimer: string;
+    tags?: string[];
+  };
 }
 
 export interface CredentialApprovalSlot {

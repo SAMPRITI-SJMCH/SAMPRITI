@@ -38,6 +38,36 @@ import { WebsitePreviewPage } from '@/pages/WebsitePreviewPage';
 import { hasAnyCmsPermission } from '@/config/permissionCatalog';
 import { hasAnyReviewResponsibility } from '@/utils/workspaceHelpers';
 
+const LazyCertificateDesignerPage = React.lazy(() =>
+  import('@/pages/CertificateDesignerPage').then((m) => ({ default: m.CertificateDesignerPage })),
+);
+
+const CertificateDesignerRouteGuard: React.FC = () => {
+  const { effectiveRole } = useAuth();
+  const { hasPermission } = usePortalData();
+  const allowed = effectiveRole === 'super_admin' || hasPermission('certificates.templates.manage');
+  if (!allowed) {
+    return (
+      <AccessDeniedScreen
+        title="Certificate Design Studio Restricted"
+        message="Template management requires Super Admin authority or the explicit certificates.templates.manage permission."
+        showSignOut={false}
+      />
+    );
+  }
+  return (
+    <React.Suspense
+      fallback={
+        <div className="flex h-screen items-center justify-center bg-beige-50 text-sm text-navy-800">
+          Loading Certificate Design Studio…
+        </div>
+      }
+    >
+      <LazyCertificateDesignerPage />
+    </React.Suspense>
+  );
+};
+
 const ReviewInboxRouteGuard: React.FC = () => {
   const { identity, effectiveRole } = useAuth();
   const { tasks, hasPermission } = usePortalData();
@@ -71,7 +101,8 @@ const AdminStudioRouteGuard: React.FC = () => {
     hasAnyCmsPermission(myPermissions) ||
     hasPermission('continuity.backup') ||
     hasPermission('continuity.recovery') ||
-    hasPermission('continuity.assets');
+    hasPermission('continuity.assets') ||
+    hasPermission('certificates.templates.manage');
   if (!canAccessStudio) {
     return (
       <AccessDeniedScreen
@@ -126,40 +157,49 @@ const ProtectedPortalRoutes: React.FC = () => {
 
   return (
     <PortalDataProvider>
-      <PortalShell>
-        {pushToast && (
-          <div className="fixed bottom-5 right-5 z-50 max-w-sm rounded-2xl border border-navy-800 bg-navy-900 p-4 text-white shadow-2xl">
-            <p className="text-xs font-bold text-beige-200">{pushToast.title}</p>
-            <p className="mt-1 text-xs text-navy-100">{pushToast.body}</p>
-          </div>
-        )}
-        <Routes>
-          <Route path="/" element={<DashboardOverviewPage />} />
-          <Route path="/my-work" element={<MyWorkPage />} />
-          <Route path="/reviews" element={<ReviewInboxRouteGuard />} />
-          <Route path="/events" element={<EventsPage />} />
-          <Route path="/tasks" element={<TasksPage />} />
-          <Route path="/projects" element={<ProjectsPage />} />
-          <Route path="/projects/:projectId" element={<ProjectWorkspacePage />} />
-          <Route path="/calendar" element={<CalendarPage />} />
-          <Route path="/meetings" element={<MeetingsPage />} />
-          <Route path="/meetings/:meetingId" element={<MeetingDetailPage />} />
-          <Route path="/leadership" element={<LeadershipDashboardPage />} />
-          <Route path="/contributions" element={<ContributionsPage />} />
-          <Route path="/reports" element={<ReportsPage />} />
-          <Route path="/members" element={<MembersDirectoryPage />} />
-          <Route path="/members/:uid" element={<MemberProfilePage />} />
-          <Route path="/credits" element={<PerformanceCreditsPage />} />
-          <Route path="/leaderboard" element={<LeaderboardPage />} />
-          <Route path="/announcements" element={<AnnouncementsPage />} />
-          <Route path="/notifications" element={<NotificationsPage />} />
-          <Route
-            path="/admin/*"
-            element={<AdminStudioRouteGuard />}
-          />
-          <Route path="*" element={<Navigate to="/" replace />} />
-        </Routes>
-      </PortalShell>
+      <Routes>
+        <Route path="/admin/certificates/designer" element={<CertificateDesignerRouteGuard />} />
+        <Route path="/admin/certificates/designer/:templateId" element={<CertificateDesignerRouteGuard />} />
+        <Route
+          path="*"
+          element={
+            <PortalShell>
+              {pushToast && (
+                <div className="fixed bottom-5 right-5 z-50 max-w-sm rounded-2xl border border-navy-800 bg-navy-900 p-4 text-white shadow-2xl">
+                  <p className="text-xs font-bold text-beige-200">{pushToast.title}</p>
+                  <p className="mt-1 text-xs text-navy-100">{pushToast.body}</p>
+                </div>
+              )}
+              <Routes>
+                <Route path="/" element={<DashboardOverviewPage />} />
+                <Route path="/my-work" element={<MyWorkPage />} />
+                <Route path="/reviews" element={<ReviewInboxRouteGuard />} />
+                <Route path="/events" element={<EventsPage />} />
+                <Route path="/tasks" element={<TasksPage />} />
+                <Route path="/projects" element={<ProjectsPage />} />
+                <Route path="/projects/:projectId" element={<ProjectWorkspacePage />} />
+                <Route path="/calendar" element={<CalendarPage />} />
+                <Route path="/meetings" element={<MeetingsPage />} />
+                <Route path="/meetings/:meetingId" element={<MeetingDetailPage />} />
+                <Route path="/leadership" element={<LeadershipDashboardPage />} />
+                <Route path="/contributions" element={<ContributionsPage />} />
+                <Route path="/reports" element={<ReportsPage />} />
+                <Route path="/members" element={<MembersDirectoryPage />} />
+                <Route path="/members/:uid" element={<MemberProfilePage />} />
+                <Route path="/credits" element={<PerformanceCreditsPage />} />
+                <Route path="/leaderboard" element={<LeaderboardPage />} />
+                <Route path="/announcements" element={<AnnouncementsPage />} />
+                <Route path="/notifications" element={<NotificationsPage />} />
+                <Route
+                  path="/admin/*"
+                  element={<AdminStudioRouteGuard />}
+                />
+                <Route path="*" element={<Navigate to="/" replace />} />
+              </Routes>
+            </PortalShell>
+          }
+        />
+      </Routes>
     </PortalDataProvider>
   );
 };

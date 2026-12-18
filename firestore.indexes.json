@@ -451,6 +451,20 @@
       ]
     },
     {
+      "collectionGroup": "certificate_template_versions",
+      "queryScope": "COLLECTION",
+      "fields": [
+        {
+          "fieldPath": "templateId",
+          "order": "ASCENDING"
+        },
+        {
+          "fieldPath": "versionNumber",
+          "order": "DESCENDING"
+        }
+      ]
+    },
+    {
       "collectionGroup": "certificates",
       "queryScope": "COLLECTION",
       "fields": [

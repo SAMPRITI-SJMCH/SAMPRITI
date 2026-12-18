@@ -455,3 +455,106 @@ export async function listCorrectionRequests(options: {
     hasMore,
   };
 }
+
+export async function getCertificateTemplate(
+  templateId: string,
+): Promise<CertificateTemplateRecord | null> {
+  const { db } = getFirebaseClient();
+  const snap = await getDoc(doc(db, COLLECTIONS.CERTIFICATE_TEMPLATES, templateId));
+  return snap.exists() ? (snap.data() as CertificateTemplateRecord) : null;
+}
+
+export async function listCertificateTemplateVersions(
+  templateId: string,
+  maxItems = 20,
+): Promise<CertificateTemplateVersion[]> {
+  const { db } = getFirebaseClient();
+  const q = query(
+    collection(db, COLLECTIONS.CERTIFICATE_TEMPLATE_VERSIONS),
+    where('templateId', '==', templateId),
+    orderBy('versionNumber', 'desc'),
+    limit(maxItems),
+  );
+  const snap = await getDocs(q);
+  return snap.docs.map((d) => d.data() as CertificateTemplateVersion);
+}
+
+export async function saveCertificateTemplateDraftWithConflictCheck(params: {
+  template: CertificateTemplateRecord;
+  expectedRevisionToken?: number;
+}): Promise<{ saved: CertificateTemplateRecord; conflict?: boolean; serverTemplate?: CertificateTemplateRecord }> {
+  const { db } = getFirebaseClient();
+  const ref = doc(db, COLLECTIONS.CERTIFICATE_TEMPLATES, params.template.id);
+  return runTransaction(db, async (tx) => {
+    const snap = await tx.get(ref);
+    if (snap.exists()) {
+      const current = snap.data() as CertificateTemplateRecord;
+      const serverRev = current.revisionToken ?? 1;
+      if (params.expectedRevisionToken !== undefined && serverRev !== params.expectedRevisionToken) {
+        return { saved: current, conflict: true, serverTemplate: current };
+      }
+      const next: CertificateTemplateRecord = {
+        ...params.template,
+        revisionToken: serverRev + 1,
+        updatedAt: new Date().toISOString(),
+      };
+      tx.set(ref, next);
+      return { saved: next, conflict: false };
+    }
+    const created: CertificateTemplateRecord = {
+      ...params.template,
+      revisionToken: 1,
+      updatedAt: new Date().toISOString(),
+    };
+    tx.set(ref, created);
+    return { saved: created, conflict: false };
+  });
+}
+
+export async function duplicateCertificateTemplate(params: {
+  source: CertificateTemplateRecord;
+  newId: string;
+  actorUid: string;
+  actorName: string;
+  newName?: string;
+}): Promise<CertificateTemplateRecord> {
+  const { db } = getFirebaseClient();
+  const now = new Date().toISOString();
+  const copy: CertificateTemplateRecord = {
+    ...params.source,
+    id: params.newId,
+    name: params.newName || `${params.source.name} (Copy)`,
+    status: 'draft',
+    currentVersion: 0,
+    revisionToken: 1,
+    isSystemTemplate: false,
+    clonedFromTemplateId: params.source.id,
+    createdByUid: params.actorUid,
+    updatedByUid: params.actorUid,
+    lastEditedByName: params.actorName,
+    createdAt: now,
+    updatedAt: now,
+  };
+  await writeBatch(db).set(doc(db, COLLECTIONS.CERTIFICATE_TEMPLATES, copy.id), copy).commit();
+  return copy;
+}
+
+export async function setCertificateTemplateArchiveStatus(params: {
+  template: CertificateTemplateRecord;
+  archive: boolean;
+  actorUid: string;
+  actorName: string;
+}): Promise<void> {
+  const { db } = getFirebaseClient();
+  const now = new Date().toISOString();
+  const updated: CertificateTemplateRecord = {
+    ...params.template,
+    status: params.archive ? 'archived' : params.template.currentVersion > 0 ? 'active' : 'draft',
+    archivedAt: params.archive ? now : undefined,
+    revisionToken: (params.template.revisionToken ?? 1) + 1,
+    updatedByUid: params.actorUid,
+    lastEditedByName: params.actorName,
+    updatedAt: now,
+  };
+  await writeBatch(db).set(doc(db, COLLECTIONS.CERTIFICATE_TEMPLATES, params.template.id), updated).commit();
+}
