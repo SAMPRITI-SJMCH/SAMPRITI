@@ -1,6 +1,7 @@
 import React, { useEffect, useMemo, useState } from 'react';
 import { Link } from 'react-router-dom';
 import {
+  Activity,
   AlertTriangle,
   ArrowRight,
   Award,
@@ -41,7 +42,10 @@ import { usePortalData } from '@/contexts/PortalDataContext';
 import { getFirebaseClient } from '@/services/firebase/client';
 import { COLLECTIONS, toIsoString } from '@/services/db/collections';
 import { computeProjectProgress } from '@/services/db/projects.repo';
-import { computeSessionLeaderboard } from '@/services/db/sessions.repo';
+import {
+  computeSessionLeaderboard,
+} from '@/services/db/sessions.repo';
+import { buildPersonalizedActivityFeed } from '@/utils/notificationEngine';
 import { isTaskOverdueForMember } from '@/services/db/tasks.repo';
 import { formatAuditLogEntry } from '@/utils/auditFormatter';
 import {
@@ -95,6 +99,8 @@ export const DashboardOverviewPage: React.FC = () => {
     submissions,
     scopedCreditTransactions: creditTransactions,
     scopedAnnouncements: announcements,
+    announcementAcknowledgements,
+    myPermissions,
     auditLogs,
     selectedSession,
     selectedSessionId,
@@ -417,6 +423,33 @@ export const DashboardOverviewPage: React.FC = () => {
   const recentAnnouncements = useMemo(
     () => announcements.slice(0, dashPrefs.recentAnnouncementCount),
     [announcements, dashPrefs.recentAnnouncementCount],
+  );
+
+  const pendingAcknowledgements = useMemo(
+    () =>
+      announcements.filter((a) => {
+        if (!a.requireAcknowledgement) return false;
+        const ver = a.announcementVersion || 1;
+        return !announcementAcknowledgements.some(
+          (ack) => ack.announcementId === a.id && ack.announcementVersion === ver && ack.uid === uid,
+        );
+      }),
+    [announcements, announcementAcknowledgements, uid],
+  );
+
+  const activityFeed = useMemo(
+    () =>
+      buildPersonalizedActivityFeed({
+        uid,
+        permissions: myPermissions,
+        projects,
+        tasks,
+        announcements,
+        events,
+        creditTransactions,
+        limit: 8,
+      }),
+    [uid, myPermissions, projects, tasks, announcements, events, creditTransactions],
   );
 
   const greeting = getTimeAppropriateGreeting(timeZone);
@@ -1007,7 +1040,80 @@ export const DashboardOverviewPage: React.FC = () => {
       )}
 
       {(dashboardTab === 'daily' || !societyOverviewEnabled) && (
-        <div className="space-y-6">{dailySectionKeys.map((key) => renderSection(key))}</div>
+        <div className="space-y-6">
+          {pendingAcknowledgements.length > 0 && (
+            <div className="rounded-2xl border border-amber-300 bg-amber-50 p-4 flex flex-col sm:flex-row sm:items-center justify-between gap-3">
+              <div className="space-y-0.5 text-xs text-amber-950">
+                <p className="font-bold flex items-center gap-1.5 text-sm">
+                  <Megaphone className="h-4 w-4 text-amber-800" />
+                  {pendingAcknowledgements.length} Required Announcement Acknowledgement
+                  {pendingAcknowledgements.length === 1 ? '' : 's'}
+                </p>
+                <p>
+                  {pendingAcknowledgements[0]?.title}
+                  {pendingAcknowledgements.length > 1
+                    ? ` (+${pendingAcknowledgements.length - 1} more)`
+                    : ''}
+                </p>
+              </div>
+              <Link to="/announcements" className="btn-primary text-xs shrink-0">
+                Review &amp; Acknowledge
+                <ArrowRight className="h-3.5 w-3.5" />
+              </Link>
+            </div>
+          )}
+
+          {dailySectionKeys.map((key) => renderSection(key))}
+
+          {/* Scoped Recent Operational Activity Feed (distinct from notifications and privileged audit logs) */}
+          <section className="portal-card p-6 space-y-4">
+            <div className="flex flex-wrap items-center justify-between gap-2">
+              <div>
+                <h2 className="scroll-mt-28 font-serif text-xl font-bold text-navy-900 flex items-center gap-2">
+                  <Activity className="h-4 w-4 text-navy-700" />
+                  Recent Activity Feed
+                </h2>
+                <p className="text-xs text-slate-600">
+                  Live updates across your assigned tasks, project workspaces, events, and society notices.
+                </p>
+              </div>
+              <Link to="/notifications" className="text-xs font-semibold text-navy-700 hover:underline">
+                Notification Centre →
+              </Link>
+            </div>
+
+            {activityFeed.length === 0 ? (
+              <p className="text-xs text-slate-500">
+                No recent operational activity recorded inside your workspace yet.
+              </p>
+            ) : (
+              <div className="divide-y divide-beige-100">
+                {activityFeed.map((item) => (
+                  <Link
+                    key={item.id}
+                    to={item.actionRoute}
+                    className="py-3 flex flex-col sm:flex-row sm:items-center justify-between gap-2 hover:bg-beige-50/70 rounded-lg px-2 transition"
+                  >
+                    <div className="min-w-0">
+                      <div className="flex items-center gap-2">
+                        <span className="rounded-full bg-beige-100 border border-beige-200 px-2 py-0.5 text-[10px] font-bold uppercase text-navy-800">
+                          {item.category}
+                        </span>
+                        <p className="text-xs font-bold text-navy-900 truncate">{item.title}</p>
+                      </div>
+                      <p className="text-[11px] text-slate-600 line-clamp-1 mt-0.5">
+                        {item.description}
+                      </p>
+                    </div>
+                    <span className="text-[11px] text-slate-400 shrink-0">
+                      {formatDateInTimezone(item.timestamp, timeZone)}
+                    </span>
+                  </Link>
+                ))}
+              </div>
+            )}
+          </section>
+        </div>
       )}
 
       {societyOverviewEnabled && dashboardTab === 'society' && (

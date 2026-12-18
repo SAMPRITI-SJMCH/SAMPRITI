@@ -10,6 +10,7 @@ import {
 } from 'firebase/firestore';
 import { getFirebaseClient } from '@/services/firebase/client';
 import { COLLECTIONS, toIsoString } from '@/services/db/collections';
+import { resolveNotificationPrefs } from '@/utils/notificationEngine';
 import type { EnrollmentRequest, MemberInvite, MemberProfile, PrivateContactInfo } from '@/types/domain';
 
 function mapMemberDoc(id: string, data: Record<string, unknown>): MemberProfile {
@@ -47,6 +48,12 @@ function mapMemberDoc(id: string, data: Record<string, unknown>): MemberProfile 
                   ? 'daily'
                   : undefined,
           }
+        : undefined,
+    notificationPrefs:
+      data.notificationPrefs && typeof data.notificationPrefs === 'object'
+        ? resolveNotificationPrefs(
+            data.notificationPrefs as Partial<MemberProfile['notificationPrefs']>,
+          )
         : undefined,
     joinedAt: toIsoString(data.joinedAt, new Date().toISOString()),
     status: (data.status as MemberProfile['status']) || 'active',

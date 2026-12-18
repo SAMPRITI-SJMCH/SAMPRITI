@@ -1,6 +1,8 @@
 import React from 'react';
 import {
+  Activity,
   AlertTriangle,
+  AtSign,
   Award,
   CheckCircle2,
   CheckSquare,
@@ -8,6 +10,7 @@ import {
   ClipboardCheck,
   Clock,
   Crown,
+  Edit3,
   GitBranch,
   Lock,
   MessageSquare,
@@ -18,6 +21,12 @@ import {
 } from 'lucide-react';
 import { MemberAvatar, PriorityBadge, TaskStatusBadge } from '@/components/ui/Badges';
 import { formatDisplayDate, formatDisplayDateTime } from '@/utils/dateFormat';
+import { emptyPermissionMap, type EffectivePermissionMap } from '@/config/permissionCatalog';
+import {
+  buildPersonalizedActivityFeed,
+  extractMentionedUidsFromBody,
+  getEligibleMentionMembers,
+} from '@/utils/notificationEngine';
 import {
   isTaskDependencyBlocked,
   isTaskFullyApproved,
@@ -62,6 +71,8 @@ export const ProjectOverviewTab: React.FC<{
   milestones: ProjectMilestone[];
   updates: ProjectUpdate[];
   members: MemberProfile[];
+  currentUid?: string;
+  myPermissions?: EffectivePermissionMap;
   canCoordinate?: boolean;
   busy?: boolean;
   onToggleObjective?: (objectiveIndex: number) => void;
@@ -72,6 +83,8 @@ export const ProjectOverviewTab: React.FC<{
   milestones,
   updates,
   members,
+  currentUid = '',
+  myPermissions,
   canCoordinate = false,
   busy = false,
   onToggleObjective,
@@ -81,6 +94,23 @@ export const ProjectOverviewTab: React.FC<{
     .map((u) => members.find((m) => m.uid === u))
     .filter((m): m is MemberProfile => Boolean(m));
   const completedObjectiveSet = new Set(project.completedObjectiveIndices || []);
+  const projectActivityFeed = React.useMemo(
+    () =>
+      buildPersonalizedActivityFeed({
+        uid: currentUid,
+        permissions: myPermissions || emptyPermissionMap(),
+        projects: [project],
+        tasks: [...report.requiredTasks, ...report.optionalTasks],
+        milestones,
+        updates,
+        announcements: [],
+        events: [],
+        creditTransactions: [],
+        scopeProjectId: project.id,
+        limit: 6,
+      }),
+    [currentUid, myPermissions, project, report.requiredTasks, report.optionalTasks, milestones, updates],
+  );
   const upcomingDeadlines = report.requiredTasks
     .filter((t) => !isTaskFullyApproved(t))
     .slice()
@@ -362,6 +392,26 @@ export const ProjectOverviewTab: React.FC<{
             ))}
             {updates.length === 0 && (
               <p className="text-xs text-slate-500">No project updates posted yet.</p>
+            )}
+          </div>
+
+          <div className="portal-card p-5 space-y-2">
+            <h3 className="font-serif text-base font-bold text-navy-900 flex items-center gap-1.5">
+              <Activity className="h-4 w-4 text-navy-700" />
+              Project Recent Activity
+            </h3>
+            {projectActivityFeed.length === 0 ? (
+              <p className="text-xs text-slate-500">No recent workspace activity recorded yet.</p>
+            ) : (
+              <ul className="space-y-2 text-xs">
+                {projectActivityFeed.map((item) => (
+                  <li key={item.id} className="border-b border-beige-100 pb-2 last:border-b-0">
+                    <p className="font-semibold text-navy-900">{item.title}</p>
+                    <p className="text-[11px] text-slate-600 line-clamp-1">{item.description}</p>
+                    <p className="text-[10px] text-slate-400">{formatDisplayDate(item.timestamp)}</p>
+                  </li>
+                ))}
+              </ul>
             )}
           </div>
         </div>
@@ -691,9 +741,43 @@ export const ProjectMilestonesTab: React.FC<{
   </div>
 );
 
+function renderHighlightedMentions(
+  body: string,
+  mentionedUids: string[] | undefined,
+  members: MemberProfile[],
+): React.ReactNode {
+  if (!mentionedUids || mentionedUids.length === 0) return body;
+  const names = mentionedUids
+    .map((u) => {
+      const m = members.find((x) => x.uid === u);
+      return m ? m.preferredName || m.name : '';
+    })
+    .filter(Boolean)
+    .sort((a, b) => b.length - a.length);
+  if (names.length === 0) return body;
+
+  const escaped = names.map((n) => `@${n.replace(/[.*+?^${}()|[\]\\]/g, '\\$&')}`);
+  const regex = new RegExp(`(${escaped.join('|')})`, 'gi');
+  const parts = body.split(regex);
+  return parts.map((part, idx) =>
+    part.startsWith('@') && names.some((n) => `@${n}`.toLowerCase() === part.toLowerCase()) ? (
+      <span
+        key={idx}
+        className="inline-block rounded bg-navy-100 px-1.5 py-0.5 text-xs font-bold text-navy-900 border border-navy-200"
+      >
+        {part}
+      </span>
+    ) : (
+      <React.Fragment key={idx}>{part}</React.Fragment>
+    ),
+  );
+}
+
 export const ProjectDiscussionsTab: React.FC<{
   project: SocietyProject;
   updates: ProjectUpdate[];
+  members?: MemberProfile[];
+  currentUid?: string;
   canPostRestricted: boolean;
   canPostAnnouncement: boolean;
   onPostUpdate: (payload: {
@@ -702,28 +786,102 @@ export const ProjectDiscussionsTab: React.FC<{
     teamId?: string;
     title?: string;
     body: string;
+    mentionedUids?: string[];
+  }) => Promise<void>;
+  onEditUpdate?: (payload: {
+    updateId: string;
+    body: string;
+    mentionedUids?: string[];
   }) => Promise<void>;
   busy: boolean;
-}> = ({ project, updates, canPostRestricted, canPostAnnouncement, onPostUpdate, busy }) => {
+}> = ({
+  project,
+  updates,
+  members = [],
+  currentUid = '',
+  canPostRestricted,
+  canPostAnnouncement,
+  onPostUpdate,
+  onEditUpdate,
+  busy,
+}) => {
   const [kind, setKind] = React.useState<ProjectUpdateKind>('update');
   const [visibility, setVisibility] = React.useState<ProjectUpdateVisibility>('all_participants');
   const [teamId, setTeamId] = React.useState('');
   const [title, setTitle] = React.useState('');
   const [body, setBody] = React.useState('');
   const [filterKind, setFilterKind] = React.useState<string>('all');
+  const [mentionQuery, setMentionQuery] = React.useState<string | null>(null);
+  const [mentionStartIndex, setMentionStartIndex] = React.useState<number>(0);
+  const [mentionCursor, setMentionCursor] = React.useState<number>(0);
+  const [activeMentionIdx, setActiveMentionIdx] = React.useState<number>(0);
+  const bodyRef = React.useRef<HTMLTextAreaElement | null>(null);
+
+  const [editingUpdateId, setEditingUpdateId] = React.useState<string | null>(null);
+  const [editingBody, setEditingBody] = React.useState<string>('');
+
+  const effectiveVisibility: ProjectUpdateVisibility = canPostRestricted ? visibility : 'all_participants';
+  const eligibleMentionMembers = React.useMemo(
+    () => getEligibleMentionMembers(project, members, effectiveVisibility, currentUid),
+    [project, members, effectiveVisibility, currentUid],
+  );
+
+  const mentionSuggestions = React.useMemo(() => {
+    if (mentionQuery === null) return [];
+    const q = mentionQuery.toLowerCase();
+    return eligibleMentionMembers
+      .filter((m) => `${m.preferredName || ''} ${m.name} ${m.designation}`.toLowerCase().includes(q))
+      .slice(0, 6);
+  }, [mentionQuery, eligibleMentionMembers]);
+
+  const detectedMentionUids = React.useMemo(
+    () => extractMentionedUidsFromBody(body, eligibleMentionMembers),
+    [body, eligibleMentionMembers],
+  );
+
+  const detectMentionTrigger = (nextText: string, cursorPos: number) => {
+    const before = nextText.slice(0, cursorPos);
+    const match = before.match(/(?:^|\s)@([a-zA-Z0-9 ._-]{0,30})$/);
+    if (match) {
+      const atIdx = before.lastIndexOf('@');
+      setMentionQuery(match[1]);
+      setMentionStartIndex(atIdx);
+      setMentionCursor(cursorPos);
+      setActiveMentionIdx(0);
+    } else {
+      setMentionQuery(null);
+    }
+  };
+
+  const applyMentionSelection = (member: MemberProfile) => {
+    const displayTag = `@${member.preferredName || member.name} `;
+    const nextText =
+      body.slice(0, mentionStartIndex) + displayTag + body.slice(mentionCursor);
+    setBody(nextText);
+    setMentionQuery(null);
+    window.setTimeout(() => {
+      if (bodyRef.current) {
+        const nextPos = mentionStartIndex + displayTag.length;
+        bodyRef.current.focus();
+        bodyRef.current.setSelectionRange(nextPos, nextPos);
+      }
+    }, 0);
+  };
 
   const submit = async (e: React.FormEvent) => {
     e.preventDefault();
     if (!body.trim()) return;
     await onPostUpdate({
       kind,
-      visibility: canPostRestricted ? visibility : 'all_participants',
+      visibility: effectiveVisibility,
       teamId: teamId || undefined,
       title: title.trim() || undefined,
       body: body.trim(),
+      mentionedUids: detectedMentionUids,
     });
     setTitle('');
     setBody('');
+    setMentionQuery(null);
   };
 
   const visibleUpdates = updates.filter((u) => filterKind === 'all' || u.kind === filterKind);
@@ -790,16 +948,86 @@ export const ProjectDiscussionsTab: React.FC<{
               placeholder="e.g., Cover photo proofs uploaded"
             />
           </div>
-          <div>
-            <label className="text-[11px] font-bold uppercase text-navy-800">Message</label>
+          <div className="relative">
+            <div className="flex items-center justify-between">
+              <label className="text-[11px] font-bold uppercase text-navy-800">Message</label>
+              <span className="text-[10px] text-slate-500 flex items-center gap-1">
+                <AtSign className="h-3 w-3" /> Type @ to mention teammates
+              </span>
+            </div>
             <textarea
+              ref={bodyRef}
               rows={3}
               required
               value={body}
-              onChange={(e) => setBody(e.target.value)}
+              onChange={(e) => {
+                setBody(e.target.value);
+                detectMentionTrigger(e.target.value, e.target.selectionStart ?? e.target.value.length);
+              }}
+              onKeyDown={(e) => {
+                if (mentionQuery === null || mentionSuggestions.length === 0) return;
+                if (e.key === 'ArrowDown') {
+                  e.preventDefault();
+                  setActiveMentionIdx((prev) => (prev + 1) % mentionSuggestions.length);
+                } else if (e.key === 'ArrowUp') {
+                  e.preventDefault();
+                  setActiveMentionIdx((prev) => (prev - 1 + mentionSuggestions.length) % mentionSuggestions.length);
+                } else if (e.key === 'Enter' || e.key === 'Tab') {
+                  e.preventDefault();
+                  applyMentionSelection(mentionSuggestions[activeMentionIdx] || mentionSuggestions[0]);
+                } else if (e.key === 'Escape') {
+                  setMentionQuery(null);
+                }
+              }}
               className="input-field mt-1 text-xs"
-              placeholder="Share feedback, handoff readiness, or questions..."
+              placeholder="Share feedback, handoff readiness, or @mention a project teammate..."
             />
+
+            {mentionQuery !== null && mentionSuggestions.length > 0 && (
+              <div
+                role="listbox"
+                aria-label="Project teammate suggestions"
+                className="absolute left-0 right-0 z-30 mt-1 rounded-xl border border-beige-300 bg-white shadow-lg overflow-hidden divide-y divide-beige-100"
+              >
+                {mentionSuggestions.map((m, idx) => (
+                  <button
+                    key={m.uid}
+                    type="button"
+                    role="option"
+                    aria-selected={idx === activeMentionIdx}
+                    onMouseDown={(e) => {
+                      e.preventDefault();
+                      applyMentionSelection(m);
+                    }}
+                    className={`w-full text-left px-3 py-2 text-xs flex items-center justify-between gap-2 ${
+                      idx === activeMentionIdx ? 'bg-navy-50 text-navy-950' : 'hover:bg-beige-50'
+                    }`}
+                  >
+                    <span className="font-semibold text-navy-900">
+                      @{m.preferredName || m.name}
+                    </span>
+                    <span className="text-[10px] text-slate-500 truncate">{m.designation}</span>
+                  </button>
+                ))}
+              </div>
+            )}
+
+            {detectedMentionUids.length > 0 && (
+              <div className="mt-1.5 flex flex-wrap gap-1 items-center text-[10px]">
+                <span className="font-semibold text-navy-700">Notifying:</span>
+                {detectedMentionUids.map((u) => {
+                  const m = members.find((x) => x.uid === u);
+                  return (
+                    <span
+                      key={u}
+                      className="rounded-full bg-navy-100 border border-navy-200 px-2 py-0.5 font-semibold text-navy-900"
+                    >
+                      @{m?.preferredName || m?.name || u}
+                    </span>
+                  );
+                })}
+              </div>
+            )}
           </div>
           <button type="submit" disabled={busy} className="btn-primary w-full text-xs">
             <Send className="h-3.5 w-3.5" />
@@ -826,37 +1054,100 @@ export const ProjectDiscussionsTab: React.FC<{
           ))}
         </div>
 
-        {visibleUpdates.map((u) => (
-          <div key={u.id} className="portal-card p-5 space-y-2">
-            <div className="flex flex-wrap items-center justify-between gap-2 text-xs">
-              <div className="flex flex-wrap items-center gap-2">
-                <span className="rounded-full bg-navy-50 border border-navy-200 px-2.5 py-0.5 text-[10px] font-bold uppercase text-navy-900">
-                  {u.kind}
-                </span>
-                {u.visibility === 'coordinators_and_leaders' && (
-                  <span className="inline-flex items-center gap-1 rounded-full bg-amber-50 border border-amber-200 px-2.5 py-0.5 text-[10px] font-bold text-amber-900">
-                    <Lock className="h-2.5 w-2.5" />
-                    Coordinators &amp; Leaders Only
+        {visibleUpdates.map((u) => {
+          const isEditingThis = editingUpdateId === u.id;
+          const canAuthorEdit = Boolean(
+            onEditUpdate && project.status !== 'archived' && currentUid && u.authorUid === currentUid,
+          );
+          const editEligible = getEligibleMentionMembers(project, members, u.visibility, currentUid);
+
+          return (
+            <div key={u.id} className="portal-card p-5 space-y-2">
+              <div className="flex flex-wrap items-center justify-between gap-2 text-xs">
+                <div className="flex flex-wrap items-center gap-2">
+                  <span className="rounded-full bg-navy-50 border border-navy-200 px-2.5 py-0.5 text-[10px] font-bold uppercase text-navy-900">
+                    {u.kind}
                   </span>
-                )}
-                {u.teamName && (
-                  <span className="rounded-full bg-beige-200 px-2.5 py-0.5 text-[10px] font-semibold text-navy-900">
-                    {u.teamName}
+                  {u.visibility === 'coordinators_and_leaders' && (
+                    <span className="inline-flex items-center gap-1 rounded-full bg-amber-50 border border-amber-200 px-2.5 py-0.5 text-[10px] font-bold text-amber-900">
+                      <Lock className="h-2.5 w-2.5" />
+                      Coordinators &amp; Leaders Only
+                    </span>
+                  )}
+                  {u.teamName && (
+                    <span className="rounded-full bg-beige-200 px-2.5 py-0.5 text-[10px] font-semibold text-navy-900">
+                      {u.teamName}
+                    </span>
+                  )}
+                </div>
+                <div className="flex items-center gap-2">
+                  <span className="text-[11px] text-slate-400">
+                    {formatDisplayDateTime(u.createdAt)}
+                    {u.editedAt ? ' (edited)' : ''}
                   </span>
-                )}
+                  {canAuthorEdit && !isEditingThis && (
+                    <button
+                      type="button"
+                      onClick={() => {
+                        setEditingUpdateId(u.id);
+                        setEditingBody(u.body);
+                      }}
+                      className="inline-flex items-center gap-1 rounded border border-beige-200 px-2 py-0.5 text-[10px] font-semibold text-navy-800 hover:bg-beige-100"
+                    >
+                      <Edit3 className="h-3 w-3" />
+                      Edit
+                    </button>
+                  )}
+                </div>
               </div>
-              <span className="text-[11px] text-slate-400">
-                {formatDisplayDateTime(u.createdAt)}
-              </span>
+              {u.title && <h3 className="font-serif text-base font-bold text-navy-900">{u.title}</h3>}
+              {isEditingThis ? (
+                <div className="space-y-2">
+                  <textarea
+                    rows={3}
+                    value={editingBody}
+                    onChange={(e) => setEditingBody(e.target.value)}
+                    className="input-field text-xs"
+                  />
+                  <div className="flex items-center gap-2 justify-end">
+                    <button
+                      type="button"
+                      onClick={() => setEditingUpdateId(null)}
+                      className="btn-secondary text-xs px-2.5 py-1"
+                    >
+                      Cancel
+                    </button>
+                    <button
+                      type="button"
+                      disabled={busy || !editingBody.trim()}
+                      onClick={async () => {
+                        if (!onEditUpdate) return;
+                        const nextMentions = extractMentionedUidsFromBody(editingBody, editEligible);
+                        await onEditUpdate({
+                          updateId: u.id,
+                          body: editingBody.trim(),
+                          mentionedUids: nextMentions,
+                        });
+                        setEditingUpdateId(null);
+                      }}
+                      className="btn-primary text-xs px-2.5 py-1"
+                    >
+                      Save Update
+                    </button>
+                  </div>
+                </div>
+              ) : (
+                <p className="text-sm text-slate-700 whitespace-pre-line">
+                  {renderHighlightedMentions(u.body, u.mentionedUids, members)}
+                </p>
+              )}
+              <p className="text-[11px] text-slate-500">
+                Posted by <strong className="text-navy-900">{u.authorName}</strong>
+                {u.authorDesignation ? ` • ${u.authorDesignation}` : ''}
+              </p>
             </div>
-            {u.title && <h3 className="font-serif text-base font-bold text-navy-900">{u.title}</h3>}
-            <p className="text-sm text-slate-700 whitespace-pre-line">{u.body}</p>
-            <p className="text-[11px] text-slate-500">
-              Posted by <strong className="text-navy-900">{u.authorName}</strong>
-              {u.authorDesignation ? ` • ${u.authorDesignation}` : ''}
-            </p>
-          </div>
-        ))}
+          );
+        })}
         {visibleUpdates.length === 0 && (
           <div className="portal-card p-8 text-center text-xs text-slate-500">
             No matching project discussions or updates yet.

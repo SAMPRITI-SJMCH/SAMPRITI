@@ -44,6 +44,19 @@ import {
   withWorkflowRuleIndex,
 } from '@/config/defaultWorkflows';
 import {
+  buildAnnouncementComplianceCsv,
+  buildDerivedNotifications,
+  buildDeterministicNotificationDocId,
+  buildPersonalizedActivityFeed,
+  diffNewMentionUids,
+  extractMentionedUidsFromBody,
+  getChronologicalBucket,
+  getEligibleMentionMembers,
+  groupNotificationsChronologically,
+  isAnnouncementVisibleToMember,
+  notificationMatchesPreferences,
+} from '@/utils/notificationEngine';
+import {
   STARTER_EVENT_TEMPLATES,
   STARTER_JUDGING_RUBRICS,
   buildEventRoundRulesMap,
@@ -1452,5 +1465,166 @@ describe('Phase 5D.1 Daily Workspace, Deadline Intelligence, Scoped Review & Das
     // 5. Session scoping parity for legacy tasks without sessionId
     expect(doesRecordBelongToSession(undefined, '2026-2027', '2026-2027')).toBe(true);
     expect(doesRecordBelongToSession(undefined, '2025-2026', '2026-2027')).toBe(false);
+  });
+
+  it('Phase 5D.2A: chronological notification grouping, derived alerts, mandatory preference lock, @mentions dedupe, CSV safety, and scoped activity feed', () => {
+    const now = new Date('2026-12-20T12:00:00.000Z');
+    expect(getChronologicalBucket('2026-12-20T09:00:00.000Z', now)).toBe('Today');
+    expect(getChronologicalBucket('2026-12-19T14:00:00.000Z', now)).toBe('Yesterday');
+    expect(getChronologicalBucket('2026-12-16T10:00:00.000Z', now)).toBe('Earlier This Week');
+    expect(getChronologicalBucket('2026-12-03T10:00:00.000Z', now)).toBe('Earlier This Month');
+    expect(getChronologicalBucket('2026-10-15T10:00:00.000Z', now)).toBe('Older');
+
+    const grouped = groupNotificationsChronologically(
+      [
+        { id: '1', recipientUid: 'u1', type: 'task_assigned', title: 'A', body: '', actionRoute: '/', read: false, createdAt: '2026-12-20T08:00:00.000Z' },
+        { id: '2', recipientUid: 'u1', type: 'mention', title: 'B', body: '', actionRoute: '/', read: false, createdAt: '2026-11-01T08:00:00.000Z' },
+      ],
+      now,
+    );
+    expect(grouped.map((g) => g.bucket)).toEqual(['Today', 'Older']);
+    expect(buildDeterministicNotificationDocId('mention:upd/1', 'uid_2')).toBe('n_mention_upd_1_uid_2');
+
+    // Optional categories respect opt-outs, mandatory operational/security alerts stay active
+    const prefs = {
+      taskUpdates: false,
+      projectDiscussions: false,
+      mentions: false,
+      eventUpdates: false,
+      creditUpdates: false,
+      generalAnnouncements: false,
+    };
+    expect(
+      notificationMatchesPreferences(
+        { id: 'm1', recipientUid: 'u1', type: 'mention', title: 'Ping', body: '', actionRoute: '/', read: false, createdAt: now.toISOString() },
+        prefs,
+      ),
+    ).toBe(false);
+    expect(
+      notificationMatchesPreferences(
+        { id: 'm2', recipientUid: 'u1', type: 'announcement_required', title: 'Ack', body: '', actionRoute: '/', read: false, createdAt: now.toISOString(), isMandatory: true },
+        prefs,
+      ),
+    ).toBe(true);
+    expect(
+      notificationMatchesPreferences(
+        { id: 'm3', recipientUid: 'u1', type: 'role_changed', title: 'Role', body: '', actionRoute: '/', read: false, createdAt: now.toISOString() },
+        prefs,
+      ),
+    ).toBe(true);
+
+    // Derived live alerts & clearing on acknowledgement
+    const derivedBeforeAck = buildDerivedNotifications({
+      uid: 'mem1',
+      tasks: [
+        {
+          id: 't1',
+          title: 'Overdue Task',
+          description: '',
+          assignedTo: ['mem1'],
+          createdByUid: 'admin1',
+          priority: 'high',
+          deadline: '2026-12-19T10:00:00.000Z',
+          creditValue: 15,
+          attachments: [],
+          assigneeStates: { mem1: { uid: 'mem1', status: 'in_progress', updatedAt: now.toISOString(), creditsAwarded: 0 } },
+          createdAt: now.toISOString(),
+          updatedAt: now.toISOString(),
+        },
+      ],
+      submissions: [],
+      announcements: [
+        {
+          id: 'ann1',
+          title: 'Policy v2',
+          body: 'Confirm ethics policy',
+          category: 'policy',
+          pinned: true,
+          requireAcknowledgement: true,
+          announcementVersion: 2,
+          authorUid: 'admin1',
+          authorName: 'Secretary',
+          authorRole: 'secretary',
+          publishedAt: now.toISOString(),
+          updatedAt: now.toISOString(),
+        },
+      ],
+      acknowledgements: [
+        { id: 'ann1_v1_mem1', announcementId: 'ann1', announcementVersion: 1, uid: 'mem1', memberName: 'S. Dash', acknowledgedAt: now.toISOString() },
+      ],
+      isStaffReviewer: false,
+      now,
+    });
+    expect(derivedBeforeAck.some((n) => n.type === 'task_overdue')).toBe(true);
+    expect(derivedBeforeAck.some((n) => n.id === 'derived_ack_ann1_v2')).toBe(true);
+
+    // @Mention visibility gating & zero duplicate notification on unchanged edit
+    const membersPool = [
+      { uid: 'coord1', name: 'A. Patnaik', designation: 'Assistant Secretary', role: 'super_admin' as const, status: 'active' as const, email: 'a@x', joinedAt: '', updatedAt: '', achievements: [], stats: { totalCredits: 0, completedTasks: 0, pendingTasks: 0, overdueTasks: 0, completionRate: 0, eventsParticipated: 0 } },
+      { uid: 'lead1', name: 'S. Dash', designation: 'Team Lead', role: 'member' as const, status: 'active' as const, email: 's@x', joinedAt: '', updatedAt: '', achievements: [], stats: { totalCredits: 0, completedTasks: 0, pendingTasks: 0, overdueTasks: 0, completionRate: 0, eventsParticipated: 0 } },
+      { uid: 'mem2', name: 'N. Nayak', designation: 'Member', role: 'member' as const, status: 'active' as const, email: 'n@x', joinedAt: '', updatedAt: '', achievements: [], stats: { totalCredits: 0, completedTasks: 0, pendingTasks: 0, overdueTasks: 0, completionRate: 0, eventsParticipated: 0 } },
+    ];
+    const sampleProject = {
+      id: 'p1',
+      title: 'Winter Issue',
+      description: '',
+      objectives: [],
+      completedObjectiveIndices: [],
+      category: 'Editorial',
+      status: 'active' as const,
+      startDate: now.toISOString(),
+      deadline: now.toISOString(),
+      coordinatorUids: ['coord1'],
+      leaderUids: ['lead1'],
+      participantMemberUids: ['coord1', 'lead1', 'mem2'],
+      teams: [],
+      createdByUid: 'coord1',
+      createdAt: now.toISOString(),
+      updatedAt: now.toISOString(),
+    };
+    const restrictedEligible = getEligibleMentionMembers(sampleProject, membersPool, 'coordinators_and_leaders', 'coord1');
+    expect(restrictedEligible.map((m) => m.uid)).toEqual(['lead1']);
+    const extracted = extractMentionedUidsFromBody('Looping @S. Dash and @N. Nayak', restrictedEligible);
+    expect(extracted).toEqual(['lead1']);
+    expect(diffNewMentionUids(['lead1'], ['lead1', 'mem2'])).toEqual(['mem2']);
+    expect(diffNewMentionUids(['lead1'], ['lead1'])).toEqual([]);
+
+    // Announcement visibility & CSV formula injection neutralization
+    expect(
+      isAnnouncementVisibleToMember(
+        { id: 's1', title: 'Staff Brief', body: '', category: 'gov', pinned: false, audienceScope: 'staff_only', authorUid: 'coord1', authorName: 'A', authorRole: 'super_admin', publishedAt: '', updatedAt: '' },
+        membersPool[2],
+        [sampleProject],
+        false,
+      ),
+    ).toBe(false);
+    const csv = buildAnnouncementComplianceCsv({
+      announcement: { id: 'a1', title: 'Policy', body: '', category: 'gov', pinned: false, requireAcknowledgement: true, announcementVersion: 1, authorUid: 'coord1', authorName: 'A', authorRole: 'super_admin', publishedAt: '', updatedAt: '' },
+      audienceMembers: [
+        { ...membersPool[2], name: '=cmd|calc!A0' },
+      ],
+      acknowledgements: [],
+    });
+    expect(csv).toContain(`"'=cmd|calc!A0"`);
+
+    // Personalized Activity Feed excludes coordinators_and_leaders updates from regular participants
+    const feed = buildPersonalizedActivityFeed({
+      uid: 'mem2',
+      permissions: emptyPermissionMap(),
+      projects: [sampleProject],
+      tasks: [],
+      updates: [
+        { id: 'u_pub', projectId: 'p1', kind: 'update', visibility: 'all_participants', body: 'Open note', authorUid: 'coord1', authorName: 'A', createdAt: '2026-12-20T10:00:00Z' },
+        { id: 'u_priv', projectId: 'p1', kind: 'handoff', visibility: 'coordinators_and_leaders', body: 'Coordinator only secret', authorUid: 'coord1', authorName: 'A', createdAt: '2026-12-20T11:00:00Z' },
+      ],
+      announcements: [],
+      events: [],
+      creditTransactions: [
+        { id: 'tx_other', memberUid: 'lead1', type: 'admin_bonus', amount: 50, reason: 'Private lead award', issuedByUid: 'coord1', issuedByRole: 'super_admin', createdAt: '2026-12-20T11:30:00Z' },
+      ],
+    });
+    expect(feed.some((i) => i.id === 'act_upd_u_pub')).toBe(true);
+    expect(feed.some((i) => i.id === 'act_upd_u_priv')).toBe(false);
+    expect(feed.some((i) => i.id === 'act_tx_tx_other')).toBe(false);
   });
 });

@@ -2,11 +2,13 @@ import React, { useEffect, useMemo, useState } from 'react';
 import { useParams } from 'react-router-dom';
 import {
   Award,
+  Bell,
   Calendar,
   Camera,
   CheckCircle2,
   Clock,
   Edit3,
+  Lock,
   Medal,
   Save,
 } from 'lucide-react';
@@ -18,7 +20,8 @@ import { uploadProfileAvatar } from '@/services/storage/storage.service';
 import { subscribeCreditTransactions } from '@/services/db/credits.repo';
 import { subscribeMemberPrivateContact } from '@/services/db/members.repo';
 import { MemberAvatar, RoleBadge, TaskStatusBadge } from '@/components/ui/Badges';
-import type { CreditTransaction, PrivateContactInfo } from '@/types/domain';
+import { resolveNotificationPrefs } from '@/utils/notificationEngine';
+import type { CreditTransaction, MemberNotificationPreferences, PrivateContactInfo } from '@/types/domain';
 
 export const MemberProfilePage: React.FC = () => {
   const { uid: routeUid } = useParams();
@@ -43,6 +46,11 @@ export const MemberProfilePage: React.FC = () => {
   const [bio, setBio] = useState('');
   const [busy, setBusy] = useState(false);
   const [error, setError] = useState<string | null>(null);
+  const [notifPrefs, setNotifPrefs] = useState<MemberNotificationPreferences>(() =>
+    resolveNotificationPrefs(member?.notificationPrefs),
+  );
+  const [prefBusy, setPrefBusy] = useState(false);
+  const [prefSavedMsg, setPrefSavedMsg] = useState<string | null>(null);
 
   useEffect(() => {
     if (!targetUid) return;
@@ -69,6 +77,7 @@ export const MemberProfilePage: React.FC = () => {
     setBatchOrDepartment(member.batchOrDepartment || '');
     setPhone(privateContact?.phone ?? member.phone ?? '');
     setBio(member.bio || '');
+    setNotifPrefs(resolveNotificationPrefs(member.notificationPrefs));
   }, [member, privateContact]);
 
   const memberTasks = useMemo(
@@ -369,6 +378,97 @@ export const MemberProfilePage: React.FC = () => {
           </div>
         </div>
       </div>
+
+      {/* Personal Notification Preferences (Self Only) */}
+      {isSelf && (
+        <div className="portal-card p-6 space-y-4">
+          <div className="flex flex-col sm:flex-row sm:items-center justify-between gap-3">
+            <div>
+              <h2 className="font-serif text-xl font-bold text-navy-900 flex items-center gap-2">
+                <Bell className="h-5 w-5 text-navy-800" />
+                Personal Notification Preferences
+              </h2>
+              <p className="text-xs text-slate-600">
+                Choose which optional updates appear in your notification feed. Muting alerts never removes assignments, review duties, or permissions.
+              </p>
+            </div>
+            <button
+              type="button"
+              disabled={prefBusy}
+              onClick={async () => {
+                setPrefBusy(true);
+                setPrefSavedMsg(null);
+                setError(null);
+                try {
+                  await backendApi.saveNotificationPreferences({
+                    taskUpdates: notifPrefs.taskUpdates,
+                    projectDiscussions: notifPrefs.projectDiscussions,
+                    mentions: notifPrefs.mentions,
+                    eventUpdates: notifPrefs.eventUpdates,
+                    creditUpdates: notifPrefs.creditUpdates,
+                    generalAnnouncements: notifPrefs.generalAnnouncements,
+                  });
+                  setPrefSavedMsg('Notification preferences updated.');
+                } catch (err) {
+                  setError(
+                    err instanceof Error ? err.message : 'Unable to save notification preferences.',
+                  );
+                } finally {
+                  setPrefBusy(false);
+                }
+              }}
+              className="btn-primary text-xs shrink-0"
+            >
+              <Save className="h-3.5 w-3.5" />
+              {prefBusy ? 'Saving...' : 'Save Preferences'}
+            </button>
+          </div>
+
+          {prefSavedMsg && (
+            <div className="rounded-xl border border-emerald-200 bg-emerald-50 px-3.5 py-2 text-xs text-emerald-800">
+              {prefSavedMsg}
+            </div>
+          )}
+
+          <div className="grid grid-cols-1 sm:grid-cols-2 lg:grid-cols-3 gap-3 text-xs">
+            {(
+              [
+                ['taskUpdates', 'Task Assignments & Reminders', 'New tasks, reassignments, and deadline adjustments.'],
+                ['projectDiscussions', 'Project Discussions & Milestones', 'Project updates, blockers, and milestone completions.'],
+                ['mentions', '@Mentions in Discussions', 'Direct @name highlights in project comment threads.'],
+                ['eventUpdates', 'Events & Competitions', 'Event schedule changes and official result notices.'],
+                ['creditUpdates', 'Credit Ledger Updates', 'Verified credit awards and administrative adjustments.'],
+                ['generalAnnouncements', 'General Announcements', 'Standard society circulars (mandatory notices stay enabled).'],
+              ] as const
+            ).map(([fieldKey, label, desc]) => (
+              <label
+                key={fieldKey}
+                className="flex items-start gap-2.5 rounded-xl border border-beige-200 bg-beige-50/70 p-3 cursor-pointer hover:bg-beige-100/70"
+              >
+                <input
+                  type="checkbox"
+                  checked={Boolean(notifPrefs[fieldKey])}
+                  onChange={(e) =>
+                    setNotifPrefs((prev) => ({ ...prev, [fieldKey]: e.target.checked }))
+                  }
+                  className="mt-0.5"
+                />
+                <span>
+                  <strong className="block text-navy-900">{label}</strong>
+                  <span className="block text-[11px] text-slate-600 mt-0.5">{desc}</span>
+                </span>
+              </label>
+            ))}
+          </div>
+
+          <div className="rounded-xl border border-navy-200 bg-navy-50/60 p-3 flex items-start gap-2.5 text-[11px] text-navy-900">
+            <Lock className="h-4 w-4 shrink-0 mt-0.5 text-navy-700" />
+            <span>
+              <strong>Always Active (Mandatory Categories):</strong> Security &amp; role governance notices, revision requests, aged review escalations, and required acknowledgement announcements cannot be disabled.
+            </span>
+          </div>
+        </div>
+      )}
 
       {/* Ongoing Tasks & Contribution History */}
       <div className="grid grid-cols-1 lg:grid-cols-2 gap-6">

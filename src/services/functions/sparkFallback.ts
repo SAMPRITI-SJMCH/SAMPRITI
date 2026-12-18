@@ -7,6 +7,7 @@ import {
   getDocs,
   query,
   runTransaction,
+  serverTimestamp,
   setDoc,
   updateDoc,
   where,
@@ -44,6 +45,12 @@ import {
   syncProjectProgressSummaryTransactional,
   validateTaskDependencies,
 } from '@/services/db/projects.repo';
+import {
+  buildDeterministicNotificationDocId,
+  inferNotificationCategory,
+  inferNotificationPriority,
+  resolveNotificationPrefs,
+} from '@/utils/notificationEngine';
 import { assertRoleStatusChangeAllowed } from '@/services/functions/governanceGuards';
 import type {
   AcademicSession,
@@ -58,6 +65,7 @@ import type {
   EventStatus,
   MemberProfile,
   MemberStatus,
+  NotificationType,
   PermissionKey,
   PortalConfigSettings,
   PublishedPortalConfiguration,
@@ -261,31 +269,63 @@ export async function writeAudit(params: {
 
 export async function dispatchInAppNotifications(params: {
   recipientUids: string[];
-  type: string;
+  type: NotificationType | string;
   title: string;
   body: string;
   actionRoute: string;
+  priority?: 'low' | 'normal' | 'high' | 'urgent';
+  category?: 'tasks' | 'projects' | 'reviews' | 'announcements' | 'events' | 'mentions' | 'credits' | 'administration';
+  isMandatory?: boolean;
+  actorUid?: string;
+  actorName?: string;
+  sourceType?: 'task' | 'submission' | 'project' | 'announcement' | 'event' | 'credit' | 'member' | 'system';
+  sourceId?: string;
+  dedupeKey?: string;
+  excludeUid?: string;
 }) {
-  const unique = Array.from(new Set(params.recipientUids.filter(Boolean)));
+  const unique = Array.from(
+    new Set(params.recipientUids.filter((u) => Boolean(u) && u !== params.excludeUid)),
+  );
   if (unique.length === 0) return;
 
   const { db } = getFirebaseClient();
-  const batch = writeBatch(db);
   const now = new Date().toISOString();
+  const category = inferNotificationCategory(params.type, params.category);
+  const priority = inferNotificationPriority({
+    type: params.type as NotificationType,
+    priority: params.priority,
+    isMandatory: params.isMandatory,
+  });
+  const safeRoute = params.actionRoute.startsWith('/') ? params.actionRoute : '/';
 
-  for (const uid of unique) {
-    const ref = doc(collection(db, COLLECTIONS.NOTIFICATIONS));
-    batch.set(ref, {
-      recipientUid: uid,
-      type: params.type,
-      title: params.title,
-      body: params.body,
-      actionRoute: params.actionRoute,
-      read: false,
-      createdAt: now,
-    });
+  for (let i = 0; i < unique.length; i += 400) {
+    const chunk = unique.slice(i, i + 400);
+    const batch = writeBatch(db);
+    for (const uid of chunk) {
+      const ref = params.dedupeKey
+        ? doc(db, COLLECTIONS.NOTIFICATIONS, buildDeterministicNotificationDocId(params.dedupeKey, uid))
+        : doc(collection(db, COLLECTIONS.NOTIFICATIONS));
+      batch.set(ref, {
+        recipientUid: uid,
+        type: params.type,
+        category,
+        priority,
+        ...(params.isMandatory ? { isMandatory: true } : {}),
+        ...(params.actorUid ? { actorUid: params.actorUid } : {}),
+        ...(params.actorName ? { actorName: params.actorName } : {}),
+        ...(params.sourceType ? { sourceType: params.sourceType } : {}),
+        ...(params.sourceId ? { sourceId: params.sourceId } : {}),
+        ...(params.dedupeKey ? { dedupeKey: params.dedupeKey } : {}),
+        title: params.title,
+        body: params.body,
+        actionRoute: safeRoute,
+        read: false,
+        archived: false,
+        createdAt: now,
+      });
+    }
+    await batch.commit();
   }
-  await batch.commit();
 }
 
 async function recalculateMemberStatsSpark(uid: string): Promise<void> {
@@ -662,6 +702,33 @@ export const sparkBackendApi = {
       updatedAt: now,
     });
     return { success: true, workspacePrefs: cleanPrefs };
+  },
+
+  async saveNotificationPreferences(payload: {
+    taskUpdates: boolean;
+    projectDiscussions: boolean;
+    mentions: boolean;
+    eventUpdates: boolean;
+    creditUpdates: boolean;
+    generalAnnouncements: boolean;
+  }) {
+    const user = getCallerIdentity();
+    const { db } = getFirebaseClient();
+    const now = new Date().toISOString();
+    const clean = resolveNotificationPrefs({ ...payload, updatedAt: now });
+    await updateDoc(doc(db, COLLECTIONS.MEMBERS, user.uid), {
+      notificationPrefs: {
+        taskUpdates: Boolean(clean.taskUpdates),
+        projectDiscussions: Boolean(clean.projectDiscussions),
+        mentions: Boolean(clean.mentions),
+        eventUpdates: Boolean(clean.eventUpdates),
+        creditUpdates: Boolean(clean.creditUpdates),
+        generalAnnouncements: Boolean(clean.generalAnnouncements),
+        updatedAt: now,
+      },
+      updatedAt: now,
+    });
+    return { success: true, notificationPrefs: clean };
   },
 
   async reviewEnrollmentRequest(payload: {
@@ -1560,21 +1627,51 @@ export const sparkBackendApi = {
       if (nonLeaders.length > 0) {
         await dispatchInAppNotifications({
           recipientUids: nonLeaders,
-          type: 'task_assigned',
-          title: `New Task Assigned: ${payload.title}`,
+          type: existingData ? 'task_reassigned' : 'task_assigned',
+          category: 'tasks',
+          priority: payload.priority === 'urgent' ? 'urgent' : 'high',
+          actorUid: user.uid,
+          sourceType: 'task',
+          sourceId: ref.id,
+          dedupeKey: `task_assign_${ref.id}_${now}`,
+          excludeUid: user.uid,
+          title: `${existingData ? 'Task Assignment Updated' : 'New Task Assigned'}: ${payload.title}`,
           body: `${teamName ? `Team: ${teamName} • ` : ''}Priority: ${payload.priority.toUpperCase()} • ${payload.creditValue} credits`,
-          actionRoute: '/tasks',
+          actionRoute: effectiveProjectId ? `/projects/${effectiveProjectId}` : '/my-work',
         });
       }
       if (leaderUid && newlyAssigned.includes(leaderUid)) {
         await dispatchInAppNotifications({
           recipientUids: [leaderUid],
-          type: 'task_assigned',
+          type: existingData ? 'task_reassigned' : 'task_assigned',
+          category: 'tasks',
+          priority: 'high',
+          actorUid: user.uid,
+          sourceType: 'task',
+          sourceId: ref.id,
+          dedupeKey: `task_leader_${ref.id}_${now}`,
+          excludeUid: user.uid,
           title: `Team Leader Assignment: ${payload.title}`,
           body: `You are leading ${teamName || 'this task team'} (${assignedTo.length} members) • ${payload.creditValue} credits`,
-          actionRoute: '/tasks',
+          actionRoute: effectiveProjectId ? `/projects/${effectiveProjectId}` : '/my-work',
         });
       }
+    }
+    if (existingData && existingData.deadline && existingData.deadline !== new Date(payload.deadline).toISOString()) {
+      await dispatchInAppNotifications({
+        recipientUids: assignedTo,
+        type: 'deadline_changed',
+        category: 'tasks',
+        priority: 'high',
+        actorUid: user.uid,
+        sourceType: 'task',
+        sourceId: ref.id,
+        dedupeKey: `task_deadline_${ref.id}_${now}`,
+        excludeUid: user.uid,
+        title: `Deadline Updated: ${payload.title}`,
+        body: `New deadline set to ${new Date(payload.deadline).toLocaleDateString('en-IN')}.`,
+        actionRoute: effectiveProjectId ? `/projects/${effectiveProjectId}` : '/my-work',
+      }).catch(() => {});
     }
     await writeAudit({
       actorUid: user.uid,
@@ -1609,9 +1706,26 @@ export const sparkBackendApi = {
     const assignedTo: string[] = snap.exists() && Array.isArray(snap.data().assignedTo)
       ? snap.data().assignedTo
       : [];
+    const deletedTitle = snap.exists() ? String(snap.data().title || 'Task') : 'Task';
     const deletedProjectId = snap.exists() ? String(snap.data().projectId || '') : '';
     await deleteDoc(ref);
     await Promise.all(assignedTo.map((u) => recalculateMemberStatsSpark(u)));
+    if (assignedTo.length > 0) {
+      await dispatchInAppNotifications({
+        recipientUids: assignedTo,
+        type: 'task_cancelled',
+        category: 'tasks',
+        priority: 'high',
+        actorUid: user.uid,
+        sourceType: 'task',
+        sourceId: payload.taskId,
+        dedupeKey: `task_deleted_${payload.taskId}`,
+        excludeUid: user.uid,
+        title: `Task Cancelled: ${deletedTitle}`,
+        body: 'An assigned task was removed by administration.',
+        actionRoute: '/my-work',
+      }).catch(() => {});
+    }
     if (deletedProjectId) {
       await syncProjectAggregateSpark(
         deletedProjectId,
@@ -1619,7 +1733,7 @@ export const sparkBackendApi = {
         Boolean(
           callerCtx.permissions['projects.manage'] ||
           callerCtx.permissions['tasks.manage'] ||
-          callerCtx.permissions['submissions.review'],
+          callerCtx.permissions['tasks.view_all'],
         ),
       );
     }
@@ -1862,19 +1976,40 @@ export const sparkBackendApi = {
       return {
         memberName,
         taskTitle: String(taskData.title || ''),
+        reviewerUids: Array.isArray(taskData.reviewerUids) ? (taskData.reviewerUids as string[]) : [],
+        leaderUid: taskData.leaderUid ? String(taskData.leaderUid) : '',
+        coordinatorUids: Array.isArray(taskData.projectCoordinatorUids)
+          ? (taskData.projectCoordinatorUids as string[])
+          : [],
       };
     });
 
     const staffSnap = await getDocs(
       query(collection(db, COLLECTIONS.MEMBERS), where('role', 'in', ['super_admin', 'secretary'])),
     );
+    const submissionRecipients = Array.from(
+      new Set([
+        ...staffSnap.docs.map((d) => d.id),
+        ...submitResult.reviewerUids,
+        ...(submitResult.leaderUid ? [submitResult.leaderUid] : []),
+        ...submitResult.coordinatorUids,
+      ]),
+    ).filter((id) => id && id !== user.uid);
     await dispatchInAppNotifications({
-      recipientUids: staffSnap.docs.map((d) => d.id).filter((id) => id !== user.uid),
+      recipientUids: submissionRecipients,
       type: 'submission_received',
+      category: 'reviews',
+      priority: 'high',
+      actorUid: user.uid,
+      actorName: submitResult.memberName,
+      sourceType: 'task',
+      sourceId: payload.taskId,
+      dedupeKey: `sub_${subRef.id}`,
+      excludeUid: user.uid,
       title: `Submission Ready: ${submitResult.taskTitle}`,
       body: `${submitResult.memberName} submitted work for review.`,
-      actionRoute: '/tasks',
-    });
+      actionRoute: '/reviews',
+    }).catch(() => {});
 
     return { submissionId: subRef.id };
   },
@@ -2126,20 +2261,36 @@ export const sparkBackendApi = {
         Boolean(
           callerCtx.permissions['projects.manage'] ||
           callerCtx.permissions['tasks.manage'] ||
-          callerCtx.permissions['submissions.review'],
+          callerCtx.permissions['tasks.view_all'],
         ),
       );
     }
 
+    const reviewNotifType =
+      payload.decision === 'approved'
+        ? 'submission_approved'
+        : payload.decision === 'rejected'
+          ? 'submission_rejected'
+          : payload.decision === 'under_review'
+            ? 'submission_under_review'
+            : 'submission_revision';
     await dispatchInAppNotifications({
       recipientUids: [txResult.memberUid],
-      type: payload.decision === 'approved' ? 'submission_approved' : 'submission_revision',
+      type: reviewNotifType,
+      category: 'reviews',
+      priority: payload.decision === 'revision_required' ? 'urgent' : 'high',
+      isMandatory: payload.decision === 'revision_required',
+      actorUid: user.uid,
+      actorName: reviewerName,
+      sourceType: 'submission',
+      sourceId: payload.submissionId,
+      dedupeKey: `rev_${payload.submissionId}_${payload.decision}_${Date.now()}`,
       title: `Submission ${payload.decision.replace('_', ' ')}: ${txResult.taskTitle}`,
       body:
         payload.decision === 'approved'
           ? `Approved by ${reviewerName}. +${txResult.creditsAwarded} verified credits.`
           : payload.reviewNotes || 'Review status updated.',
-      actionRoute: '/tasks',
+      actionRoute: '/my-work',
     }).catch(() => { });
     await writeAudit({
       actorUid: user.uid,
@@ -2269,6 +2420,13 @@ export const sparkBackendApi = {
     category: SocietyAnnouncement['category'];
     eventId?: string;
     pinned: boolean;
+    priority?: 'general' | 'important' | 'urgent';
+    requireAcknowledgement?: boolean;
+    acknowledgementDeadline?: string;
+    audienceScope?: 'all_members' | 'staff_only' | 'project_participants';
+    audienceProjectId?: string;
+    audienceProjectTitle?: string;
+    bumpRevision?: boolean;
   }) {
     const user = getCallerIdentity();
     const { db } = getFirebaseClient();
@@ -2282,7 +2440,18 @@ export const sparkBackendApi = {
     const ref = payload.announcementId
       ? doc(db, COLLECTIONS.ANNOUNCEMENTS, payload.announcementId)
       : doc(collection(db, COLLECTIONS.ANNOUNCEMENTS));
+    const existingSnap = payload.announcementId ? await getDoc(ref) : null;
+    const prevVersion =
+      existingSnap && existingSnap.exists()
+        ? Math.max(1, Number(existingSnap.data().announcementVersion || 1))
+        : 1;
+    const nextVersion =
+      payload.announcementId && existingSnap?.exists() && payload.bumpRevision
+        ? prevVersion + 1
+        : prevVersion;
     const now = new Date().toISOString();
+    const priority = payload.priority || 'general';
+    const audienceScope = payload.audienceScope || 'all_members';
 
     await setDoc(
       ref,
@@ -2292,6 +2461,18 @@ export const sparkBackendApi = {
         category: payload.category,
         eventId: payload.eventId || '',
         pinned: payload.pinned,
+        priority,
+        requireAcknowledgement: Boolean(payload.requireAcknowledgement),
+        ...(payload.acknowledgementDeadline ? { acknowledgementDeadline: payload.acknowledgementDeadline } : {}),
+        audienceScope,
+        ...(audienceScope === 'project_participants' && payload.audienceProjectId
+          ? {
+            audienceProjectId: payload.audienceProjectId,
+            audienceProjectTitle: payload.audienceProjectTitle || '',
+          }
+          : { audienceProjectId: '', audienceProjectTitle: '' }),
+        announcementVersion: nextVersion,
+        ...(payload.announcementId && existingSnap?.exists() ? { lastRevisedAt: now } : {}),
         authorUid: user.uid,
         authorName,
         authorRole: callerRole,
@@ -2304,21 +2485,56 @@ export const sparkBackendApi = {
             ...(activeContext.configVersionNumber
               ? { configVersionNumber: activeContext.configVersionNumber }
               : {}),
+            publishedAt: now,
           }),
-        publishedAt: now,
         updatedAt: now,
       },
       { merge: true },
     );
 
-    const membersSnap = await getDocs(query(collection(db, COLLECTIONS.MEMBERS), where('status', '==', 'active')));
-    await dispatchInAppNotifications({
-      recipientUids: membersSnap.docs.map((d) => d.id),
-      type: 'announcement',
-      title: `Announcement: ${payload.title}`,
-      body: payload.body.slice(0, 140),
-      actionRoute: '/announcements',
-    });
+    const shouldNotifyAudience = !payload.announcementId || Boolean(payload.bumpRevision);
+    if (shouldNotifyAudience) {
+      let recipientUids: string[] = [];
+      if (audienceScope === 'staff_only') {
+        const staffSnap = await getDocs(
+          query(collection(db, COLLECTIONS.MEMBERS), where('role', 'in', ['super_admin', 'secretary'])),
+        );
+        recipientUids = staffSnap.docs.filter((d) => d.data().status === 'active').map((d) => d.id);
+      } else if (audienceScope === 'project_participants' && payload.audienceProjectId) {
+        const pSnap = await getDoc(doc(db, COLLECTIONS.PROJECTS, payload.audienceProjectId));
+        if (pSnap.exists()) {
+          const pData = pSnap.data();
+          recipientUids = Array.from(
+            new Set([
+              ...((pData.coordinatorUids as string[]) || []),
+              ...((pData.participantMemberUids as string[]) || []),
+            ]),
+          );
+        }
+      } else {
+        const membersSnap = await getDocs(
+          query(collection(db, COLLECTIONS.MEMBERS), where('status', '==', 'active')),
+        );
+        recipientUids = membersSnap.docs.map((d) => d.id);
+      }
+
+      await dispatchInAppNotifications({
+        recipientUids,
+        type: payload.requireAcknowledgement ? 'announcement_required' : 'announcement',
+        category: 'announcements',
+        priority: priority === 'urgent' ? 'urgent' : payload.requireAcknowledgement ? 'high' : 'normal',
+        isMandatory: Boolean(payload.requireAcknowledgement || priority === 'urgent'),
+        actorUid: user.uid,
+        actorName: authorName,
+        sourceType: 'announcement',
+        sourceId: ref.id,
+        dedupeKey: `ann_${ref.id}_v${nextVersion}`,
+        excludeUid: user.uid,
+        title: `${payload.requireAcknowledgement ? 'Acknowledgement Required: ' : 'Announcement: '}${payload.title}`,
+        body: payload.body.slice(0, 140),
+        actionRoute: '/announcements',
+      });
+    }
     await writeAudit({
       actorUid: user.uid,
       actorEmail: user.email,
@@ -2326,9 +2542,48 @@ export const sparkBackendApi = {
       action: 'announcement.published',
       targetType: 'announcement',
       targetId: ref.id,
-      details: { title: payload.title },
+      details: {
+        title: payload.title,
+        priority,
+        audienceScope,
+        announcementVersion: nextVersion,
+        requireAcknowledgement: Boolean(payload.requireAcknowledgement),
+      },
     });
     return { announcementId: ref.id };
+  },
+
+  async acknowledgeAnnouncement(payload: { announcementId: string }) {
+    const user = getCallerIdentity();
+    const { db } = getFirebaseClient();
+    const [memberSnap, annSnap] = await Promise.all([
+      getDoc(doc(db, COLLECTIONS.MEMBERS, user.uid)),
+      getDoc(doc(db, COLLECTIONS.ANNOUNCEMENTS, payload.announcementId)),
+    ]);
+    if (!memberSnap.exists() || memberSnap.data().status !== 'active') {
+      throw new Error('Active society membership is required to record acknowledgement.');
+    }
+    if (!annSnap.exists()) {
+      throw new Error('Announcement not found.');
+    }
+    const ann = annSnap.data();
+    if (!ann.requireAcknowledgement) {
+      throw new Error('This announcement does not require explicit acknowledgement.');
+    }
+    const version = Math.max(1, Number(ann.announcementVersion || 1));
+    const ackId = `${payload.announcementId}_v${version}_${user.uid}`;
+    const ackRef = doc(db, COLLECTIONS.ANNOUNCEMENT_ACKNOWLEDGEMENTS, ackId);
+    const mData = memberSnap.data();
+    await setDoc(ackRef, {
+      id: ackId,
+      announcementId: payload.announcementId,
+      announcementVersion: version,
+      uid: user.uid,
+      memberName: String(mData.name || user.email || 'Member'),
+      ...(mData.designation ? { memberDesignation: String(mData.designation) } : {}),
+      acknowledgedAt: serverTimestamp(),
+    });
+    return { ackId, alreadyAcknowledged: false };
   },
 
   async deleteAnnouncement(payload: { announcementId: string }) {

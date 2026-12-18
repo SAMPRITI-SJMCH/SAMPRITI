@@ -14,6 +14,7 @@ import {
   getDocs,
   query,
   runTransaction,
+  serverTimestamp,
   setDoc,
   updateDoc,
   where,
@@ -3360,7 +3361,7 @@ describe('17. Phase 5C Multi-Team Projects, Scoped Coordinators, Dependencies, V
           id: 'proofreading_lead',
           name: 'Proofreading Lead',
           status: 'active',
-          permissions: { 'submissions.review': true },
+          permissions: { 'submissions.review': true, 'tasks.view_all': true },
         }),
         setDoc(doc(db, 'projects', 'proj_reg'), {
           id: 'proj_reg',
@@ -3708,5 +3709,241 @@ describe('17. Phase 5C Multi-Team Projects, Scoped Coordinators, Dependencies, V
     });
     await assertSucceeds(validRevBatch.commit());
     expect(adminDb).toBeDefined();
+  });
+
+  it('Phase 5D.2A: separates tasks.view_all from submissions.review, secures notifications/mentions, isolates scoped announcements, and enforces versioned acknowledgements', async () => {
+    const adminDb = testEnv.authenticatedContext('admin1', { email: 'admin@sampriti.org', email_verified: true }).firestore();
+    const mem1Db = testEnv.authenticatedContext('mem1', { email: 'mem1@sampriti.org', email_verified: true }).firestore();
+    const mem2Db = testEnv.authenticatedContext('mem2', { email: 'mem2@sampriti.org', email_verified: true }).firestore();
+    const revScopedDb = testEnv.authenticatedContext('rev_only', { email: 'revonly@sampriti.org', email_verified: true }).firestore();
+    const outsiderDb = testEnv.authenticatedContext('outsider1', { email: 'out1@sampriti.org', email_verified: true }).firestore();
+
+    await testEnv.withSecurityRulesDisabled(async (ctx) => {
+      const db = ctx.firestore();
+      await Promise.all([
+        setDoc(doc(db, 'members', 'admin1'), makeMember('admin1', 'super_admin', 'admin@sampriti.org')),
+        setDoc(doc(db, 'members', 'mem1'), makeMember('mem1', 'member', 'mem1@sampriti.org')),
+        setDoc(doc(db, 'members', 'mem2'), makeMember('mem2', 'member', 'mem2@sampriti.org')),
+        setDoc(doc(db, 'members', 'outsider1'), makeMember('outsider1', 'member', 'out1@sampriti.org')),
+        setDoc(doc(db, 'role_definitions', 'review_without_view_all'), {
+          id: 'review_without_view_all',
+          name: 'Scoped Reviewer Only',
+          status: 'active',
+          permissions: { 'submissions.review': true, 'tasks.view_all': false },
+        }),
+        setDoc(doc(db, 'members', 'rev_only'), {
+          ...makeMember('rev_only', 'member', 'revonly@sampriti.org'),
+          customRoleId: 'review_without_view_all',
+        }),
+        setDoc(doc(db, 'projects', 'proj_5d2a'), {
+          id: 'proj_5d2a',
+          title: '5D2A Mention Project',
+          status: 'active',
+          coordinatorUids: ['admin1'],
+          leaderUids: ['mem1'],
+          participantMemberUids: ['admin1', 'mem1', 'mem2'],
+          teams: [{ teamId: 'tm1', teamName: 'Editorial', leaderUid: 'mem1', memberUids: ['mem1', 'mem2'] }],
+        }),
+        setDoc(doc(db, 'tasks', 'task_unrelated_secret'), {
+          title: 'Other Team Task',
+          assignedTo: ['mem2'],
+          reviewerUids: ['admin1'],
+          projectId: 'proj_5d2a',
+          creditValue: 20,
+          createdByUid: 'admin1',
+        }),
+        setDoc(doc(db, 'tasks', 'task_scoped_for_rev'), {
+          title: 'Assigned Review Task',
+          assignedTo: ['mem2'],
+          reviewerUids: ['rev_only'],
+          projectId: 'proj_5d2a',
+          creditValue: 20,
+          createdByUid: 'admin1',
+        }),
+        setDoc(doc(db, 'credit_transactions', 'tx_other_member'), {
+          memberUid: 'mem2',
+          type: 'admin_bonus',
+          amount: 10,
+          issuedByUid: 'admin1',
+          issuedByRole: 'super_admin',
+          createdAt: 't0',
+        }),
+        setDoc(doc(db, 'announcements', 'ann_staff_secret'), {
+          title: 'Staff Only Brief',
+          body: 'Confidential',
+          category: 'governance',
+          pinned: false,
+          priority: 'important',
+          audienceScope: 'staff_only',
+          requireAcknowledgement: true,
+          announcementVersion: 1,
+          authorUid: 'admin1',
+        }),
+        setDoc(doc(db, 'announcements', 'ann_ack_public'), {
+          title: 'Member Policy Notice',
+          body: 'Confirm editorial policy',
+          category: 'policy',
+          pinned: true,
+          priority: 'urgent',
+          audienceScope: 'all_members',
+          requireAcknowledgement: true,
+          announcementVersion: 1,
+          authorUid: 'admin1',
+        }),
+      ]);
+    });
+
+    // Part B: submissions.review WITHOUT tasks.view_all CANNOT read unrelated task, peer credit ledger, or update progressSummary
+    await assertSucceeds(getDoc(doc(revScopedDb, 'tasks', 'task_scoped_for_rev')));
+    await assertFails(getDoc(doc(revScopedDb, 'tasks', 'task_unrelated_secret')));
+    await assertFails(getDoc(doc(revScopedDb, 'credit_transactions', 'tx_other_member')));
+    await assertFails(
+      updateDoc(doc(revScopedDb, 'projects', 'proj_5d2a'), {
+        progressSummary: {
+          revision: 1,
+          totalTasks: 1,
+          requiredTasks: 1,
+          completedRequiredTasks: 0,
+          blockedTasks: 0,
+          teamAggregates: { tm1: { teamId: 'tm1', totalTasks: 1, requiredTasks: 1, completedRequiredTasks: 0, blockedTasks: 0 } },
+          updatedAt: 't2',
+        },
+        updatedAt: 't2',
+      }),
+    );
+
+    // Part C/G: Notification anti-forgery, participant-only @mentions, self read/archive/restore
+    await assertFails(
+      setDoc(doc(mem1Db, 'notifications', 'forged_gov'), {
+        recipientUid: 'mem2',
+        type: 'governance',
+        title: 'Fake Admin Notice',
+        body: 'Escalation',
+        actionRoute: '/admin',
+        read: false,
+        createdAt: 't1',
+      }),
+    );
+    await assertFails(
+      setDoc(doc(outsiderDb, 'notifications', 'cross_proj_mention'), {
+        recipientUid: 'mem2',
+        type: 'mention',
+        sourceType: 'project',
+        sourceId: 'proj_5d2a',
+        actorUid: 'outsider1',
+        title: 'Outsider spam',
+        body: 'Ping',
+        actionRoute: '/projects/proj_5d2a',
+        read: false,
+        createdAt: 't1',
+      }),
+    );
+    await assertSucceeds(
+      setDoc(doc(mem1Db, 'notifications', 'n_mention_upd1_mem2'), {
+        recipientUid: 'mem2',
+        type: 'mention',
+        category: 'mentions',
+        priority: 'high',
+        sourceType: 'project',
+        sourceId: 'proj_5d2a',
+        actorUid: 'mem1',
+        title: 'Mem1 mentioned you',
+        body: '@mem2 check layout',
+        actionRoute: '/projects/proj_5d2a',
+        read: false,
+        archived: false,
+        createdAt: 't1',
+      }),
+    );
+    // Only recipient can read, mark read, archive, or restore; actor cannot modify or delete
+    await assertFails(getDoc(doc(mem1Db, 'notifications', 'n_mention_upd1_mem2')));
+    await assertSucceeds(
+      updateDoc(doc(mem2Db, 'notifications', 'n_mention_upd1_mem2'), {
+        read: true,
+        readAt: 't2',
+        archived: true,
+        archivedAt: 't2',
+      }),
+    );
+    await assertSucceeds(
+      updateDoc(doc(mem2Db, 'notifications', 'n_mention_upd1_mem2'), {
+        archived: false,
+        archivedAt: '',
+      }),
+    );
+    await assertFails(
+      updateDoc(doc(mem2Db, 'notifications', 'n_mention_upd1_mem2'), {
+        title: 'Tampered',
+      }),
+    );
+
+    // Part H: Audience isolation & immutable versioned announcement acknowledgements
+    await assertFails(getDoc(doc(mem1Db, 'announcements', 'ann_staff_secret')));
+    await assertSucceeds(getDoc(doc(mem1Db, 'announcements', 'ann_ack_public')));
+    // Cannot forge ack for staff_only announcement, wrong uid, wrong version, or manual timestamp
+    await assertFails(
+      setDoc(doc(mem1Db, 'announcement_acknowledgements', 'ann_staff_secret_v1_mem1'), {
+        id: 'ann_staff_secret_v1_mem1',
+        announcementId: 'ann_staff_secret',
+        announcementVersion: 1,
+        uid: 'mem1',
+        memberName: 'Mem 1',
+        acknowledgedAt: serverTimestamp(),
+      }),
+    );
+    await assertFails(
+      setDoc(doc(mem1Db, 'announcement_acknowledgements', 'ann_ack_public_v1_mem2'), {
+        id: 'ann_ack_public_v1_mem2',
+        announcementId: 'ann_ack_public',
+        announcementVersion: 1,
+        uid: 'mem2',
+        memberName: 'Mem 2',
+        acknowledgedAt: serverTimestamp(),
+      }),
+    );
+    await assertFails(
+      setDoc(doc(mem1Db, 'announcement_acknowledgements', 'ann_ack_public_v1_mem1'), {
+        id: 'ann_ack_public_v1_mem1',
+        announcementId: 'ann_ack_public',
+        announcementVersion: 1,
+        uid: 'mem1',
+        memberName: 'Mem 1',
+        acknowledgedAt: '2020-01-01T00:00:00Z',
+      }),
+    );
+    await assertSucceeds(
+      setDoc(doc(mem1Db, 'announcement_acknowledgements', 'ann_ack_public_v1_mem1'), {
+        id: 'ann_ack_public_v1_mem1',
+        announcementId: 'ann_ack_public',
+        announcementVersion: 1,
+        uid: 'mem1',
+        memberName: 'Mem 1',
+        acknowledgedAt: serverTimestamp(),
+      }),
+    );
+    // Acknowledge is immutable; v1 receipt survives revision to v2
+    await assertFails(deleteDoc(doc(mem1Db, 'announcement_acknowledgements', 'ann_ack_public_v1_mem1')));
+    await assertSucceeds(
+      updateDoc(doc(adminDb, 'announcements', 'ann_ack_public'), {
+        announcementVersion: 2,
+      }),
+    );
+    await assertSucceeds(getDoc(doc(mem1Db, 'announcement_acknowledgements', 'ann_ack_public_v1_mem1')));
+
+    // Part I: Member can save personal notificationPrefs without privilege escalation
+    await assertSucceeds(
+      updateDoc(doc(mem1Db, 'members', 'mem1'), {
+        notificationPrefs: {
+          taskUpdates: false,
+          projectDiscussions: true,
+          mentions: true,
+          eventUpdates: true,
+          creditUpdates: false,
+          generalAnnouncements: true,
+          updatedAt: 't2',
+        },
+        updatedAt: 't2',
+      }),
+    );
   });
 });

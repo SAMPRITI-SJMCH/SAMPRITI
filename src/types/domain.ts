@@ -6,6 +6,7 @@ export type PermissionKey =
   | 'events.manage'
   | 'projects.manage'
   | 'tasks.manage'
+  | 'tasks.view_all'
   | 'submissions.review'
   | 'credits.award'
   | 'announcements.manage'
@@ -87,6 +88,16 @@ export interface MemberWorkspacePreferences {
   preferredDashboardTab?: 'daily' | 'society';
 }
 
+export interface MemberNotificationPreferences {
+  taskUpdates: boolean;
+  projectDiscussions: boolean;
+  mentions: boolean;
+  eventUpdates: boolean;
+  creditUpdates: boolean;
+  generalAnnouncements: boolean;
+  updatedAt?: string;
+}
+
 export interface MemberProfile {
   uid: string;
   name: string;
@@ -103,6 +114,7 @@ export interface MemberProfile {
   avatarUrl?: string;
   avatarStoragePath?: string;
   workspacePrefs?: MemberWorkspacePreferences;
+  notificationPrefs?: MemberNotificationPreferences;
   joinedAt: string;
   status: MemberStatus;
   stats: MemberStats;
@@ -498,6 +510,10 @@ export interface CreditTransaction {
   createdAt: string;
 }
 
+export type AnnouncementPriority = 'general' | 'important' | 'urgent';
+
+export type AnnouncementAudienceScope = 'all_members' | 'staff_only' | 'project_participants';
+
 export interface SocietyAnnouncement {
   id: string;
   title: string;
@@ -505,6 +521,14 @@ export interface SocietyAnnouncement {
   category: string;
   eventId?: string;
   pinned: boolean;
+  priority?: AnnouncementPriority;
+  requireAcknowledgement?: boolean;
+  acknowledgementDeadline?: string;
+  audienceScope?: AnnouncementAudienceScope;
+  audienceProjectId?: string;
+  audienceProjectTitle?: string;
+  announcementVersion?: number;
+  lastRevisedAt?: string;
   authorUid: string;
   authorName: string;
   authorRole: UserRole;
@@ -516,30 +540,94 @@ export interface SocietyAnnouncement {
   updatedAt: string;
 }
 
+export interface AnnouncementAcknowledgement {
+  id: string;
+  announcementId: string;
+  announcementVersion: number;
+  uid: string;
+  memberName: string;
+  memberDesignation?: string;
+  acknowledgedAt: string;
+}
+
+export type NotificationCategory =
+  | 'tasks'
+  | 'projects'
+  | 'reviews'
+  | 'announcements'
+  | 'events'
+  | 'mentions'
+  | 'credits'
+  | 'administration';
+
+export type NotificationPriority = 'low' | 'normal' | 'high' | 'urgent';
+
 export type NotificationType =
   | 'task_assigned'
+  | 'task_reassigned'
   | 'deadline_reminder'
+  | 'deadline_changed'
   | 'task_overdue'
+  | 'task_cancelled'
+  | 'dependency_resolved'
   | 'submission_received'
+  | 'submission_under_review'
   | 'submission_approved'
   | 'submission_revision'
   | 'submission_rejected'
+  | 'review_requested'
+  | 'review_reassigned'
+  | 'review_escalated'
+  | 'project_created'
+  | 'project_status_changed'
+  | 'project_milestone_completed'
+  | 'project_team_assigned'
+  | 'project_blocker'
+  | 'project_announcement'
+  | 'project_completed'
+  | 'mention'
   | 'credit_adjusted'
   | 'announcement'
+  | 'announcement_required'
   | 'event_update'
   | 'competition_result'
-  | 'role_changed';
+  | 'role_changed'
+  | 'governance';
 
 export interface PortalNotification {
   id: string;
   recipientUid: string;
   type: NotificationType;
+  category?: NotificationCategory;
+  priority?: NotificationPriority;
   title: string;
   body: string;
   actionRoute: string;
   read: boolean;
+  readAt?: string;
+  archived?: boolean;
+  archivedAt?: string;
+  isMandatory?: boolean;
+  actorUid?: string;
+  actorName?: string;
+  sourceType?: 'task' | 'submission' | 'project' | 'announcement' | 'event' | 'credit' | 'member' | 'system';
+  sourceId?: string;
+  derived?: boolean;
   createdAt: string;
   dedupeKey?: string;
+}
+
+export interface PortalActivityItem {
+  id: string;
+  scope: 'society' | 'project' | 'personal';
+  category: 'tasks' | 'projects' | 'reviews' | 'announcements' | 'events' | 'credits' | 'members';
+  title: string;
+  description: string;
+  actorName?: string;
+  projectId?: string;
+  projectTitle?: string;
+  actionRoute: string;
+  timestamp: string;
 }
 
 export interface AuditLogEntry {
@@ -2094,10 +2182,12 @@ export interface ProjectUpdate {
   teamName?: string;
   title?: string;
   body: string;
+  mentionedUids?: string[];
   authorUid: string;
   authorName: string;
   authorDesignation?: string;
   createdAt: string;
+  editedAt?: string;
 }
 
 export interface ProjectTemplateMilestoneBlueprint {

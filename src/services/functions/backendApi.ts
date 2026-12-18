@@ -222,7 +222,26 @@ const cloudFunctionsApi = {
     category: SocietyAnnouncement['category'];
     eventId?: string;
     pinned: boolean;
-  }) => callBackend<typeof payload, { announcementId: string }>('publishAnnouncement', payload),
+    priority?: 'general' | 'important' | 'urgent';
+    requireAcknowledgement?: boolean;
+    acknowledgementDeadline?: string;
+    audienceScope?: 'all_members' | 'staff_only' | 'project_participants';
+    audienceProjectId?: string;
+    audienceProjectTitle?: string;
+    bumpRevision?: boolean;
+  }) => sparkBackendApi.publishAnnouncement(payload),
+
+  acknowledgeAnnouncement: (payload: { announcementId: string }) =>
+    sparkBackendApi.acknowledgeAnnouncement(payload),
+
+  saveNotificationPreferences: (payload: {
+    taskUpdates: boolean;
+    projectDiscussions: boolean;
+    mentions: boolean;
+    eventUpdates: boolean;
+    creditUpdates: boolean;
+    generalAnnouncements: boolean;
+  }) => sparkBackendApi.saveNotificationPreferences(payload),
 
   deleteAnnouncement: (payload: { announcementId: string }) =>
     callBackend<typeof payload, { success: boolean }>('deleteAnnouncement', payload),

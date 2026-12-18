@@ -11,8 +11,12 @@ import { subscribeEvents } from '@/services/db/events.repo';
 import { subscribeProjectTemplates, subscribeProjects } from '@/services/db/projects.repo';
 import { subscribeTasks, subscribeTaskSubmissions, subscribeTeams } from '@/services/db/tasks.repo';
 import { subscribeCreditTransactions } from '@/services/db/credits.repo';
-import { subscribeAnnouncements } from '@/services/db/announcements.repo';
+import { subscribeAnnouncements, subscribeAnnouncementAcknowledgements } from '@/services/db/announcements.repo';
 import { subscribeNotificationsForUser } from '@/services/db/notifications.repo';
+import {
+  buildDerivedNotifications,
+  notificationMatchesPreferences,
+} from '@/utils/notificationEngine';
 import {
   doesRecordBelongToSession,
   subscribeAcademicSessions,
@@ -70,6 +74,7 @@ import {
 import type {
   AcademicSession,
   ActiveSessionPointer,
+  AnnouncementAcknowledgement,
   AuditLogEntry,
   BackupRecord,
   BootstrapConfigInfo,
@@ -164,7 +169,10 @@ interface PortalDataContextValue {
   scopedCreditTransactions: CreditTransaction[];
   announcements: SocietyAnnouncement[];
   scopedAnnouncements: SocietyAnnouncement[];
+  announcementAcknowledgements: AnnouncementAcknowledgement[];
   notifications: PortalNotification[];
+  persistedNotifications: PortalNotification[];
+  derivedNotifications: PortalNotification[];
   auditLogs: AuditLogEntry[];
   creditPolicy: CreditPolicySettings;
   portalConfig: PortalConfigSettings;
@@ -229,7 +237,10 @@ export const PortalDataProvider: React.FC<{ children: React.ReactNode }> = ({ ch
   const [submissions, setSubmissions] = useState<TaskSubmission[]>([]);
   const [creditTransactions, setCreditTransactions] = useState<CreditTransaction[]>([]);
   const [announcements, setAnnouncements] = useState<SocietyAnnouncement[]>([]);
-  const [notifications, setNotifications] = useState<PortalNotification[]>([]);
+  const [announcementAcknowledgements, setAnnouncementAcknowledgements] = useState<
+    AnnouncementAcknowledgement[]
+  >([]);
+  const [persistedNotifications, setPersistedNotifications] = useState<PortalNotification[]>([]);
   const [auditLogs, setAuditLogs] = useState<AuditLogEntry[]>([]);
   const [backupRecords, setBackupRecords] = useState<BackupRecord[]>([]);
   const [recoveryLogs, setRecoveryLogs] = useState<RecoveryLogEntry[]>([]);
@@ -280,7 +291,8 @@ export const PortalDataProvider: React.FC<{ children: React.ReactNode }> = ({ ch
       setEvents([]);
       setTeams([]);
       setAnnouncements([]);
-      setNotifications([]);
+      setAnnouncementAcknowledgements([]);
+      setPersistedNotifications([]);
       setAuditLogs([]);
       setDataErrors([]);
       setDataErrorDetails([]);
@@ -305,8 +317,7 @@ export const PortalDataProvider: React.FC<{ children: React.ReactNode }> = ({ ch
       unsubs.push(subscribeRubricVersions(setRubricVersions, () => setRubricVersions([])));
       unsubs.push(subscribeEvents(setEvents, pushError('events')));
       unsubs.push(subscribeTeams(setTeams, pushError('teams')));
-      unsubs.push(subscribeAnnouncements(setAnnouncements, pushError('announcements')));
-      unsubs.push(subscribeNotificationsForUser(identityUid, setNotifications, pushError('notifications')));
+      unsubs.push(subscribeNotificationsForUser(identityUid, setPersistedNotifications, pushError('notifications')));
 
       if (effectiveRole === 'super_admin') {
         unsubs.push(subscribeAuditLogs(setAuditLogs, pushError('audit_logs')));
@@ -354,15 +365,18 @@ export const PortalDataProvider: React.FC<{ children: React.ReactNode }> = ({ ch
     [myPermissions],
   );
 
-  const canReadAllTasks = Boolean(myPermissions['tasks.manage'] || myPermissions['submissions.review'] || myPermissions['projects.manage']);
+  const canReadAllTasks = Boolean(
+    myPermissions['tasks.manage'] || myPermissions['tasks.view_all'] || myPermissions['projects.manage'],
+  );
   const canReadAllSubmissions = Boolean(
-    myPermissions['submissions.review'] || myPermissions['tasks.manage'] || myPermissions['projects.manage'],
+    myPermissions['tasks.manage'] || myPermissions['tasks.view_all'] || myPermissions['projects.manage'],
   );
   const canManageProjects = Boolean(myPermissions['projects.manage']);
-  const canReadAllProjects = Boolean(myPermissions['projects.manage'] || myPermissions['tasks.manage']);
-  const canReadAllCredits = Boolean(
-    myPermissions['credits.award'] || myPermissions['submissions.review'],
+  const canReadAllProjects = Boolean(
+    myPermissions['projects.manage'] || myPermissions['tasks.manage'] || myPermissions['tasks.view_all'],
   );
+  const canReadAllCredits = Boolean(myPermissions['credits.award']);
+  const canManageAnnouncements = Boolean(myPermissions['announcements.manage']);
   const canReadDirectoryAdmin = Boolean(
     myPermissions['member_directory.manage'] || myPermissions['membership.approve'],
   );
@@ -572,6 +586,47 @@ export const PortalDataProvider: React.FC<{ children: React.ReactNode }> = ({ ch
     pushError,
   ]);
 
+  const memberProjectIdsKey = useMemo(
+    () =>
+      projects
+        .map((p) => p.id)
+        .sort()
+        .join(','),
+    [projects],
+  );
+
+  useEffect(() => {
+    if (gateState !== 'authenticated' || !identityUid) {
+      setAnnouncements([]);
+      setAnnouncementAcknowledgements([]);
+      return;
+    }
+    const projectIds = memberProjectIdsKey ? memberProjectIdsKey.split(',').filter(Boolean) : [];
+    const unsubAnn = subscribeAnnouncements(setAnnouncements, pushError('announcements'), {
+      canManageAll: canManageAnnouncements,
+      role: effectiveRole,
+      projectIds,
+    });
+    const unsubAck = subscribeAnnouncementAcknowledgements(
+      canManageAnnouncements,
+      identityUid,
+      setAnnouncementAcknowledgements,
+      () => setAnnouncementAcknowledgements([]),
+    );
+    return () => {
+      unsubAnn();
+      unsubAck();
+    };
+  }, [
+    gateState,
+    identityUid,
+    effectiveRole,
+    canManageAnnouncements,
+    memberProjectIdsKey,
+    syncGeneration,
+    pushError,
+  ]);
+
   const activeSession = useMemo(
     () =>
       sessions.find((s) => s.id === activeSessionPointer?.sessionId) ||
@@ -640,6 +695,39 @@ export const PortalDataProvider: React.FC<{ children: React.ReactNode }> = ({ ch
     [announcements, selectedSessionId, legacyBaselineSessionId],
   );
 
+  const derivedNotifications = useMemo(() => {
+    if (gateState !== 'authenticated' || !identityUid) return [];
+    return buildDerivedNotifications({
+      uid: identityUid,
+      tasks: scopedTasks,
+      submissions,
+      announcements: scopedAnnouncements,
+      acknowledgements: announcementAcknowledgements,
+      isStaffReviewer: Boolean(myPermissions['submissions.review']),
+    });
+  }, [
+    gateState,
+    identityUid,
+    scopedTasks,
+    submissions,
+    scopedAnnouncements,
+    announcementAcknowledgements,
+    myPermissions,
+  ]);
+
+  const notifications = useMemo(() => {
+    const prefs = profile?.notificationPrefs;
+    const activePersisted = persistedNotifications.filter(
+      (n) => !n.archived && notificationMatchesPreferences(n, prefs),
+    );
+    const activeDerived = derivedNotifications.filter((n) =>
+      notificationMatchesPreferences(n, prefs),
+    );
+    return [...activePersisted, ...activeDerived].sort((a, b) =>
+      (b.createdAt || '').localeCompare(a.createdAt || ''),
+    );
+  }, [persistedNotifications, derivedNotifications, profile?.notificationPrefs]);
+
   const unreadNotificationsCount = notifications.filter((n) => !n.read).length;
 
   return (
@@ -701,7 +789,10 @@ export const PortalDataProvider: React.FC<{ children: React.ReactNode }> = ({ ch
         scopedCreditTransactions,
         announcements,
         scopedAnnouncements,
+        announcementAcknowledgements,
         notifications,
+        persistedNotifications,
+        derivedNotifications,
         auditLogs,
         creditPolicy,
         portalConfig,

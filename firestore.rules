@@ -161,13 +161,54 @@ service cloud.firestore {
           || (('announcements.manage' in rData.permissions) && rData.permissions['announcements.manage'] == true)
           || (('credits.award' in rData.permissions) && rData.permissions['credits.award'] == true)
           || (('projects.manage' in rData.permissions) && rData.permissions['projects.manage'] == true)
+          || (('member_directory.manage' in rData.permissions) && rData.permissions['member_directory.manage'] == true)
+          || (('membership.approve' in rData.permissions) && rData.permissions['membership.approve'] == true)
           || roleHasAnyCmsPerm(rData)
+        );
+    }
+
+    function customRoleNotificationTypeAllowed(mData, nType) {
+      return !(nType in ['governance'])
+        && (nType != 'credit_adjusted' || memberHasAnyPerm2(mData, 'credits.award', 'submissions.review'))
+        && (!(nType in ['announcement', 'announcement_required']) || memberHasPerm(mData, 'announcements.manage'))
+        && (nType != 'role_changed' || memberHasAnyPerm2(mData, 'member_directory.manage', 'membership.approve'));
+    }
+
+    function validProjectMentionTarget(projectId, recipientUid) {
+      return projectExists(projectId)
+        && projectNotArchivedData(projectData(projectId))
+        && isProjectParticipantData(projectData(projectId))
+        && (
+          (recipientUid in projectData(projectId).participantMemberUids)
+          || (recipientUid in projectData(projectId).coordinatorUids)
+        );
+    }
+
+    function validTaskSubmissionRecipient(taskId, recipientUid) {
+      return taskId is string
+        && exists(/databases/$(database)/documents/tasks/$(taskId))
+        && (
+          (('reviewerUids' in get(/databases/$(database)/documents/tasks/$(taskId)).data)
+            && (recipientUid in get(/databases/$(database)/documents/tasks/$(taskId)).data.reviewerUids))
+          || (('leaderUid' in get(/databases/$(database)/documents/tasks/$(taskId)).data)
+            && get(/databases/$(database)/documents/tasks/$(taskId)).data.leaderUid == recipientUid)
+          || (('projectCoordinatorUids' in get(/databases/$(database)/documents/tasks/$(taskId)).data)
+            && (recipientUid in get(/databases/$(database)/documents/tasks/$(taskId)).data.projectCoordinatorUids))
         );
     }
 
     function canWriteNotification(mData) {
       return mData.status == 'active'
         && mData.role in ['super_admin', 'secretary', 'member']
+        && ('recipientUid' in request.resource.data)
+        && request.resource.data.recipientUid is string
+        && memberDocExists(request.resource.data.recipientUid)
+        && memberDocData(request.resource.data.recipientUid).status == 'active'
+        && (!('actorUid' in request.resource.data) || request.resource.data.actorUid == request.auth.uid)
+        && (
+          !('actionRoute' in request.resource.data)
+          || (request.resource.data.actionRoute is string && request.resource.data.actionRoute.matches('^/.*'))
+        )
         && (
           mData.role in ['super_admin', 'secretary']
           || (
@@ -176,12 +217,42 @@ service cloud.firestore {
             && mData.customRoleId is string
             && customRoleExists(mData.customRoleId)
             && roleCanSendNotification(customRoleData(mData.customRoleId))
+            && ('type' in request.resource.data)
+            && customRoleNotificationTypeAllowed(mData, request.resource.data.type)
           )
           || (
             request.resource.data.type == 'submission_received'
-            && request.resource.data.recipientUid is string
-            && memberDocExists(request.resource.data.recipientUid)
-            && memberDocData(request.resource.data.recipientUid).role in ['super_admin', 'secretary']
+            && (
+              memberDocData(request.resource.data.recipientUid).role in ['super_admin', 'secretary']
+              || (
+                ('sourceType' in request.resource.data)
+                && request.resource.data.sourceType == 'task'
+                && ('sourceId' in request.resource.data)
+                && validTaskSubmissionRecipient(request.resource.data.sourceId, request.resource.data.recipientUid)
+              )
+            )
+          )
+          || (
+            request.resource.data.type == 'mention'
+            && ('sourceType' in request.resource.data)
+            && request.resource.data.sourceType == 'project'
+            && ('sourceId' in request.resource.data)
+            && request.resource.data.sourceId is string
+            && validProjectMentionTarget(request.resource.data.sourceId, request.resource.data.recipientUid)
+          )
+          || (
+            request.resource.data.type == 'project_blocker'
+            && ('sourceType' in request.resource.data)
+            && request.resource.data.sourceType == 'project'
+            && ('sourceId' in request.resource.data)
+            && request.resource.data.sourceId is string
+            && projectExists(request.resource.data.sourceId)
+            && projectNotArchivedData(projectData(request.resource.data.sourceId))
+            && isProjectParticipantData(projectData(request.resource.data.sourceId))
+            && (
+              (request.resource.data.recipientUid in projectData(request.resource.data.sourceId).coordinatorUids)
+              || (request.resource.data.recipientUid in projectData(request.resource.data.sourceId).leaderUids)
+            )
           )
         );
     }
@@ -407,7 +478,7 @@ service cloud.firestore {
         && ('permissions' in rData)
         && (
           (('tasks.manage' in rData.permissions) && rData.permissions['tasks.manage'] == true)
-          || (('submissions.review' in rData.permissions) && rData.permissions['submissions.review'] == true)
+          || (('tasks.view_all' in rData.permissions) && rData.permissions['tasks.view_all'] == true)
           || (('projects.manage' in rData.permissions) && rData.permissions['projects.manage'] == true)
         );
     }
@@ -442,7 +513,13 @@ service cloud.firestore {
             ('customRoleId' in mData)
             && mData.customRoleId is string
             && customRoleExists(mData.customRoleId)
-            && roleCanReadTask(customRoleData(mData.customRoleId))
+            && (
+              roleCanReadTask(customRoleData(mData.customRoleId))
+              || (
+                (!('taskReviewerUids' in sData) || !(sData.taskReviewerUids is list) || sData.taskReviewerUids.size() == 0)
+                && memberHasPerm(mData, 'submissions.review')
+              )
+            )
           )
           || (
             mData.role == 'member'
@@ -1103,6 +1180,21 @@ service cloud.firestore {
           !request.resource.data.diff(resource.data).affectedKeys().hasAny(['phone'])
           || !('phone' in request.resource.data)
         )
+        && (
+          !request.resource.data.diff(resource.data).affectedKeys().hasAny(['notificationPrefs'])
+          || (
+            request.resource.data.notificationPrefs is map
+            && request.resource.data.notificationPrefs.keys().hasOnly([
+              'taskUpdates',
+              'projectDiscussions',
+              'mentions',
+              'eventUpdates',
+              'creditUpdates',
+              'generalAnnouncements',
+              'updatedAt'
+            ])
+          )
+        )
       ) || (
         // One-time claim of pre-approved invite or unlocked bootstrap Super Admin after email verification.
         // Blocked for previously demoted/stepped-down staff (roleRevokedAt set) and never grants super_admin via invite.
@@ -1711,21 +1803,49 @@ service cloud.firestore {
 
     // Credit transactions — strictly append-only immutable ledger with permission, cap, submission & member total atomic consistency
     match /credit_transactions/{txId} {
-      allow read: if hasAnyPerm2('credits.award', 'submissions.review')
-        || (isActiveMember() && ('memberUid' in resource.data) && resource.data.memberUid is string && resource.data.memberUid == request.auth.uid);
+      allow read: if hasPermission('credits.award')
+        || (
+          isActiveMember()
+          && (
+            (('memberUid' in resource.data) && resource.data.memberUid is string && resource.data.memberUid == request.auth.uid)
+            || (('issuedByUid' in resource.data) && resource.data.issuedByUid is string && resource.data.issuedByUid == request.auth.uid)
+          )
+        );
       allow create: if isSignedIn()
         && memberDocExists(request.auth.uid)
         && canCreateCreditTx(memberDocData(request.auth.uid), txId, request.resource.data);
       allow update, delete: if false;
     }
 
+    function memberMatchesAnnouncementAudience(mData, annData) {
+      return !('audienceScope' in annData)
+        || annData.audienceScope == 'all_members'
+        || (
+          annData.audienceScope == 'staff_only'
+          && mData.role in ['super_admin', 'secretary']
+        )
+        || (
+          annData.audienceScope == 'project_participants'
+          && ('audienceProjectId' in annData)
+          && projectExists(annData.audienceProjectId)
+          && isProjectParticipantData(projectData(annData.audienceProjectId))
+        );
+    }
+
     // Announcements
     match /announcements/{announcementId} {
-      allow read: if isActiveMember();
+      allow read: if hasPermission('announcements.manage')
+        || (isActiveMember() && memberMatchesAnnouncementAudience(memberDocData(request.auth.uid), resource.data));
       allow create: if hasPermission('announcements.manage')
-        && (!('sessionId' in request.resource.data) || sessionNotArchived(request.resource.data.sessionId));
+        && (!('sessionId' in request.resource.data) || sessionNotArchived(request.resource.data.sessionId))
+        && (!('priority' in request.resource.data) || request.resource.data.priority in ['general', 'important', 'urgent'])
+        && (!('audienceScope' in request.resource.data) || request.resource.data.audienceScope in ['all_members', 'staff_only', 'project_participants'])
+        && (!('announcementVersion' in request.resource.data) || (request.resource.data.announcementVersion is int && request.resource.data.announcementVersion >= 1));
       allow update: if hasPermission('announcements.manage')
-        && (!('sessionId' in resource.data) || sessionNotArchived(resource.data.sessionId));
+        && (!('sessionId' in resource.data) || sessionNotArchived(resource.data.sessionId))
+        && (!('priority' in request.resource.data) || request.resource.data.priority in ['general', 'important', 'urgent'])
+        && (!('audienceScope' in request.resource.data) || request.resource.data.audienceScope in ['all_members', 'staff_only', 'project_participants'])
+        && (!('announcementVersion' in request.resource.data) || (request.resource.data.announcementVersion is int && request.resource.data.announcementVersion >= 1));
       allow delete: if isSuperAdmin() || (
         hasPermission('announcements.manage')
         && resource.data.authorUid == request.auth.uid
@@ -1733,7 +1853,41 @@ service cloud.firestore {
       );
     }
 
-    // Notifications — staff & permission holders may dispatch freely; members may notify staff on submission
+    // Versioned Announcement Acknowledgements — member-attested server-timestamped receipts
+    match /announcement_acknowledgements/{ackId} {
+      allow get: if hasPermission('announcements.manage')
+        || (
+          isSignedIn()
+          && (
+            (resource == null && ackId.matches('.*_' + request.auth.uid + '$'))
+            || (resource != null && resource.data.uid == request.auth.uid)
+          )
+        );
+      allow list: if hasPermission('announcements.manage')
+        || (isSignedIn() && resource.data.uid == request.auth.uid);
+      allow create: if isActiveMember()
+        && request.resource.data.id == ackId
+        && request.resource.data.uid == request.auth.uid
+        && request.resource.data.announcementId is string
+        && request.resource.data.announcementVersion is int
+        && request.resource.data.announcementVersion >= 1
+        && exists(/databases/$(database)/documents/announcements/$(request.resource.data.announcementId))
+        && get(/databases/$(database)/documents/announcements/$(request.resource.data.announcementId)).data.requireAcknowledgement == true
+        && (
+          !('announcementVersion' in get(/databases/$(database)/documents/announcements/$(request.resource.data.announcementId)).data)
+            ? (request.resource.data.announcementVersion == 1)
+            : (get(/databases/$(database)/documents/announcements/$(request.resource.data.announcementId)).data.announcementVersion == request.resource.data.announcementVersion)
+        )
+        && ackId == (request.resource.data.announcementId + '_v' + string(request.resource.data.announcementVersion) + '_' + request.auth.uid)
+        && request.resource.data.acknowledgedAt == request.time
+        && memberMatchesAnnouncementAudience(
+          memberDocData(request.auth.uid),
+          get(/databases/$(database)/documents/announcements/$(request.resource.data.announcementId)).data
+        );
+      allow update, delete: if false;
+    }
+
+    // Notifications — staff & authorized roles may dispatch cleanly; recipients can read/archive/restore only their own notifications
     match /notifications/{notificationId} {
       allow read: if isSignedIn() && resource.data.recipientUid == request.auth.uid;
       allow create: if isSignedIn()
@@ -1741,8 +1895,11 @@ service cloud.firestore {
         && canWriteNotification(memberDocData(request.auth.uid));
       allow update: if isSignedIn()
         && resource.data.recipientUid == request.auth.uid
-        && request.resource.data.diff(resource.data).affectedKeys().hasOnly(['read'])
-        && request.resource.data.read is bool;
+        && request.resource.data.diff(resource.data).affectedKeys().hasOnly(['read', 'readAt', 'archived', 'archivedAt'])
+        && request.resource.data.read is bool
+        && (!('archived' in request.resource.data) || request.resource.data.archived is bool)
+        && (!('readAt' in request.resource.data) || request.resource.data.readAt is string)
+        && (!('archivedAt' in request.resource.data) || request.resource.data.archivedAt is string);
       allow delete: if false;
     }
 
@@ -2322,7 +2479,7 @@ service cloud.firestore {
             && request.resource.data.status in ['draft', 'planned', 'active', 'on_hold', 'under_final_review']
           ) || (
             isActiveMember()
-            && hasAnyPerm2('tasks.manage', 'submissions.review')
+            && hasAnyPerm2('tasks.manage', 'tasks.view_all')
             && request.resource.data.diff(resource.data).affectedKeys().hasOnly(['progressSummary', 'updatedAt'])
             && validProjectProgressSummary(request.resource.data.progressSummary)
           )
@@ -2381,6 +2538,7 @@ service cloud.firestore {
         && projectNotArchivedData(projectData(request.resource.data.projectId))
         && request.resource.data.kind in ['update', 'comment', 'announcement', 'handoff', 'blocker']
         && request.resource.data.visibility in ['all_participants', 'coordinators_and_leaders']
+        && (!('mentionedUids' in request.resource.data) || (request.resource.data.mentionedUids is list && request.resource.data.mentionedUids.size() <= 15))
         && (
           hasPermission('projects.manage')
           || (
@@ -2397,7 +2555,15 @@ service cloud.firestore {
           )
         );
 
-      allow update: if false;
+      allow update: if isActiveMember()
+        && resource.data.authorUid == request.auth.uid
+        && ('projectId' in resource.data)
+        && projectExists(resource.data.projectId)
+        && projectNotArchivedData(projectData(resource.data.projectId))
+        && request.resource.data.diff(resource.data).affectedKeys().hasOnly(['body', 'mentionedUids', 'editedAt'])
+        && request.resource.data.body is string
+        && request.resource.data.body.size() > 0
+        && (!('mentionedUids' in request.resource.data) || (request.resource.data.mentionedUids is list && request.resource.data.mentionedUids.size() <= 15));
       allow delete: if isSuperAdmin()
         && ('projectId' in resource.data)
         && projectExists(resource.data.projectId)

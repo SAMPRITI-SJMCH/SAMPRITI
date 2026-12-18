@@ -507,6 +507,25 @@ export const RolePermissionDesigner: React.FC<RolePermissionDesignerProps> = ({
                 </ul>
               )}
 
+              <div className="rounded-xl border border-navy-200 bg-navy-50/70 p-3 space-y-1 text-[11px] text-navy-900 mt-3">
+                <p className="font-semibold">Task &amp; Review Visibility Scope</p>
+                <p className="text-slate-700">
+                  {permissions['tasks.manage'] ||
+                  permissions['tasks.view_all'] ||
+                  permissions['projects.manage']
+                    ? 'Society-wide Task Visibility: holders can inspect tasks across all society projects and teams.'
+                    : permissions['submissions.review']
+                      ? 'Least-Privilege Scoped Reviewer: holders see only tasks assigned to them, led by them, coordinated by them, or naming them in Reviewer UIDs (enable "Read All Society Tasks" only if broad browsing is intended).'
+                      : 'Personal Scope Only: holders see tasks assigned to them, led by their team, coordinated in their project, or assigned to them for review.'}
+                </p>
+                <p className="text-slate-600">
+                  Credit Ledger Administration:{' '}
+                  {permissions['credits.award']
+                    ? 'Enabled within active Secretary cap.'
+                    : 'Separated — review approvals use task reward rules only without full credit ledger management.'}
+                </p>
+              </div>
+
               <div className="rounded-xl border border-rose-200 bg-rose-50/70 p-3 space-y-1 text-[11px] text-rose-900 mt-3">
                 <p className="font-semibold flex items-center gap-1.5">
                   <ShieldAlert className="h-3.5 w-3.5 shrink-0" />

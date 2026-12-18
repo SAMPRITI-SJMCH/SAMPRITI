@@ -282,4 +282,21 @@ export const ADMINISTRATOR_HANDBOOK_ARTICLES: HandbookArticle[] = [
       'Team Leaders and Project Coordinators NEVER gain approval or credit-award rights automatically; only explicit reviewer designation or submissions.review permission grants Review Inbox actions, and self-approval is always blocked.',
     ],
   },
+  {
+    id: 'notifications-mentions-acknowledgements',
+    title: '19. Notification Centre, @Mentions, Acknowledgements & Activity Feed',
+    category: 'Portal Operations',
+    studioSection: 'members',
+    summary: 'Managing categorized notifications, @mention discussions, mandatory announcement receipts, task visibility separation (tasks.view_all), and personal preferences.',
+    steps: [
+      'Use the header Notification Bell dropdown for instant unread preview, Mark All Read, and contextual links, or open Notifications (/notifications) for chronological buckets (Today, Yesterday, Earlier This Week, Earlier This Month, Older), category tabs, priority/date filters, and archive/restore.',
+      'In project discussions, type @ to tag teammates permitted under the selected visibility scope; Coordinator & Team Leader-only updates restrict @mention suggestions strictly to coordinators and leaders.',
+      'When publishing official circulars under Announcements, set Priority (General/Important/Urgent), Audience scope, and Require Acknowledgement receipts; Track Receipts exports versioned compliance CSV tables cleanly.',
+      'Under My Profile -> Personal Notification Preferences, opt out of optional categories while mandatory security, governance, revision, escalation, and required acknowledgement notices stay enabled.',
+      'Under Admin Studio -> Roles & Governance, grant Read All Society Tasks (tasks.view_all) separately from submissions.review when reviewers should browse society-wide boards.',
+    ],
+    cautions: [
+      'Under Firebase Spark mode, in-app persisted action alerts and live computed deadline/acknowledgement reminders work automatically; scheduled background offline Web Push digests remain deferred until Cloud Functions are enabled.',
+    ],
+  },
 ];

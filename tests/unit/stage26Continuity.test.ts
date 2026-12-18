@@ -120,9 +120,9 @@ describe('Stage 2.6 Institutional Continuity, Backup, Recovery, Assets & Handboo
     ]);
   });
 
-  it('covers all 10 export categories, 18 handbook topics, and blocks continuity defaults for regular secretaries', () => {
+  it('covers all 10 export categories, 19 handbook topics, and blocks continuity defaults for regular secretaries', () => {
     expect(BACKUP_CATEGORY_CATALOG).toHaveLength(10);
-    expect(ADMINISTRATOR_HANDBOOK_ARTICLES).toHaveLength(18);
+    expect(ADMINISTRATOR_HANDBOOK_ARTICLES).toHaveLength(19);
 
     const secPerms = getBuiltinTierPermissions('secretary');
     expect(secPerms['continuity.backup']).toBe(false);

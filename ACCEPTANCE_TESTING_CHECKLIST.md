@@ -242,6 +242,32 @@
 - **Automated Verification Executed:** `tsc --noEmit` (`0` errors), Vite production build (`dist/`), Cloud Functions build (`functions/lib/`), `46/46` Vitest unit tests (`businessLogic.test.ts`, `stage26Continuity.test.ts`, `authSync.test.ts`), `39/39` isolated Firebase Emulator rules tests (`29` Firestore + `10` Storage), live Vite dev route HTTP `200` checks (`/`, `/my-work`, `/reviews`), and live SDK authentication & Firestore rule enforcement across all `9/9` synthetic emulator accounts (`superadmin.demo`, `secretary.demo`, `coordinator.demo`, `member.demo`, `scoped_reviewer.demo`, `reviewer.demo`, `ordinary.demo`, `suspended.demo`, `applicant.demo`).
 - **Manual Browser UI Inspection Remaining (`DevToolsActivePort` Unavailable):** Automated Chrome DevTools DOM clicks could not run because Chrome remote debugging (`DevToolsActivePort`) was unavailable on the workstation; inspect `http://127.0.0.1:5173/`, `http://127.0.0.1:5173/my-work`, and `http://127.0.0.1:5173/reviews` directly in your browser before deployment approval.
 
+---
+
+## Phase 5D.2A Verification — Notification Centre, `@Mentions`, Acknowledgements & Scoped Visibility
+
+### 1. Granular Task Visibility (`tasks.view_all` vs. `submissions.review`)
+- Inspect **Admin Studio -> Members & Governance -> Custom Roles & Permissions Matrix** (`RolePermissionDesigner.tsx`) and confirm `Read All Society Tasks` (`tasks.view_all`) appears separately from `Review & Approve Submissions` (`submissions.review`), `Manage Tasks`, `Projects`, and `Award Credits`, with an accurate Effective Access Preview explaining least-privilege reviewer scope.
+- Sign in as **Custom Role Reviewer** (`reviewer.demo@sampriti.local`, holding `proofreading_lead` with `submissions.review: true` and `tasks.view_all: false`): confirm `/tasks` shows only assigned/led/coordinated/reviewed tasks rather than unrelated society tasks (`task_standalone_approved` hidden).
+
+### 2. Header Notification Bell Dropdown & Notification Centre (`/notifications`)
+- Click the top-right **Notification Bell** (`PortalShell.tsx`): confirm accurate unread badge (`99+` cap), priority badges, direct deep links (`/projects/:id`, `/reviews`, `/announcements`, `/my-work`, `/admin`), `Mark all read`, Escape/click-outside dismissal, and clean reset upon account switching.
+- Open **Notifications** (`/notifications`): test all 10 category tabs (`All Notifications`, `Unread`, `Tasks`, `Projects`, `Reviews`, `Announcements`, `Events`, `Mentions`, `Credits`, `Administration`) plus `Archived`, priority/date/search filters, chronological buckets (`Today`, `Yesterday`, `Earlier This Week`, `Earlier This Month`, `Older`), `Mark Read`, `Mark Unread`, `Archive`, `Restore`, pagination (`Load More`), and Spark 3-tier delivery transparency banner.
+
+### 3. `@Mentions` inside Project Discussions (`project_updates`)
+- Open **Winter Edition Newsletter 2026–2027** -> **7. Discussions** as **Project Coordinator** (`coordinator.demo@sampriti.local`).
+- Switch Visibility to `Coordinators & Team Leaders` and type `@`: confirm autocomplete strictly excludes ordinary project members (`N. Nayak`) while offering eligible coordinators and team leaders (`S. Dash`) with keyboard `ArrowUp`/`ArrowDown`/`Enter`/`Escape` selection.
+- Post `@S. Dash` and confirm highlighted pill rendering, `@mention` notification delivery to `member.demo`, and zero duplicate notifications when editing a comment without adding new `@mentions`.
+
+### 4. Audience-Scoped Announcements & Versioned Acknowledgements (`/announcements`)
+- Sign in as **Member / Team Leader** (`member.demo@sampriti.local`): confirm `staff_only` notices (`Staff Governance Reminder`) are absent with zero Firestore permission errors, verify opening `/announcements` never auto-acknowledges `demo_ann_ack_winter`, click **Acknowledge Notice**, and reload to confirm persisted `Acknowledged (v1)` status.
+- Sign in as **Super Admin** (`superadmin.demo@sampriti.local`): inspect `Receipts` compliance breakdown (Audience, Acknowledged, Pending, Completion %) and export formula-safe CSV; optionally test Material Revision (`bumpRevision`) to increment `announcementVersion` to `v2` while preserving `v1` receipts.
+
+### 5. Personal Notification Preferences & Scoped Activity Feed
+- Open **My Profile -> Personal Notification Preferences**: toggle off optional category (`Events & Competitions`), save, reload to confirm persisted opt-out, and verify mandatory security/governance, revision, escalation, and required-acknowledgement notifications remain locked enabled.
+- Inspect Dashboard **Recent Activity Feed** and Project Overview **Project Recent Activity** across `ordinary.demo` and `coordinator.demo` to confirm coordinators-only handoff notes, third-party credit entries, and `audit_logs` remain strictly isolated.
+
+
 
 
 

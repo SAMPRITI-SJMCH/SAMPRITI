@@ -2,7 +2,7 @@
 
 > This handbook is also built directly into **Administration Studio → System & Recovery → Admin Handbook** (with contextual **Handbook Guide** links across all Admin Studio tabs).
 
-## Topics Covered (18 Plain-Language Guides)
+## Topics Covered (19 Plain-Language Guides)
 1. **Getting Started with Administration Studio:** Navigating left-rail sections; Draft → Preview → Publish workflow for Branding/Taxonomy/Credits vs direct governance sections.
 2. **Member Management & Invite-Only Access:** Issuing lowercase email invitations, approving enrollment requests, Super Admin direct sign-in, and private phone isolation (`members/{uid}/private/*`).
 3. **Dynamic Roles & Granular Permissions:** Designing custom roles with effective access preview; instant privilege revocation upon role archival; keeping `cms.publish` and `continuity.*` restricted unless explicitly delegated.
@@ -21,6 +21,7 @@
 16. **Troubleshooting Common Issues:** Checking Institutional Health Overview, verifying email verification tokens, deployed `firestore.rules`, and emulator-vs-production mode flags.
 17. **Institutional Maintenance & Asset Register:** Documenting domains, hosting, Firebase IDs, Git repo ownership, and renewals strictly without passwords or secrets.
 18. **Daily Workspace, My Work & Review Inbox:** Role-aware daily priorities (`My Day`), timezone-aware deadline badges (`Asia/Kolkata`), `/my-work` (Comfortable List & workflow-locked Personal Kanban), scoped `/reviews` Review Inbox (never automatically granted to Team Leaders or Coordinators, zero self-approval), and no-code Dashboard layout controls under Admin Studio → Branding & Navigation.
+19. **Notification Centre, @Mentions, Acknowledgements & Activity Feed:** Header Notification Bell dropdown (`99+` cap), `/notifications` chronological hub (`Today`, `Yesterday`, `Earlier This Week`, `Earlier This Month`, `Older`) with archive/restore and category filters, visibility-scoped `@mentions` in project discussions, audience-scoped & versioned required announcement acknowledgements with formula-safe CSV compliance export, separated `tasks.view_all` society-wide task visibility, My Profile Personal Notification Preferences, and scoped Dashboard/Project Recent Activity feeds.
 
 ---
 
@@ -30,3 +31,4 @@
 - **Firebase Storage Bucket Dependency:** Live media file uploads depend on Storage bucket provisioning/billing in production; verified `https://` URLs remain available as fallback.
 - **Pending Live Website Integration (`sampriti.live`):** Stage 2.5/2.6 include the isolated `/website-preview` renderer and versioned release contracts; live frontend wiring happens in Stage 3 once `sampriti.live` source code is inspected.
 - **Browser Backup Scope:** Browser JSON exports cover application metadata/documents (not binary Storage objects) and never replace managed server disaster recovery.
+- **Offline Push / Scheduled Digests (Spark Mode):** Persisted operational alerts and in-app computed live reminders (`deadline_reminder`, `task_overdue`, `review_escalated`, `announcement_required`) operate fully under Spark; scheduled background offline Web Push digests remain deferred until Cloud Functions are deployed under Blaze.

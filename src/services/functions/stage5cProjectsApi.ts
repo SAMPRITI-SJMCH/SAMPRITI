@@ -22,12 +22,14 @@ import {
 } from '@/services/db/projects.repo';
 import {
   assertCallerPermissionSpark,
+  dispatchInAppNotifications,
   getActiveSessionContextSpark,
   getCallerAuthContextSpark,
   getCallerIdentity,
   sparkBackendApi,
   writeAudit,
 } from '@/services/functions/sparkFallback';
+import { diffNewMentionUids } from '@/utils/notificationEngine';
 import type {
   ProjectLifecycleStatus,
   ProjectMilestone,
@@ -312,6 +314,45 @@ export const stage5cProjectsApi = {
       targetId: ref.id,
       details: { title: payload.title, status: payload.status, teamCount: cleanTeams.length },
     });
+    const prevStatus = existingData ? String(existingData.status || '') : '';
+    const prevParticipants = new Set<string>(
+      Array.isArray(existingData?.participantMemberUids)
+        ? (existingData!.participantMemberUids as string[])
+        : [],
+    );
+    const newlyJoined = participantMemberUids.filter((u) => !prevParticipants.has(u));
+    if (newlyJoined.length > 0 && hasGlobalManage) {
+      await dispatchInAppNotifications({
+        recipientUids: newlyJoined,
+        type: 'project_team_assigned',
+        category: 'projects',
+        priority: 'high',
+        actorUid: user.uid,
+        sourceType: 'project',
+        sourceId: ref.id,
+        dedupeKey: `proj_join_${ref.id}_${now}`,
+        excludeUid: user.uid,
+        title: !existingData ? `Added to Project: ${payload.title}` : `Assigned to Project Team: ${payload.title}`,
+        body: `You are now listed in "${payload.title}" (${cleanTeams.length} team(s)).`,
+        actionRoute: `/projects/${ref.id}`,
+      }).catch(() => {});
+    }
+    if (existingData && prevStatus !== payload.status && hasGlobalManage) {
+      await dispatchInAppNotifications({
+        recipientUids: participantMemberUids,
+        type: 'project_status_changed',
+        category: 'projects',
+        priority: 'normal',
+        actorUid: user.uid,
+        sourceType: 'project',
+        sourceId: ref.id,
+        dedupeKey: `proj_stat_${ref.id}_${now}`,
+        excludeUid: user.uid,
+        title: `Project Status Updated: ${payload.title}`,
+        body: `Lifecycle moved from ${prevStatus.replace(/_/g, ' ')} to ${payload.status.replace(/_/g, ' ')}.`,
+        actionRoute: `/projects/${ref.id}`,
+      }).catch(() => {});
+    }
     return { projectId: ref.id };
   },
 
@@ -571,6 +612,30 @@ export const stage5cProjectsApi = {
       targetId: payload.projectId,
       details: { milestoneId: ref.id, title: payload.title, status: payload.status },
     });
+    if (payload.status === 'completed' && existing?.data()?.status !== 'completed') {
+      const recipients = Array.from(
+        new Set([
+          ...((pData.coordinatorUids as string[]) || []),
+          ...((pData.leaderUids as string[]) || []),
+        ]),
+      ).filter((u) => u && u !== user.uid);
+      if (recipients.length > 0 && (callerCtx.role === 'super_admin' || callerCtx.role === 'secretary' || callerCtx.permissions['projects.manage'])) {
+        await dispatchInAppNotifications({
+          recipientUids: recipients,
+          type: 'project_milestone_completed',
+          category: 'projects',
+          priority: 'normal',
+          actorUid: user.uid,
+          sourceType: 'project',
+          sourceId: payload.projectId,
+          dedupeKey: `ms_done_${ref.id}`,
+          excludeUid: user.uid,
+          title: `Milestone Completed: ${payload.title}`,
+          body: `Milestone marked completed in "${String(pData.title || 'Project')}".`,
+          actionRoute: `/projects/${payload.projectId}`,
+        }).catch(() => {});
+      }
+    }
     return { milestoneId: ref.id };
   },
 
@@ -582,6 +647,7 @@ export const stage5cProjectsApi = {
     teamName?: string;
     title?: string;
     body: string;
+    mentionedUids?: string[];
   }) {
     const user = getCallerIdentity();
     const { db } = getFirebaseClient();
@@ -595,9 +661,25 @@ export const stage5cProjectsApi = {
     if (pData.status === 'archived') throw new Error('Archived project discussions are locked read-only.');
     if (!payload.body.trim()) throw new Error('Update message body is required.');
 
+    const eligibleSet =
+      payload.visibility === 'coordinators_and_leaders'
+        ? new Set<string>([
+          ...((pData.coordinatorUids as string[]) || []),
+          ...((pData.leaderUids as string[]) || []),
+        ])
+        : new Set<string>([
+          ...((pData.coordinatorUids as string[]) || []),
+          ...((pData.participantMemberUids as string[]) || []),
+        ]);
+
+    const cleanMentionedUids = Array.from(
+      new Set((payload.mentionedUids || []).filter((uid) => uid && uid !== user.uid && eligibleSet.has(uid))),
+    ).slice(0, 15);
+
     const ref = doc(collection(db, COLLECTIONS.PROJECT_UPDATES));
     const now = new Date().toISOString();
     const mData = memberSnap.exists() ? memberSnap.data() : {};
+    const authorName = String(mData.name || user.email || 'Member');
     const batch = writeBatch(db);
     batch.set(ref, {
       id: ref.id,
@@ -608,12 +690,57 @@ export const stage5cProjectsApi = {
       ...(payload.teamName ? { teamName: payload.teamName } : {}),
       ...(payload.title?.trim() ? { title: payload.title.trim() } : {}),
       body: payload.body.trim(),
+      ...(cleanMentionedUids.length > 0 ? { mentionedUids: cleanMentionedUids } : {}),
       authorUid: user.uid,
-      authorName: String(mData.name || user.email || 'Member'),
+      authorName,
       ...(mData.designation ? { authorDesignation: String(mData.designation) } : {}),
       createdAt: now,
     });
     await batch.commit();
+
+    if (cleanMentionedUids.length > 0) {
+      await dispatchInAppNotifications({
+        recipientUids: cleanMentionedUids,
+        type: 'mention',
+        category: 'mentions',
+        priority: 'high',
+        actorUid: user.uid,
+        actorName: authorName,
+        sourceType: 'project',
+        sourceId: payload.projectId,
+        dedupeKey: `mention_${ref.id}`,
+        excludeUid: user.uid,
+        title: `${authorName} mentioned you in ${String(pData.title || 'Project')}`,
+        body: payload.body.trim().slice(0, 140),
+        actionRoute: `/projects/${payload.projectId}`,
+      }).catch(() => {});
+    }
+
+    if (payload.kind === 'blocker') {
+      const blockerTargets = Array.from(
+        new Set([
+          ...((pData.coordinatorUids as string[]) || []),
+          ...((pData.leaderUids as string[]) || []),
+        ]),
+      ).filter((u) => u && u !== user.uid && !cleanMentionedUids.includes(u));
+      if (blockerTargets.length > 0) {
+        await dispatchInAppNotifications({
+          recipientUids: blockerTargets,
+          type: 'project_blocker',
+          category: 'projects',
+          priority: 'urgent',
+          actorUid: user.uid,
+          actorName: authorName,
+          sourceType: 'project',
+          sourceId: payload.projectId,
+          dedupeKey: `blocker_${ref.id}`,
+          excludeUid: user.uid,
+          title: `Blocker Reported: ${String(pData.title || 'Project')}`,
+          body: `${authorName}: ${payload.body.trim().slice(0, 130)}`,
+          actionRoute: `/projects/${payload.projectId}`,
+        }).catch(() => {});
+      }
+    }
 
     await writeAudit({
       actorUid: user.uid,
@@ -622,9 +749,82 @@ export const stage5cProjectsApi = {
       action: 'project.update_posted',
       targetType: 'project',
       targetId: payload.projectId,
-      details: { kind: payload.kind, visibility: payload.visibility },
+      details: {
+        kind: payload.kind,
+        visibility: payload.visibility,
+        mentionCount: cleanMentionedUids.length,
+      },
     }).catch(() => {});
     return { updateId: ref.id };
+  },
+
+  async editProjectUpdate(payload: {
+    updateId: string;
+    body: string;
+    mentionedUids?: string[];
+  }) {
+    const user = getCallerIdentity();
+    const { db } = getFirebaseClient();
+    const updRef = doc(db, COLLECTIONS.PROJECT_UPDATES, payload.updateId);
+    const [updSnap, memberSnap] = await Promise.all([
+      getDoc(updRef),
+      getDoc(doc(db, COLLECTIONS.MEMBERS, user.uid)),
+    ]);
+    if (!updSnap.exists()) throw new Error('Discussion update not found.');
+    const uData = updSnap.data();
+    if (String(uData.authorUid || '') !== user.uid) {
+      throw new Error('Only the original author can edit this discussion comment.');
+    }
+    const projectId = String(uData.projectId || '');
+    const pSnap = await getDoc(doc(db, COLLECTIONS.PROJECTS, projectId));
+    if (!pSnap.exists()) throw new Error('Project not found.');
+    const pData = pSnap.data();
+    if (pData.status === 'archived') throw new Error('Archived project discussions cannot be edited.');
+    const trimmedBody = payload.body.trim();
+    if (!trimmedBody) throw new Error('Comment body cannot be empty.');
+
+    const eligibleSet =
+      uData.visibility === 'coordinators_and_leaders'
+        ? new Set<string>([
+          ...((pData.coordinatorUids as string[]) || []),
+          ...((pData.leaderUids as string[]) || []),
+        ])
+        : new Set<string>([
+          ...((pData.coordinatorUids as string[]) || []),
+          ...((pData.participantMemberUids as string[]) || []),
+        ]);
+    const previousMentions = Array.isArray(uData.mentionedUids) ? (uData.mentionedUids as string[]) : [];
+    const nextMentions = Array.from(
+      new Set((payload.mentionedUids || []).filter((uid) => uid && uid !== user.uid && eligibleSet.has(uid))),
+    ).slice(0, 15);
+    const newlyMentioned = diffNewMentionUids(previousMentions, nextMentions);
+    const now = new Date().toISOString();
+
+    await updateDoc(updRef, {
+      body: trimmedBody,
+      mentionedUids: nextMentions,
+      editedAt: now,
+    });
+
+    if (newlyMentioned.length > 0) {
+      const authorName = memberSnap.exists() ? String(memberSnap.data().name || 'Member') : user.email || 'Member';
+      await dispatchInAppNotifications({
+        recipientUids: newlyMentioned,
+        type: 'mention',
+        category: 'mentions',
+        priority: 'high',
+        actorUid: user.uid,
+        actorName: authorName,
+        sourceType: 'project',
+        sourceId: projectId,
+        dedupeKey: `mention_${payload.updateId}`,
+        excludeUid: user.uid,
+        title: `${authorName} mentioned you in ${String(pData.title || 'Project')}`,
+        body: trimmedBody.slice(0, 140),
+        actionRoute: `/projects/${projectId}`,
+      }).catch(() => {});
+    }
+    return { success: true, newlyMentionedCount: newlyMentioned.length };
   },
 
   async toggleTaskSubtask(payload: { taskId: string; subtaskId: string }) {
@@ -769,6 +969,25 @@ export const stage5cProjectsApi = {
         overallPercent: report.overallPercent,
       },
     });
+    const participantRecipients = Array.from(
+      new Set([...(project.coordinatorUids || []), ...(project.participantMemberUids || [])]),
+    ).filter((u) => u && u !== user.uid);
+    if (participantRecipients.length > 0) {
+      await dispatchInAppNotifications({
+        recipientUids: participantRecipients,
+        type: 'project_completed',
+        category: 'projects',
+        priority: 'high',
+        actorUid: user.uid,
+        sourceType: 'project',
+        sourceId: payload.projectId,
+        dedupeKey: `proj_done_${payload.projectId}`,
+        excludeUid: user.uid,
+        title: `Project Completed: ${project.title}`,
+        body: `Final deliverables approved (${report.overallPercent}% completion).`,
+        actionRoute: `/projects/${payload.projectId}`,
+      }).catch(() => {});
+    }
     return { success: true };
   },
 

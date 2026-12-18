@@ -212,6 +212,9 @@ async function run() {
     db.collection('workflow_versions').doc('photography_v0001').delete().catch(() => {}),
     db.collection('workflow_versions').doc('research_activity_v0001').delete().catch(() => {}),
     db.collection('workflow_versions').doc('editorial_review_v0001').delete().catch(() => {}),
+    db.collection('announcement_acknowledgements').doc(`demo_ann_ack_winter_v1_${member1.uid}`).delete().catch(() => {}),
+    db.collection('announcement_acknowledgements').doc(`demo_ann_ack_winter_v1_${superAdmin.uid}`).delete().catch(() => {}),
+    db.collection('announcement_acknowledgements').doc(`demo_ann_ack_winter_v1_${projectCoordinator.uid}`).delete().catch(() => {}),
   ]);
 
   const designatedGoogleEmail = resolveOptionalDesignatedGoogleEmail();
@@ -1009,6 +1012,10 @@ async function run() {
     category: 'editorial',
     eventId: 'demo_evt_hist_1',
     pinned: false,
+    priority: 'general',
+    audienceScope: 'all_members',
+    requireAcknowledgement: false,
+    announcementVersion: 1,
     authorUid: superAdmin.uid,
     authorName: 'Dr. A. Patnaik',
     authorRole: 'super_admin',
@@ -1026,6 +1033,66 @@ async function run() {
     category: 'editorial',
     eventId: 'demo_evt_1',
     pinned: true,
+    priority: 'important',
+    audienceScope: 'all_members',
+    requireAcknowledgement: false,
+    announcementVersion: 1,
+    authorUid: superAdmin.uid,
+    authorName: 'Dr. A. Patnaik',
+    authorRole: 'super_admin',
+    sessionId: '2026-2027',
+    sessionLabel: '2026–2027',
+    configVersionId: 'sampriti_v0001',
+    configVersionNumber: 1,
+    publishedAt: now,
+    updatedAt: now,
+  });
+
+  await db.collection('announcements').doc('demo_ann_ack_winter').set({
+    title: 'Mandatory Winter Edition Submission Ethics & Attribution Policy',
+    body: 'All contributors and editors must confirm attribution, original photography consent, and plagiarism checks before final Winter Issue sign-off.',
+    category: 'policy',
+    eventId: '',
+    pinned: true,
+    priority: 'urgent',
+    audienceScope: 'all_members',
+    requireAcknowledgement: true,
+    acknowledgementDeadline: new Date(Date.now() + 5 * 86_400_000).toISOString(),
+    announcementVersion: 1,
+    authorUid: superAdmin.uid,
+    authorName: 'Dr. A. Patnaik',
+    authorRole: 'super_admin',
+    sessionId: '2026-2027',
+    sessionLabel: '2026–2027',
+    configVersionId: 'sampriti_v0001',
+    configVersionNumber: 1,
+    publishedAt: now,
+    updatedAt: now,
+  });
+
+  await db
+    .collection('announcement_acknowledgements')
+    .doc(`demo_ann_ack_winter_v1_${secretary.uid}`)
+    .set({
+      id: `demo_ann_ack_winter_v1_${secretary.uid}`,
+      announcementId: 'demo_ann_ack_winter',
+      announcementVersion: 1,
+      uid: secretary.uid,
+      memberName: 'R. Mohanty',
+      memberDesignation: 'General Secretary',
+      acknowledgedAt: new Date(),
+    });
+
+  await db.collection('announcements').doc('demo_ann_staff_only').set({
+    title: 'Staff Governance Reminder: Review SLA & Session Readiness',
+    body: 'Confidential coordinator and Secretary briefing on end-of-term review turnaround and credit cap verification.',
+    category: 'governance',
+    eventId: '',
+    pinned: false,
+    priority: 'important',
+    audienceScope: 'staff_only',
+    requireAcknowledgement: false,
+    announcementVersion: 1,
     authorUid: superAdmin.uid,
     authorName: 'Dr. A. Patnaik',
     authorRole: 'super_admin',
@@ -3186,6 +3253,152 @@ async function run() {
     sessionLabel: '2026–2027',
     createdAt: now,
   });
+
+  // =========================================================================
+  // Phase 5D.2A Synthetic @Mentions, Notification Centre & Chronological Data
+  // =========================================================================
+  const yesterdayIso = new Date(Date.now() - 86_400_000).toISOString();
+  const fourDaysPriorIso = new Date(Date.now() - 4 * 86_400_000).toISOString();
+  const twentyFiveDaysAgoIso = new Date(Date.now() - 25 * 86_400_000).toISOString();
+
+  await db.collection('project_updates').doc('upd_winter_mention_1').set({
+    id: 'upd_winter_mention_1',
+    projectId: winterProjId,
+    kind: 'comment',
+    visibility: 'all_participants',
+    teamId: 'pteam_editorial',
+    teamName: 'Editorial',
+    title: 'Proofreading Check-In',
+    body: '@S. Dash and @P. Sen please review the revised feature lead and verify contributor credits before Milestone 2 sign-off.',
+    mentionedUids: [member1.uid, customReviewer.uid],
+    authorUid: superAdmin.uid,
+    authorName: 'Dr. A. Patnaik',
+    authorDesignation: 'Assistant Secretary',
+    createdAt: now,
+  });
+
+  const seededNotifBatch = db.batch();
+  const demoNotifs = [
+    {
+      id: `seed_n_mention_${member1.uid}`,
+      recipientUid: member1.uid,
+      type: 'mention',
+      category: 'mentions',
+      priority: 'high',
+      actorUid: superAdmin.uid,
+      actorName: 'Dr. A. Patnaik',
+      sourceType: 'project',
+      sourceId: winterProjId,
+      title: 'Dr. A. Patnaik mentioned you in Winter Edition Newsletter 2026–2027',
+      body: '@S. Dash and @P. Sen please review the revised feature lead before Milestone 2 sign-off.',
+      actionRoute: `/projects/${winterProjId}`,
+      read: false,
+      archived: false,
+      createdAt: now,
+    },
+    {
+      id: `seed_n_task_${member1.uid}`,
+      recipientUid: member1.uid,
+      type: 'task_assigned',
+      category: 'tasks',
+      priority: 'high',
+      actorUid: superAdmin.uid,
+      actorName: 'Dr. A. Patnaik',
+      sourceType: 'task',
+      sourceId: 'task_overdue_project',
+      title: 'New Task Assigned: Curate & Verify Winter Issue Submissions',
+      body: 'Team: Submission Collection • Priority: HIGH • 25 credits',
+      actionRoute: `/projects/${winterProjId}`,
+      read: false,
+      archived: false,
+      createdAt: yesterdayIso,
+    },
+    {
+      id: `seed_n_credit_${member1.uid}`,
+      recipientUid: member1.uid,
+      type: 'credit_adjusted',
+      category: 'credits',
+      priority: 'normal',
+      actorUid: superAdmin.uid,
+      actorName: 'Dr. A. Patnaik',
+      title: 'Verified Credits Recorded (+30)',
+      body: 'Editorial Desk & Issue Proofing credit entry posted to your session ledger.',
+      actionRoute: '/leaderboard',
+      read: true,
+      archived: false,
+      createdAt: fourDaysPriorIso,
+    },
+    {
+      id: `seed_n_arch_${member1.uid}`,
+      recipientUid: member1.uid,
+      type: 'event_update',
+      category: 'events',
+      priority: 'low',
+      actorUid: secretary.uid,
+      actorName: 'R. Mohanty',
+      title: 'Event Archived Notice: Previous Volume Showcase',
+      body: 'Historical schedule archived for reference.',
+      actionRoute: '/events',
+      read: true,
+      archived: true,
+      archivedAt: yesterdayIso,
+      createdAt: twentyFiveDaysAgoIso,
+    },
+    {
+      id: `seed_n_mention_${customReviewer.uid}`,
+      recipientUid: customReviewer.uid,
+      type: 'mention',
+      category: 'mentions',
+      priority: 'high',
+      actorUid: superAdmin.uid,
+      actorName: 'Dr. A. Patnaik',
+      sourceType: 'project',
+      sourceId: winterProjId,
+      title: 'Dr. A. Patnaik mentioned you in Winter Edition Newsletter 2026–2027',
+      body: '@S. Dash and @P. Sen please review the revised feature lead before Milestone 2 sign-off.',
+      actionRoute: `/projects/${winterProjId}`,
+      read: false,
+      archived: false,
+      createdAt: now,
+    },
+    {
+      id: `seed_n_rev_${superAdmin.uid}`,
+      recipientUid: superAdmin.uid,
+      type: 'submission_received',
+      category: 'reviews',
+      priority: 'high',
+      actorUid: member1.uid,
+      actorName: 'S. Dash',
+      sourceType: 'task',
+      sourceId: 'demo_task_1',
+      title: 'Submission Ready: Copyedit Winter Issue Feature Article',
+      body: 'S. Dash submitted work awaiting verification.',
+      actionRoute: '/reviews',
+      read: false,
+      archived: false,
+      createdAt: now,
+    },
+    {
+      id: `seed_n_gov_${superAdmin.uid}`,
+      recipientUid: superAdmin.uid,
+      type: 'governance',
+      category: 'administration',
+      priority: 'urgent',
+      isMandatory: true,
+      actorUid: superAdmin.uid,
+      actorName: 'SAMPRITI System',
+      title: 'Institutional Custody Verified — 2026–2027 Session Active',
+      body: 'Designation: Assistant Secretary • Authority: Super Admin • Bootstrap Custody Locked.',
+      actionRoute: '/admin',
+      read: false,
+      archived: false,
+      createdAt: yesterdayIso,
+    },
+  ];
+  for (const item of demoNotifs) {
+    seededNotifBatch.set(db.collection('notifications').doc(item.id), item);
+  }
+  await seededNotifBatch.commit();
 
   console.log('Synthetic emulator data seeded cleanly for demo-sampriti-local-test.');
 }

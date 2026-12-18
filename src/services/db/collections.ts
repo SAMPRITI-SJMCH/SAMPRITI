@@ -10,6 +10,7 @@ export const COLLECTIONS = {
   TASK_SUBMISSIONS: 'task_submissions',
   CREDIT_TRANSACTIONS: 'credit_transactions',
   ANNOUNCEMENTS: 'announcements',
+  ANNOUNCEMENT_ACKNOWLEDGEMENTS: 'announcement_acknowledgements',
   NOTIFICATIONS: 'notifications',
   AUDIT_LOGS: 'audit_logs',
   SYSTEM_SETTINGS: 'system_settings',

@@ -116,10 +116,14 @@ function mapUpdateDoc(id: string, data: Record<string, unknown>): ProjectUpdate 
     teamName: data.teamName ? String(data.teamName) : undefined,
     title: data.title ? String(data.title) : undefined,
     body: String(data.body || ''),
+    mentionedUids: Array.isArray(data.mentionedUids)
+      ? (data.mentionedUids as unknown[]).map(String).filter(Boolean)
+      : undefined,
     authorUid: String(data.authorUid || ''),
     authorName: String(data.authorName || ''),
     authorDesignation: data.authorDesignation ? String(data.authorDesignation) : undefined,
     createdAt: toIsoString(data.createdAt),
+    editedAt: data.editedAt ? toIsoString(data.editedAt) : undefined,
   };
 }
 

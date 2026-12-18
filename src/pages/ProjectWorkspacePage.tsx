@@ -69,6 +69,7 @@ export const ProjectWorkspacePage: React.FC = () => {
     creditTransactions,
     workflowTemplates,
     members,
+    myPermissions,
     hasPermission,
     isViewingHistoricalSession,
   } = usePortalData();
@@ -94,7 +95,10 @@ export const ProjectWorkspacePage: React.FC = () => {
   const canManageProjects = hasPermission('projects.manage');
   const canReviewGlobal = hasPermission('submissions.review');
   const canViewAllProjectTasks = Boolean(
-    canManageProjects || hasPermission('tasks.manage') || project?.coordinatorUids.includes(uid),
+    canManageProjects ||
+    hasPermission('tasks.manage') ||
+    hasPermission('tasks.view_all') ||
+    project?.coordinatorUids.includes(uid),
   );
   const isCoordinator = Boolean(project?.coordinatorUids.includes(uid));
   const isAnyTeamLeader = Boolean(project?.leaderUids.includes(uid));
@@ -481,6 +485,8 @@ export const ProjectWorkspacePage: React.FC = () => {
           milestones={milestones}
           updates={updates}
           members={members}
+          currentUid={uid}
+          myPermissions={myPermissions}
           canCoordinate={canCoordinate}
           busy={busy}
           onToggleObjective={async (objectiveIndex) => {
@@ -775,6 +781,8 @@ export const ProjectWorkspacePage: React.FC = () => {
         <ProjectDiscussionsTab
           project={project}
           updates={updates}
+          members={members}
+          currentUid={uid}
           canPostRestricted={canSeeRestrictedUpdates}
           canPostAnnouncement={canCoordinate}
           onPostUpdate={async (p) => {
@@ -790,10 +798,23 @@ export const ProjectWorkspacePage: React.FC = () => {
                 teamName: team?.teamName,
                 title: p.title,
                 body: p.body,
+                mentionedUids: p.mentionedUids,
               });
               setNotice('Posted to project discussion stream.');
             } catch (err) {
               setError(formatFriendlyError(err, 'Unable to post discussion update.', 'ProjectWorkspace.update'));
+            } finally {
+              setBusy(false);
+            }
+          }}
+          onEditUpdate={async (p) => {
+            setBusy(true);
+            setError(null);
+            try {
+              await backendApi.editProjectUpdate(p);
+              setNotice('Discussion comment updated cleanly.');
+            } catch (err) {
+              setError(formatFriendlyError(err, 'Unable to update comment.', 'ProjectWorkspace.editUpdate'));
             } finally {
               setBusy(false);
             }
