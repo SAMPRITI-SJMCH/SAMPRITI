@@ -290,6 +290,27 @@
 - Open **Admin Studio -> Calendar & Scheduling** (`/admin/calendar`), modify defaults/locations/categories/academic policies, save draft, and publish cleanly.
 - Confirm `/` Dashboard displays **Upcoming Schedule (Next 7 Days)** without duplicating task deadline cards already shown in **My Day**.
 
+---
+
+## Phase 5D.2C Verification — Meeting Management, Attendance, Rooms & Institutional Records
+
+### 1. Meeting Directory (`/meetings`), Proposals & Non-Self-Approval
+- Sign in as **Member / Team Leader** (`member.demo@sampriti.local`), submit a meeting proposal under `/meetings`, and verify **Approve & Schedule** is unavailable for self-approval (and rejected by `firestore.rules`).
+- Sign in as **Super Admin** (`superadmin.demo@sampriti.local`) or **Secretary** (`secretary.demo@sampriti.local`), approve or request changes on the proposal, test rescheduling/cancellation history, and confirm `SMP/2026-27/MTG/NNN` reference numbers.
+
+### 2. Journal Society Room Reservation & Usage Register
+- Attempt to schedule a meeting in **Journal Society Room** overlapping `mtg_room_reserved`: confirm the room slot conflict warning blocks double-booking and `room_bookings/{roomId}__{slotKey}` prevents concurrent overlap transactionally.
+- Inspect **4. Room & Register** and verify the notice that the digital register supplements the physical Library Register and does not constitute official college administration authorization.
+
+### 3. Attendance, Temporary QR Check-In & Per-Meeting Attendance Credits
+- Open attendance on `mtg_winter_editorial`, generate/rotate a temporary opaque QR challenge, submit a QR check-in (lands in `pending_verification`), verify as organizer, and finalize attendance.
+- On `mtg_attendance_credits`, confirm attendance credits are disabled by default for normal meetings, preview eligible awards (blocking self-award and unverified check-ins), and release credits atomically into `credit_transactions` + `members.stats`.
+
+### 4. Configurable Minutes Approval, Resolutions, Action Items & Official Documents
+- On `mtg_awaiting_minutes`, complete joint approval (`Super Admin` + `Secretary` distinct-person slots) into immutable `meeting_minutes_versions` (`finalized`), and verify historical minutes require an authorized amendment reason (`v2`).
+- Record a resolution, convert an action item into a workflow task (**Convert to Task** with duplicate prevention), verify Calendar & Notification integration, and export A4 PDFs + formula-safe CSVs (`8. Official Documents`).
+- Open **Admin Studio -> Meetings & Rooms** (`/admin/meetings`) and verify no-code configuration of categories, room registry, QR window, and Minutes approval defaults.
+
 
 
 

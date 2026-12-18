@@ -10,11 +10,18 @@ import {
 import { subscribeEvents } from '@/services/db/events.repo';
 import { subscribeProjectTemplates, subscribeProjects, subscribeVisibleProjectMilestones } from '@/services/db/projects.repo';
 import { subscribeCalendarEvents, subscribePersonalReminders } from '@/services/db/calendar.repo';
+import {
+  subscribeMeetingActionItems,
+  subscribeMeetingResolutions,
+  subscribeMeetings,
+  subscribeRoomBookings,
+} from '@/services/db/meetings.repo';
 import { DEFAULT_CALENDAR_CONFIG } from '@/config/defaultPortalConfig';
 import {
   buildDerivedCalendarNotifications,
   deriveUnifiedCalendarItems,
 } from '@/utils/calendarEngine';
+import { deriveMeetingCalendarItems } from '@/utils/meetingEngine';
 import { DEFAULT_OPERATIONAL_TIMEZONE } from '@/utils/deadlineEngine';
 import { subscribeTasks, subscribeTaskSubmissions, subscribeTeams } from '@/services/db/tasks.repo';
 import { subscribeCreditTransactions } from '@/services/db/credits.repo';
@@ -180,6 +187,10 @@ interface PortalDataContextValue {
   visibleMilestones: import('@/types/domain').ProjectMilestone[];
   calendarEvents: import('@/types/domain').CalendarEventRecord[];
   personalReminders: import('@/types/domain').PersonalReminder[];
+  meetings: import('@/types/domain').MeetingRecord[];
+  meetingResolutions: import('@/types/domain').MeetingResolutionRecord[];
+  meetingActionItems: import('@/types/domain').MeetingActionItemRecord[];
+  roomBookings: import('@/types/domain').RoomBookingSlotRecord[];
   notifications: PortalNotification[];
   persistedNotifications: PortalNotification[];
   derivedNotifications: PortalNotification[];
@@ -253,6 +264,10 @@ export const PortalDataProvider: React.FC<{ children: React.ReactNode }> = ({ ch
   const [visibleMilestones, setVisibleMilestones] = useState<import('@/types/domain').ProjectMilestone[]>([]);
   const [calendarEvents, setCalendarEvents] = useState<import('@/types/domain').CalendarEventRecord[]>([]);
   const [personalReminders, setPersonalReminders] = useState<import('@/types/domain').PersonalReminder[]>([]);
+  const [meetings, setMeetings] = useState<import('@/types/domain').MeetingRecord[]>([]);
+  const [meetingResolutions, setMeetingResolutions] = useState<import('@/types/domain').MeetingResolutionRecord[]>([]);
+  const [meetingActionItems, setMeetingActionItems] = useState<import('@/types/domain').MeetingActionItemRecord[]>([]);
+  const [roomBookings, setRoomBookings] = useState<import('@/types/domain').RoomBookingSlotRecord[]>([]);
   const [persistedNotifications, setPersistedNotifications] = useState<PortalNotification[]>([]);
   const [auditLogs, setAuditLogs] = useState<AuditLogEntry[]>([]);
   const [backupRecords, setBackupRecords] = useState<BackupRecord[]>([]);
@@ -308,6 +323,10 @@ export const PortalDataProvider: React.FC<{ children: React.ReactNode }> = ({ ch
       setVisibleMilestones([]);
       setCalendarEvents([]);
       setPersonalReminders([]);
+      setMeetings([]);
+      setMeetingResolutions([]);
+      setMeetingActionItems([]);
+      setRoomBookings([]);
       setPersistedNotifications([]);
       setAuditLogs([]);
       setDataErrors([]);
@@ -394,6 +413,8 @@ export const PortalDataProvider: React.FC<{ children: React.ReactNode }> = ({ ch
   const canReadAllCredits = Boolean(myPermissions['credits.award']);
   const canManageAnnouncements = Boolean(myPermissions['announcements.manage']);
   const canManageCalendar = Boolean(myPermissions['calendar.manage']);
+  const canManageAllMeetings = Boolean(myPermissions['meetings.manage'] || myPermissions['meetings.approve']);
+  const canReadAllActionItems = Boolean(myPermissions['meetings.manage'] || myPermissions['tasks.view_all']);
   const canReadDirectoryAdmin = Boolean(
     myPermissions['member_directory.manage'] || myPermissions['membership.approve'],
   );
@@ -619,6 +640,10 @@ export const PortalDataProvider: React.FC<{ children: React.ReactNode }> = ({ ch
       setVisibleMilestones([]);
       setCalendarEvents([]);
       setPersonalReminders([]);
+      setMeetings([]);
+      setMeetingResolutions([]);
+      setMeetingActionItems([]);
+      setRoomBookings([]);
       return;
     }
     const projectIds = memberProjectIdsKey ? memberProjectIdsKey.split(',').filter(Boolean) : [];
@@ -654,12 +679,40 @@ export const PortalDataProvider: React.FC<{ children: React.ReactNode }> = ({ ch
       setPersonalReminders,
       pushError('personal_reminders'),
     );
+    const unsubMtg = subscribeMeetings(
+      {
+        canManageAll: canManageAllMeetings,
+        uid: identityUid,
+        role: effectiveRole,
+        projectIds,
+      },
+      setMeetings,
+      pushError('meetings'),
+    );
+    const unsubRes = subscribeMeetingResolutions(
+      canManageAllMeetings,
+      identityUid,
+      effectiveRole,
+      setMeetingResolutions,
+      () => setMeetingResolutions([]),
+    );
+    const unsubAct = subscribeMeetingActionItems(
+      canReadAllActionItems,
+      identityUid,
+      setMeetingActionItems,
+      () => setMeetingActionItems([]),
+    );
+    const unsubRoom = subscribeRoomBookings(setRoomBookings, () => setRoomBookings([]));
     return () => {
       unsubAnn();
       unsubAck();
       unsubMs();
       unsubCal();
       unsubRem();
+      unsubMtg();
+      unsubRes();
+      unsubAct();
+      unsubRoom();
     };
   }, [
     gateState,
@@ -667,6 +720,8 @@ export const PortalDataProvider: React.FC<{ children: React.ReactNode }> = ({ ch
     effectiveRole,
     canManageAnnouncements,
     canManageCalendar,
+    canManageAllMeetings,
+    canReadAllActionItems,
     canReadAllProjects,
     memberProjectIdsKey,
     syncGeneration,
@@ -774,9 +829,15 @@ export const PortalDataProvider: React.FC<{ children: React.ReactNode }> = ({ ch
       rangeStartMs: nowMs - 3 * 86_400_000,
       rangeEndMs: nowMs + 14 * 86_400_000,
     });
+    const mtgItems = deriveMeetingCalendarItems({
+      uid: identityUid,
+      role: effectiveRole,
+      meetings,
+      timeZone: config.dashboardPreferences?.operationalTimezone || DEFAULT_OPERATIONAL_TIMEZONE,
+    });
     const calDerived = buildDerivedCalendarNotifications({
       uid: identityUid,
-      items: calItems,
+      items: [...calItems, ...mtgItems],
       defaultIntervalsMinutes: calCfg.defaultReminderIntervals,
       nowMs,
     });
@@ -800,6 +861,7 @@ export const PortalDataProvider: React.FC<{ children: React.ReactNode }> = ({ ch
     teams,
     calendarEvents,
     personalReminders,
+    meetings,
     config.calendarConfig,
     config.dashboardPreferences?.operationalTimezone,
     myPermissions,
@@ -883,6 +945,10 @@ export const PortalDataProvider: React.FC<{ children: React.ReactNode }> = ({ ch
         visibleMilestones,
         calendarEvents,
         personalReminders,
+        meetings,
+        meetingResolutions,
+        meetingActionItems,
+        roomBookings,
         notifications,
         persistedNotifications,
         derivedNotifications,

@@ -7,7 +7,7 @@ export interface HandbookArticle {
     | 'Events, Competitions & Credits'
     | 'Website CMS & Media'
     | 'Maintenance & Limitations';
-  studioSection: 'overview' | 'branding' | 'calendar' | 'members' | 'sessions' | 'events' | 'workflows' | 'website' | 'system';
+  studioSection: 'overview' | 'branding' | 'calendar' | 'meetings' | 'members' | 'sessions' | 'events' | 'workflows' | 'website' | 'system';
   summary: string;
   steps: string[];
   cautions: string[];
@@ -315,6 +315,23 @@ export const ADMINISTRATOR_HANDBOOK_ARTICLES: HandbookArticle[] = [
     cautions: [
       'Conflict checks only inspect schedules visible to your role (private personal reminders and restricted leadership calendars remain confidential), and room overlap warnings are advisory rather than transactional locks.',
       'Downloaded .ics files are static point-in-time snapshots; future reschedules in SAMPRITI require re-downloading.',
+    ],
+  },
+  {
+    id: 'meetings-records',
+    title: '21. Meeting Management, Room Coordination, Attendance & Minutes',
+    category: 'Portal Operations',
+    studioSection: 'meetings',
+    summary: 'Proposing and approving meetings, reserving the Journal Society Room, verifying attendance/QR check-ins, releasing attendance credits, approving Minutes, and converting action items to tasks.',
+    steps: [
+      'Any active member can propose a meeting under Meetings (/meetings); authorized approvers (meetings.approve) review, request changes, reschedule, or schedule without self-approval.',
+      'Select the Journal Society Room (College Library, SJMCH Puri) to lock deterministic 30-minute reservation slots transactionally and record the digital Room Usage Register alongside the physical Library Register.',
+      'Organizers open attendance, optionally display a temporary opaque QR check-in token (recording Pending Verification until verified), finalize attendance, and release per-meeting attendance credits (disabled by default) through atomic ledger transactions.',
+      'Prepare structured Minutes of Meeting, submit through configured single or joint (Secretary + Super Admin) distinct-person approval workflows, track Resolutions, convert Action Items into workflow tasks, and export A4 PDFs or CSVs.',
+    ],
+    cautions: [
+      'Portal room reservation approval does not replace official college administration authorization; the digital Room Usage Register supplements the physical Library Register.',
+      'Account-based Minutes approval represents internal governance sign-off rather than legally certified cryptographic digital signatures.',
     ],
   },
 ];

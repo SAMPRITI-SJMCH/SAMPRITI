@@ -40,6 +40,7 @@ import {
   shiftDateKeyDays,
   zonedDateTimeToIso,
 } from '@/utils/calendarEngine';
+import { deriveMeetingCalendarItems } from '@/utils/meetingEngine';
 import { formatFriendlyError } from '@/utils/errorMessages';
 import type {
   CalendarEventStatus,
@@ -95,6 +96,7 @@ export const CalendarPage: React.FC = () => {
     teams,
     calendarEvents,
     personalReminders,
+    meetings,
     selectedSessionId,
     setSelectedSessionId,
     legacyBaselineSessionId,
@@ -227,51 +229,57 @@ export const CalendarPage: React.FC = () => {
     return { rangeStartMs: startMs, rangeEndMs: endMs };
   }, [anchorParts.year, anchorParts.month]);
 
-  const derivedAllItems = useMemo(
-    () =>
-      deriveUnifiedCalendarItems({
-        uid,
-        role: effectiveRole,
-        permissions: myPermissions,
-        memberBatchOrDepartment: profile?.batchOrDepartment,
-        tasks: scopedTasks,
-        submissions,
-        projects: scopedProjects,
-        milestones: visibleMilestones,
-        events: scopedEvents,
-        publications,
-        announcements: scopedAnnouncements,
-        sessions,
-        teams,
-        customEvents: calendarEvents,
-        personalReminders,
-        calendarConfig: calCfg,
-        timeZone,
-        rangeStartMs,
-        rangeEndMs,
-      }),
-    [
+  const derivedAllItems = useMemo(() => {
+    const base = deriveUnifiedCalendarItems({
       uid,
-      effectiveRole,
-      myPermissions,
-      profile?.batchOrDepartment,
-      scopedTasks,
+      role: effectiveRole,
+      permissions: myPermissions,
+      memberBatchOrDepartment: profile?.batchOrDepartment,
+      tasks: scopedTasks,
       submissions,
-      scopedProjects,
-      visibleMilestones,
-      scopedEvents,
+      projects: scopedProjects,
+      milestones: visibleMilestones,
+      events: scopedEvents,
       publications,
-      scopedAnnouncements,
+      announcements: scopedAnnouncements,
       sessions,
       teams,
-      calendarEvents,
+      customEvents: calendarEvents,
       personalReminders,
-      calCfg,
+      calendarConfig: calCfg,
       timeZone,
       rangeStartMs,
       rangeEndMs,
-    ],
-  );
+    });
+    const mtgItems = deriveMeetingCalendarItems({
+      uid,
+      role: effectiveRole,
+      meetings,
+      timeZone,
+    });
+    return [...base, ...mtgItems].sort((a, b) => a.startAt.localeCompare(b.startAt));
+  }, [
+    uid,
+    effectiveRole,
+    myPermissions,
+    profile?.batchOrDepartment,
+    scopedTasks,
+    submissions,
+    scopedProjects,
+    visibleMilestones,
+    scopedEvents,
+    publications,
+    scopedAnnouncements,
+    sessions,
+    teams,
+    calendarEvents,
+    personalReminders,
+    meetings,
+    calCfg,
+    timeZone,
+    rangeStartMs,
+    rangeEndMs,
+  ]);
 
   const visibleItems = useMemo(
     () =>

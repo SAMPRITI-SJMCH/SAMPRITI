@@ -4269,4 +4269,227 @@ describe('17. Phase 5C Multi-Team Projects, Scoped Coordinators, Dependencies, V
       }),
     );
   });
+
+  it('Phase 5D.2C: enforces meeting proposal non-self-approval, executive isolation, QR challenge expiry, verified attendance credit ledger, and immutable minutes versions', async () => {
+    const adminDb = testEnv.authenticatedContext('admin1', { email: 'admin@sampriti.org', email_verified: true }).firestore();
+    const secDb = testEnv.authenticatedContext('sec1', { email: 'sec@sampriti.org', email_verified: true }).firestore();
+    const mem1Db = testEnv.authenticatedContext('mem1', { email: 'mem1@sampriti.org', email_verified: true }).firestore();
+    const mem2Db = testEnv.authenticatedContext('mem2', { email: 'mem2@sampriti.org', email_verified: true }).firestore();
+    const propAprDb = testEnv.authenticatedContext('prop_apr', { email: 'propapr@sampriti.org', email_verified: true }).firestore();
+
+    await testEnv.withSecurityRulesDisabled(async (ctx) => {
+      const db = ctx.firestore();
+      await Promise.all([
+        setDoc(doc(db, 'members', 'admin1'), makeMember('admin1', 'super_admin', 'admin@sampriti.org')),
+        setDoc(doc(db, 'members', 'sec1'), makeMember('sec1', 'secretary', 'sec@sampriti.org')),
+        setDoc(doc(db, 'members', 'mem1'), makeMember('mem1', 'member', 'mem1@sampriti.org')),
+        setDoc(doc(db, 'members', 'mem2'), makeMember('mem2', 'member', 'mem2@sampriti.org')),
+        setDoc(doc(db, 'role_definitions', 'mtg_approver_role'), {
+          id: 'mtg_approver_role',
+          name: 'Meeting Approver',
+          status: 'active',
+          permissions: { 'meetings.propose': true, 'meetings.approve': true },
+        }),
+        setDoc(doc(db, 'members', 'prop_apr'), {
+          ...makeMember('prop_apr', 'member', 'propapr@sampriti.org'),
+          customRoleId: 'mtg_approver_role',
+        }),
+        setDoc(doc(db, 'meetings', 'mtg_exec_secret'), {
+          id: 'mtg_exec_secret',
+          referenceNumber: 'SMP/2026-27/MTG/090',
+          title: 'Executive Custody Meeting',
+          status: 'scheduled',
+          attendanceStatus: 'open',
+          visibility: 'executive_only',
+          invitedUids: ['admin1', 'sec1'],
+          organizerUid: 'admin1',
+          proposedByUid: 'admin1',
+          createdByUid: 'admin1',
+          attendanceCreditPolicy: { enabled: false, maxCredits: 10 },
+        }),
+        setDoc(doc(db, 'meetings', 'mtg_prop_1'), {
+          id: 'mtg_prop_1',
+          referenceNumber: 'SMP/2026-27/MTG/091',
+          title: 'Member Proposed Meeting',
+          status: 'proposed',
+          attendanceStatus: 'not_opened',
+          visibility: 'all_members',
+          invitedUids: ['prop_apr', 'mem1'],
+          organizerUid: 'prop_apr',
+          proposedByUid: 'prop_apr',
+          createdByUid: 'prop_apr',
+          attendanceCreditPolicy: { enabled: false, maxCredits: 10 },
+        }),
+        setDoc(doc(db, 'meetings', 'mtg_qr_open'), {
+          id: 'mtg_qr_open',
+          referenceNumber: 'SMP/2026-27/MTG/092',
+          title: 'Editorial Open Attendance',
+          status: 'scheduled',
+          attendanceStatus: 'open',
+          visibility: 'all_members',
+          invitedUids: ['mem1', 'mem2'],
+          organizerUid: 'sec1',
+          proposedByUid: 'sec1',
+          createdByUid: 'sec1',
+          attendanceCreditPolicy: { enabled: false, maxCredits: 10 },
+        }),
+        setDoc(doc(db, 'meeting_qr_challenges', 'mtg_qr_open'), {
+          id: 'mtg_qr_open',
+          meetingId: 'mtg_qr_open',
+          token: 'opaque_valid_token_999',
+          active: true,
+          expiresAtTimestamp: new Date(Date.now() + 600_000),
+          createdByUid: 'sec1',
+        }),
+        setDoc(doc(db, 'meetings', 'mtg_cred_final'), {
+          id: 'mtg_cred_final',
+          referenceNumber: 'SMP/2026-27/MTG/093',
+          title: 'Finalized Credits Meeting',
+          status: 'completed',
+          attendanceStatus: 'finalized',
+          visibility: 'all_members',
+          invitedUids: ['mem1'],
+          organizerUid: 'sec1',
+          proposedByUid: 'sec1',
+          createdByUid: 'sec1',
+          attendanceCreditPolicy: { enabled: true, maxCredits: 15, presentCredits: 10 },
+        }),
+        setDoc(doc(db, 'meeting_attendance', 'mtg_cred_final__mem1'), {
+          id: 'mtg_cred_final__mem1',
+          meetingId: 'mtg_cred_final',
+          uid: 'mem1',
+          status: 'present',
+          verificationStatus: 'verified',
+        }),
+        setDoc(doc(db, 'meeting_rsvps', 'mtg_qr_open__mem2'), {
+          id: 'mtg_qr_open__mem2',
+          meetingId: 'mtg_qr_open',
+          uid: 'mem2',
+          response: 'unable',
+          absenceReason: 'Private medical ward duty',
+        }),
+      ]);
+    });
+
+    // 1. Executive meeting isolated from ordinary members + client list queries succeed cleanly
+    await assertFails(getDoc(doc(mem1Db, 'meetings', 'mtg_exec_secret')));
+    await assertSucceeds(getDoc(doc(secDb, 'meetings', 'mtg_exec_secret')));
+    const nonDraft = [
+      'proposed', 'awaiting_approval', 'changes_requested', 'approved', 'scheduled',
+      'in_progress', 'completed', 'minutes_pending', 'minutes_under_review',
+      'finalized', 'archived', 'cancelled', 'rejected',
+    ];
+    await assertSucceeds(
+      getDocs(query(collection(mem1Db, 'meetings'), where('visibility', '==', 'all_members'), where('status', 'in', nonDraft))),
+    );
+    await assertSucceeds(
+      getDocs(query(collection(mem1Db, 'meetings'), where('invitedUids', 'array-contains', 'mem1'), where('status', 'in', nonDraft))),
+    );
+    await assertSucceeds(
+      getDocs(query(collection(mem1Db, 'meetings'), where('proposedByUid', '==', 'mem1'))),
+    );
+    await assertSucceeds(
+      getDocs(query(collection(mem1Db, 'meetings'), where('organizerUid', '==', 'mem1'))),
+    );
+
+    // 2. Proposer with meetings.approve STILL cannot self-approve own proposal; separate approver (sec1) CAN
+    await assertFails(
+      updateDoc(doc(propAprDb, 'meetings', 'mtg_prop_1'), {
+        status: 'scheduled',
+      }),
+    );
+    await assertSucceeds(
+      updateDoc(doc(secDb, 'meetings', 'mtg_prop_1'), {
+        status: 'scheduled',
+      }),
+    );
+
+    // 3. Private RSVP absence explanation isolated from peer members
+    await assertSucceeds(getDoc(doc(mem2Db, 'meeting_rsvps', 'mtg_qr_open__mem2')));
+    await assertFails(getDoc(doc(mem1Db, 'meeting_rsvps', 'mtg_qr_open__mem2')));
+
+    // 4. QR challenge hidden from regular members; valid token check-in succeeds into pending_verification ONLY (wrong token fails)
+    await assertFails(getDoc(doc(mem1Db, 'meeting_qr_challenges', 'mtg_qr_open')));
+    await assertFails(
+      setDoc(doc(mem1Db, 'meeting_attendance', 'mtg_qr_open__mem1'), {
+        id: 'mtg_qr_open__mem1',
+        meetingId: 'mtg_qr_open',
+        uid: 'mem1',
+        status: 'pending_verification',
+        method: 'qr_checkin',
+        submittedQrToken: 'wrong_token',
+        verificationStatus: 'pending_verification',
+      }),
+    );
+    await assertSucceeds(
+      setDoc(doc(mem1Db, 'meeting_attendance', 'mtg_qr_open__mem1'), {
+        id: 'mtg_qr_open__mem1',
+        meetingId: 'mtg_qr_open',
+        uid: 'mem1',
+        status: 'pending_verification',
+        method: 'qr_checkin',
+        submittedQrToken: 'opaque_valid_token_999',
+        verificationStatus: 'pending_verification',
+      }),
+    );
+
+    // 5. Verified attendance credit ledger atomic write & duplicate/self-award rejection
+    const validCredBatch = writeBatch(adminDb);
+    validCredBatch.set(doc(adminDb, 'credit_transactions', 'mtg_att_mtg_cred_final_mem1'), {
+      id: 'mtg_att_mtg_cred_final_mem1',
+      memberUid: 'mem1',
+      type: 'meeting_attendance',
+      meetingId: 'mtg_cred_final',
+      amount: 10,
+      issuedByUid: 'admin1',
+      issuedByRole: 'super_admin',
+    });
+    validCredBatch.update(doc(adminDb, 'members', 'mem1'), {
+      'stats.totalCredits': 10,
+      'stats.lastCreditTxId': 'mtg_att_mtg_cred_final_mem1',
+    });
+    await assertSucceeds(validCredBatch.commit());
+    // Duplicate credit tx rejected
+    await assertFails(
+      setDoc(doc(adminDb, 'credit_transactions', 'mtg_att_mtg_cred_final_mem1'), {
+        id: 'mtg_att_mtg_cred_final_mem1',
+        memberUid: 'mem1',
+        type: 'meeting_attendance',
+        meetingId: 'mtg_cred_final',
+        amount: 10,
+        issuedByUid: 'admin1',
+        issuedByRole: 'super_admin',
+      }),
+    );
+
+    // 6. Immutable minutes version cannot be modified or deleted after creation; 3-write finalization batch stays within Firestore 20-get budget
+    await assertSucceeds(
+      setDoc(doc(secDb, 'meeting_minutes', 'mtg_cred_final'), {
+        id: 'mtg_cred_final',
+        meetingId: 'mtg_cred_final',
+        currentVersion: 1,
+        status: 'under_review',
+      }),
+    );
+    const finalizeMinBatch = writeBatch(secDb);
+    finalizeMinBatch.update(doc(secDb, 'meeting_minutes', 'mtg_cred_final'), {
+      status: 'finalized',
+      publishedToAudience: true,
+    });
+    finalizeMinBatch.set(doc(secDb, 'meeting_minutes_versions', 'mtg_cred_final_v1'), {
+      id: 'mtg_cred_final_v1',
+      meetingId: 'mtg_cred_final',
+      versionNumber: 1,
+      status: 'finalized',
+    });
+    finalizeMinBatch.update(doc(secDb, 'meetings', 'mtg_cred_final'), {
+      minutesStatus: 'finalized',
+      status: 'finalized',
+    });
+    await assertSucceeds(finalizeMinBatch.commit());
+    await assertFails(
+      updateDoc(doc(adminDb, 'meeting_minutes_versions', 'mtg_cred_final_v1'), { status: 'draft' }),
+    );
+    await assertFails(deleteDoc(doc(adminDb, 'meeting_minutes_versions', 'mtg_cred_final_v1')));
+  });
 });

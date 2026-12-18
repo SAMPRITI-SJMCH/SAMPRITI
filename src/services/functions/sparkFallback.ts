@@ -279,7 +279,7 @@ export async function dispatchInAppNotifications(params: {
   isMandatory?: boolean;
   actorUid?: string;
   actorName?: string;
-  sourceType?: 'task' | 'submission' | 'project' | 'announcement' | 'event' | 'credit' | 'member' | 'system';
+  sourceType?: 'task' | 'submission' | 'project' | 'announcement' | 'event' | 'credit' | 'member' | 'meeting' | 'meeting_action_item' | 'system';
   sourceId?: string;
   dedupeKey?: string;
   excludeUid?: string;

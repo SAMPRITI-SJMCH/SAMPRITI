@@ -11,6 +11,15 @@ export type PermissionKey =
   | 'credits.award'
   | 'announcements.manage'
   | 'calendar.manage'
+  | 'meetings.propose'
+  | 'meetings.schedule'
+  | 'meetings.approve'
+  | 'meetings.manage'
+  | 'meetings.attendance'
+  | 'meetings.minutes.prepare'
+  | 'meetings.minutes.approve'
+  | 'meetings.rooms.manage'
+  | 'meetings.records.export'
   | 'config.edit_draft'
   | 'cms.content.edit'
   | 'cms.pages.manage'
@@ -599,6 +608,16 @@ export type NotificationType =
   | 'schedule_updated'
   | 'schedule_cancelled'
   | 'schedule_invited'
+  | 'meeting_invited'
+  | 'meeting_proposal_decision'
+  | 'meeting_rescheduled'
+  | 'meeting_cancelled'
+  | 'meeting_rsvp_reminder'
+  | 'meeting_agenda_published'
+  | 'meeting_attendance_opened'
+  | 'meeting_minutes_review'
+  | 'meeting_minutes_approved'
+  | 'meeting_action_assigned'
   | 'reminder_due'
   | 'role_changed'
   | 'governance';
@@ -619,7 +638,7 @@ export interface PortalNotification {
   isMandatory?: boolean;
   actorUid?: string;
   actorName?: string;
-  sourceType?: 'task' | 'submission' | 'project' | 'announcement' | 'event' | 'credit' | 'member' | 'system';
+  sourceType?: 'task' | 'submission' | 'project' | 'announcement' | 'event' | 'credit' | 'member' | 'meeting' | 'meeting_action_item' | 'system';
   sourceId?: string;
   derived?: boolean;
   createdAt: string;
@@ -752,6 +771,7 @@ export type PortalModuleKey =
   | 'tasks'
   | 'projects'
   | 'calendar'
+  | 'meetings'
   | 'members'
   | 'profile'
   | 'credits'
@@ -867,6 +887,7 @@ export interface PublishedPortalConfiguration {
   };
   dashboardPreferences?: DashboardConfigSettings;
   calendarConfig?: CalendarConfigSettings;
+  meetingConfig?: MeetingConfigSettings;
 }
 
 export interface DraftPortalConfiguration extends PublishedPortalConfiguration {
@@ -2473,4 +2494,440 @@ export interface CalendarConflictWarning {
   title: string;
   details: string;
   conflictingItemId?: string;
+}
+
+// =========================================================================
+// PHASE 5D.2C — MEETING MANAGEMENT, ATTENDANCE, ROOMS & RECORDS
+// =========================================================================
+
+export type MeetingStatus =
+  | 'draft'
+  | 'proposed'
+  | 'awaiting_approval'
+  | 'changes_requested'
+  | 'approved'
+  | 'scheduled'
+  | 'in_progress'
+  | 'completed'
+  | 'minutes_pending'
+  | 'minutes_under_review'
+  | 'finalized'
+  | 'archived'
+  | 'cancelled'
+  | 'rejected';
+
+export type MeetingFormat = 'physical' | 'online' | 'hybrid';
+
+export type MeetingVisibility =
+  | 'all_members'
+  | 'invited_only'
+  | 'project_and_team'
+  | 'executive_only';
+
+export type MeetingAttendanceSessionStatus = 'not_opened' | 'open' | 'closed' | 'finalized';
+
+export type MeetingMinutesStatus =
+  | 'not_started'
+  | 'draft'
+  | 'under_review'
+  | 'changes_requested'
+  | 'approved'
+  | 'finalized';
+
+export type MinutesApprovalWorkflowMode =
+  | 'single_approver'
+  | 'secretary_only'
+  | 'super_admin_only'
+  | 'joint_secretary_super_admin'
+  | 'sequential'
+  | 'committee';
+
+export type MeetingAudienceType =
+  | 'entire_society'
+  | 'selected_teams'
+  | 'project_participants'
+  | 'individual_members'
+  | 'office_bearers';
+
+export type MeetingRsvpResponse = 'attending' | 'tentative' | 'unable' | 'awaiting';
+
+export type MeetingAttendanceStatus =
+  | 'present'
+  | 'absent'
+  | 'late'
+  | 'excused'
+  | 'pending_verification'
+  | 'left_early';
+
+export type MeetingAttendanceMethod = 'manual' | 'qr_checkin' | 'organizer_verified';
+
+export type MeetingResolutionStatus =
+  | 'proposed'
+  | 'approved'
+  | 'rejected'
+  | 'deferred'
+  | 'in_progress'
+  | 'implemented'
+  | 'superseded';
+
+export interface MeetingAgendaItem {
+  id: string;
+  title: string;
+  description?: string;
+  presenterUid?: string;
+  presenterName?: string;
+  responsibleTeamId?: string;
+  responsibleTeamName?: string;
+  estimatedMinutes: number;
+  priority: TaskPriority;
+  supportingLinks: string[];
+  discussionNotes?: string;
+  decisionRequired: boolean;
+  linkedResolutionId?: string;
+  linkedResolutionRef?: string;
+  linkedProjectId?: string;
+  linkedTaskId?: string;
+  status: 'pending' | 'completed' | 'deferred';
+  suggestedByUid?: string;
+  suggestedByName?: string;
+  approvalState: 'approved' | 'suggested' | 'rejected';
+  sortOrder: number;
+}
+
+export interface MeetingAttendanceCreditPolicy {
+  enabled: boolean;
+  maxCredits: number;
+  presentCredits: number;
+  lateCredits: number;
+  excusedCredits: number;
+  minMinutesRequired?: number;
+  approverRole: 'super_admin' | 'secretary' | 'designated_approver';
+  approvedByUid?: string;
+  approvedByName?: string;
+  approvedAt?: string;
+  releasedAt?: string;
+  releasedByUid?: string;
+}
+
+export interface MeetingHistoryEntry {
+  action:
+    | 'created'
+    | 'proposed'
+    | 'changes_requested'
+    | 'approved'
+    | 'rejected'
+    | 'scheduled'
+    | 'rescheduled'
+    | 'cancelled'
+    | 'started'
+    | 'completed'
+    | 'agenda_published'
+    | 'attendance_opened'
+    | 'attendance_closed'
+    | 'attendance_finalized'
+    | 'credits_released'
+    | 'minutes_submitted'
+    | 'minutes_approved'
+    | 'finalized'
+    | 'archived';
+  actorUid: string;
+  actorName: string;
+  note?: string;
+  timestamp: string;
+}
+
+export interface MeetingRecord {
+  id: string;
+  referenceNumber: string;
+  title: string;
+  purpose: string;
+  categoryId: string;
+  categoryLabel: string;
+  status: MeetingStatus;
+  attendanceStatus: MeetingAttendanceSessionStatus;
+  minutesStatus: MeetingMinutesStatus;
+  format: MeetingFormat;
+  visibility: MeetingVisibility;
+  scheduledDateKey: string;
+  startAt: string;
+  endAt: string;
+  timezone: string;
+  roomId?: string;
+  venueName: string;
+  meetingUrl?: string;
+  chairpersonUid?: string;
+  chairpersonName?: string;
+  organizerUid: string;
+  organizerName: string;
+  proposedByUid: string;
+  proposedByName: string;
+  approvedByUid?: string;
+  approvedByName?: string;
+  approvalNote?: string;
+  rejectionReason?: string;
+  audienceType: MeetingAudienceType;
+  invitedUids: string[];
+  requiredUids: string[];
+  optionalUids: string[];
+  teamIds: string[];
+  projectId?: string;
+  projectTitle?: string;
+  sessionId?: string;
+  sessionLabel?: string;
+  recurrence?: RecurrenceRule | null;
+  calendarEventId?: string;
+  agendaPublished: boolean;
+  agendaPublishedAt?: string;
+  agendaItems: MeetingAgendaItem[];
+  minutesApprovalMode: MinutesApprovalWorkflowMode;
+  minutesCommitteeUids?: string[];
+  attendanceCreditPolicy: MeetingAttendanceCreditPolicy;
+  allowedAttendanceMethods: MeetingAttendanceMethod[];
+  supportingNotes?: string;
+  history: MeetingHistoryEntry[];
+  createdByUid: string;
+  createdAt: string;
+  updatedAt: string;
+}
+
+export interface MeetingRsvpRecord {
+  id: string;
+  meetingId: string;
+  uid: string;
+  memberName: string;
+  memberDesignation?: string;
+  required: boolean;
+  response: MeetingRsvpResponse;
+  /** Strictly private to owner + organizer/meetings.manage */
+  absenceReason?: string;
+  updatedAt: string;
+}
+
+export interface MeetingAttendanceCorrection {
+  previousStatus: MeetingAttendanceStatus;
+  newStatus: MeetingAttendanceStatus;
+  reason: string;
+  correctedByUid: string;
+  correctedByName: string;
+  correctedAt: string;
+}
+
+export interface MeetingAttendanceRecord {
+  id: string;
+  meetingId: string;
+  uid: string;
+  memberName: string;
+  memberDesignation?: string;
+  status: MeetingAttendanceStatus;
+  method: MeetingAttendanceMethod;
+  verificationStatus: 'verified' | 'pending_verification';
+  checkedInAt?: string;
+  checkedOutAt?: string;
+  verifiedByUid?: string;
+  verifiedByName?: string;
+  creditsAwarded?: number;
+  creditTransactionId?: string;
+  corrections: MeetingAttendanceCorrection[];
+  updatedAt: string;
+}
+
+export interface MeetingQrChallenge {
+  id: string;
+  meetingId: string;
+  token: string;
+  active: boolean;
+  expiresAt: string;
+  createdByUid: string;
+  createdAt: string;
+  rotatedAt?: string;
+}
+
+export interface MinutesApprovalSlot {
+  slotId: string;
+  label: string;
+  requiredRole?: 'secretary' | 'super_admin' | 'any_approver';
+  assignedUid?: string;
+  status: 'pending' | 'approved' | 'rejected' | 'revision_requested';
+  actorUid?: string;
+  actorName?: string;
+  note?: string;
+  actedAt?: string;
+}
+
+export interface MeetingMinutesRecord {
+  id: string;
+  meetingId: string;
+  currentVersion: number;
+  revisionToken: number;
+  status: MeetingMinutesStatus;
+  workflowMode: MinutesApprovalWorkflowMode;
+  approvalSlots: MinutesApprovalSlot[];
+  preparedByUid: string;
+  preparedByName: string;
+  summary: string;
+  discussionNotes: string;
+  decisionsTaken: string;
+  deferredMatters: string;
+  nextMeetingNotes?: string;
+  publishedToAudience: boolean;
+  publishedAt?: string;
+  amendmentReason?: string;
+  supersedesVersion?: number;
+  updatedAt: string;
+}
+
+export interface MeetingMinutesVersion {
+  id: string;
+  meetingId: string;
+  versionNumber: number;
+  status: 'approved' | 'finalized' | 'amended_snapshot';
+  preparedByUid: string;
+  preparedByName: string;
+  summary: string;
+  discussionNotes: string;
+  decisionsTaken: string;
+  deferredMatters: string;
+  nextMeetingNotes?: string;
+  approvalSlots: MinutesApprovalSlot[];
+  amendmentReason?: string;
+  createdAt: string;
+}
+
+export interface MeetingResolutionRecord {
+  id: string;
+  referenceNumber: string;
+  meetingId: string;
+  meetingTitle: string;
+  meetingRef: string;
+  title: string;
+  decisionText: string;
+  proposedByUid: string;
+  proposedByName: string;
+  decisionDate: string;
+  approvedAuthority: string;
+  responsibleUid?: string;
+  responsibleName?: string;
+  responsibleTeamId?: string;
+  responsibleTeamName?: string;
+  deadline?: string;
+  status: MeetingResolutionStatus;
+  supportingLinks: string[];
+  supersedesResolutionId?: string;
+  supersededByResolutionId?: string;
+  sessionId?: string;
+  visibility: MeetingVisibility;
+  createdAt: string;
+  updatedAt: string;
+}
+
+export interface MeetingActionItemRecord {
+  id: string;
+  meetingId: string;
+  meetingTitle: string;
+  meetingRef: string;
+  resolutionId?: string;
+  resolutionRef?: string;
+  title: string;
+  description?: string;
+  responsibleUid: string;
+  responsibleName: string;
+  responsibleTeamId?: string;
+  responsibleTeamName?: string;
+  projectId?: string;
+  projectTitle?: string;
+  dueDate: string;
+  priority: TaskPriority;
+  reviewerUids: string[];
+  workflowTemplateId?: string;
+  creditValue: number;
+  status: 'pending' | 'converted_to_task' | 'completed' | 'overdue' | 'blocked' | 'deferred';
+  linkedTaskId?: string;
+  sessionId?: string;
+  visibility: MeetingVisibility;
+  createdByUid: string;
+  createdAt: string;
+  updatedAt: string;
+}
+
+export interface SocietyRoomConfig {
+  id: string;
+  name: string;
+  location: string;
+  capacity: number;
+  available: boolean;
+  operatingHours: string;
+  responsibleOfficers: string[];
+  usageInstructions: string;
+  requireLibraryIntimation: boolean;
+  requireExecutivePresence: boolean;
+}
+
+export interface RoomBookingSlotRecord {
+  id: string;
+  roomId: string;
+  roomName: string;
+  dateKey: string;
+  slotKey: string;
+  startAt: string;
+  endAt: string;
+  meetingId: string;
+  meetingRef: string;
+  meetingTitle: string;
+  status: 'requested' | 'confirmed' | 'cancelled';
+  requestedByUid: string;
+  approvedByUid?: string;
+  createdAt: string;
+  updatedAt: string;
+}
+
+export interface RoomUsageRegisterRecord {
+  id: string;
+  meetingId: string;
+  meetingRef: string;
+  roomId: string;
+  roomName: string;
+  purpose: string;
+  responsibleOfficerUid: string;
+  responsibleOfficerName: string;
+  expectedParticipants: number;
+  actualAttendanceCount: number;
+  plannedEntryTime: string;
+  plannedExitTime: string;
+  actualEntryTime?: string;
+  actualExitTime?: string;
+  libraryAssistantInformed: boolean;
+  physicalRegisterCompleted: boolean;
+  keyCollected: boolean;
+  keyReturned: boolean;
+  roomConditionConfirmed: boolean;
+  executivePresenceConfirmed: boolean;
+  remarks?: string;
+  updatedByUid: string;
+  updatedAt: string;
+}
+
+export interface MeetingCategoryConfig {
+  id: string;
+  label: string;
+  enabled: boolean;
+  sortOrder: number;
+}
+
+export interface MeetingConfigSettings {
+  categories: MeetingCategoryConfig[];
+  allowMemberProposals: boolean;
+  allowProposalSelfApproval: boolean;
+  defaultMinutesApprovalMode: MinutesApprovalWorkflowMode;
+  defaultAllowedAttendanceMethods: MeetingAttendanceMethod[];
+  qrWindowMinutes: number;
+  defaultAttendanceCreditsEnabled: boolean;
+  defaultPresentCredits: number;
+  defaultLateCredits: number;
+  defaultMaxAttendanceCredits: number;
+  referenceFormat: string;
+  documentInstitutionHeader: string;
+  documentInstitutionSubheader: string;
+  rooms: SocietyRoomConfig[];
+  roomPolicyNotes: string;
+  autoArchiveCompletedDays: number;
 }

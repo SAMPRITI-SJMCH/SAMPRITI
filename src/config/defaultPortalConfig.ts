@@ -7,6 +7,7 @@ import type {
   DashboardSectionKey,
   DraftPortalConfiguration,
   InstitutionalDesignationConfig,
+  MeetingConfigSettings,
   PortalConfigSettings,
   PublishedPortalConfiguration,
 } from '@/types/domain';
@@ -163,6 +164,62 @@ export const DEFAULT_CALENDAR_CONFIG: CalendarConfigSettings = {
   academicPolicies: [],
 };
 
+export const DEFAULT_MEETING_CONFIG: MeetingConfigSettings = {
+  categories: [
+    { id: 'general_body', label: 'General Body Meeting', enabled: true, sortOrder: 1 },
+    { id: 'executive', label: 'Executive Meeting', enabled: true, sortOrder: 2 },
+    { id: 'editorial', label: 'Editorial Meeting', enabled: true, sortOrder: 3 },
+    { id: 'project', label: 'Project Meeting', enabled: true, sortOrder: 4 },
+    { id: 'research', label: 'Research Meeting', enabled: true, sortOrder: 5 },
+    { id: 'publication_planning', label: 'Publication Planning', enabled: true, sortOrder: 6 },
+    { id: 'emergency', label: 'Emergency Meeting', enabled: true, sortOrder: 7 },
+    { id: 'training', label: 'Training Session', enabled: true, sortOrder: 8 },
+    { id: 'other', label: 'Other', enabled: true, sortOrder: 9 },
+  ],
+  allowMemberProposals: true,
+  allowProposalSelfApproval: false,
+  defaultMinutesApprovalMode: 'joint_secretary_super_admin',
+  defaultAllowedAttendanceMethods: ['manual', 'qr_checkin', 'organizer_verified'],
+  qrWindowMinutes: 20,
+  defaultAttendanceCreditsEnabled: false,
+  defaultPresentCredits: 10,
+  defaultLateCredits: 5,
+  defaultMaxAttendanceCredits: 25,
+  referenceFormat: 'SMP/{cycle}/MTG/{seq}',
+  documentInstitutionHeader: 'SAMPRITI — JOURNAL SOCIETY',
+  documentInstitutionSubheader: 'SHRI JAGANNATH MEDICAL COLLEGE & HOSPITAL, PURI',
+  rooms: [
+    {
+      id: 'journal_society_room',
+      name: 'Journal Society Room',
+      location: 'College Library, Shri Jagannath Medical College & Hospital, Puri',
+      capacity: 24,
+      available: true,
+      operatingHours: '09:00 AM – 06:00 PM (Mon–Sat)',
+      responsibleOfficers: ['Secretary', 'Assistant Secretary'],
+      usageInstructions:
+        'Presence of Secretary or Assistant Secretary (or documented College Library Assistant intimation) is required. Complete the physical library register upon key collection and return.',
+      requireLibraryIntimation: true,
+      requireExecutivePresence: true,
+    },
+    {
+      id: 'library_seminar_hall',
+      name: 'Library Seminar Hall',
+      location: 'College Library Block, SJMCH Puri',
+      capacity: 60,
+      available: true,
+      operatingHours: '09:00 AM – 05:30 PM (Mon–Sat)',
+      responsibleOfficers: ['Secretary', 'Event Lead'],
+      usageInstructions: 'Subject to institutional library hall clearance.',
+      requireLibraryIntimation: true,
+      requireExecutivePresence: false,
+    },
+  ],
+  roomPolicyNotes:
+    'Portal room approval does NOT constitute official college administration authorization unless confirmed through the required institutional process. The digital Room Usage Register supplements—never replaces—the physical Library Register.',
+  autoArchiveCompletedDays: 180,
+};
+
 export const SAMPRITI_SOCIETY_ID = 'sampriti';
 
 export const DEFAULT_PUBLISHED_CONFIG: PublishedPortalConfiguration = {
@@ -248,17 +305,19 @@ export const DEFAULT_PUBLISHED_CONFIG: PublishedPortalConfiguration = {
       { moduleKey: 'tasks', label: 'Task Management', route: '/tasks', visible: true, minTier: 'member', sortOrder: 5 },
       { moduleKey: 'projects', label: 'Projects', route: '/projects', visible: true, minTier: 'member', sortOrder: 6 },
       { moduleKey: 'calendar', label: 'Calendar', route: '/calendar', visible: true, minTier: 'member', sortOrder: 7 },
-      { moduleKey: 'members', label: 'Member Directory', route: '/members', visible: true, minTier: 'member', sortOrder: 8 },
-      { moduleKey: 'profile', label: 'My Profile', route: '/members/__self__', visible: true, minTier: 'member', sortOrder: 9 },
-      { moduleKey: 'credits', label: 'Performance & Credits', route: '/credits', visible: true, minTier: 'member', sortOrder: 10 },
-      { moduleKey: 'leaderboard', label: 'Leaderboard', route: '/leaderboard', visible: true, minTier: 'member', sortOrder: 11 },
-      { moduleKey: 'announcements', label: 'Announcements', route: '/announcements', visible: true, minTier: 'member', sortOrder: 12 },
-      { moduleKey: 'notifications', label: 'Notifications', route: '/notifications', visible: true, minTier: 'member', sortOrder: 13 },
-      { moduleKey: 'admin', label: 'Admin Studio', route: '/admin', visible: true, minTier: 'secretary', sortOrder: 14 },
+      { moduleKey: 'meetings', label: 'Meetings & Records', route: '/meetings', visible: true, minTier: 'member', sortOrder: 8 },
+      { moduleKey: 'members', label: 'Member Directory', route: '/members', visible: true, minTier: 'member', sortOrder: 9 },
+      { moduleKey: 'profile', label: 'My Profile', route: '/members/__self__', visible: true, minTier: 'member', sortOrder: 10 },
+      { moduleKey: 'credits', label: 'Performance & Credits', route: '/credits', visible: true, minTier: 'member', sortOrder: 11 },
+      { moduleKey: 'leaderboard', label: 'Leaderboard', route: '/leaderboard', visible: true, minTier: 'member', sortOrder: 12 },
+      { moduleKey: 'announcements', label: 'Announcements', route: '/announcements', visible: true, minTier: 'member', sortOrder: 13 },
+      { moduleKey: 'notifications', label: 'Notifications', route: '/notifications', visible: true, minTier: 'member', sortOrder: 14 },
+      { moduleKey: 'admin', label: 'Admin Studio', route: '/admin', visible: true, minTier: 'secretary', sortOrder: 15 },
     ],
   },
   dashboardPreferences: DEFAULT_DASHBOARD_PREFERENCES,
   calendarConfig: DEFAULT_CALENDAR_CONFIG,
+  meetingConfig: DEFAULT_MEETING_CONFIG,
 };
 
 export function hydratePublishedConfig(
@@ -444,6 +503,22 @@ export function hydratePublishedConfig(
             rawItems.push(calendarNav);
           }
         }
+        if (!rawItems.some((item) => item.moduleKey === 'meetings')) {
+          const idx = rawItems.findIndex((item) => item.moduleKey === 'calendar');
+          const meetingsNav = {
+            moduleKey: 'meetings' as const,
+            label: 'Meetings & Records',
+            route: '/meetings',
+            visible: true,
+            minTier: 'member' as const,
+            sortOrder: 8,
+          };
+          if (idx >= 0) {
+            rawItems.splice(idx + 1, 0, meetingsNav);
+          } else {
+            rawItems.push(meetingsNav);
+          }
+        }
         return rawItems;
       })(),
     },
@@ -466,6 +541,26 @@ export function hydratePublishedConfig(
             ? rawCal!.categories
             : DEFAULT_CALENDAR_CONFIG.categories,
         academicPolicies: Array.isArray(rawCal?.academicPolicies) ? rawCal!.academicPolicies : [],
+      };
+    })(),
+    meetingConfig: (() => {
+      const rawMtg = rawPublished.meetingConfig;
+      return {
+        ...DEFAULT_MEETING_CONFIG,
+        ...(rawMtg || {}),
+        categories:
+          Array.isArray(rawMtg?.categories) && rawMtg!.categories.length > 0
+            ? rawMtg!.categories
+            : DEFAULT_MEETING_CONFIG.categories,
+        rooms:
+          Array.isArray(rawMtg?.rooms) && rawMtg!.rooms.length > 0
+            ? rawMtg!.rooms
+            : DEFAULT_MEETING_CONFIG.rooms,
+        defaultAllowedAttendanceMethods:
+          Array.isArray(rawMtg?.defaultAllowedAttendanceMethods) &&
+          rawMtg!.defaultAllowedAttendanceMethods.length > 0
+            ? rawMtg!.defaultAllowedAttendanceMethods
+            : DEFAULT_MEETING_CONFIG.defaultAllowedAttendanceMethods,
       };
     })(),
     dashboardPreferences: (() => {

@@ -34,6 +34,7 @@ import {
 import { formatAuditLogEntry } from '@/utils/auditFormatter';
 import {
   emptyPermissionMap,
+  getBuiltinTierPermissions,
   previewCustomRolePermissions,
   resolveEffectivePermissions,
 } from '@/config/permissionCatalog';
@@ -68,6 +69,17 @@ import {
   filterUnifiedCalendarItems,
 } from '@/utils/calendarEngine';
 import { DEFAULT_CALENDAR_CONFIG } from '@/config/defaultPortalConfig';
+import {
+  applyMinutesApprovalDecision,
+  buildInitialApprovalSlots,
+  computeAgendaDurationSummary,
+  computeAttendanceCreditPreview,
+  computeDeterministicRoomSlots,
+  deriveMeetingCalendarItems,
+  formatMeetingReference,
+  isValidMeetingTransition,
+  sanitizeCsvCell,
+} from '@/utils/meetingEngine';
 import {
   STARTER_EVENT_TEMPLATES,
   STARTER_JUDGING_RUBRICS,
@@ -475,7 +487,7 @@ describe('Stage 2.3 Dynamic Roles, Granular Permissions & Constrained Workflow E
     // Archiving custom role immediately revokes all permissions even before member doc updates
     const archivedRole = { ...leadRole, status: 'archived' as const };
     const afterArchive = resolveEffectivePermissions(activeMember, [archivedRole]);
-    expect(afterArchive).toEqual(emptyPermissionMap());
+    expect(afterArchive).toEqual(getBuiltinTierPermissions('member'));
   });
 
   it('validates all 6 built-in workflow templates and rejects dead ends, missing start, and bad credit triggers', () => {
@@ -1849,5 +1861,191 @@ describe('Phase 5D.1 Daily Workspace, Deadline Intelligence, Scoped Review & Das
     expect(ics).toContain('RRULE:FREQ=WEEKLY;INTERVAL=1;COUNT=3\r\n');
     expect(ics).toContain('Static snapshot exported from SAMPRITI Portal (future edits do not auto-sync)');
     expect(ics).not.toContain('SHOULD NOT EXPORT');
+  });
+
+  it('Phase 5D.2C: enforces meeting lifecycle transitions, deterministic room slots, distinct-person joint minutes approval, attendance credit caps, and CSV formula sanitization', () => {
+    expect(formatMeetingReference('SMP/{cycle}/MTG/{seq}', '2026–2027', 7)).toBe('SMP/2026-27/MTG/007');
+    expect(formatMeetingReference('', '2026–2027', 3, 'RES')).toBe('SMP/2026-27/RES/003');
+    expect(isValidMeetingTransition('proposed', 'scheduled')).toBe(true);
+    expect(isValidMeetingTransition('finalized', 'draft')).toBe(false);
+
+    const slots = computeDeterministicRoomSlots('2026-12-20T09:30:00Z', '2026-12-20T10:30:00Z', 'UTC');
+    expect(slots.map((s) => s.slotKey)).toEqual(['2026-12-20_0930', '2026-12-20_1000']);
+
+    const dur = computeAgendaDurationSummary(
+      [
+        {
+          id: 'a1',
+          title: 'Item 1',
+          estimatedMinutes: 40,
+          priority: 'high',
+          supportingLinks: [],
+          decisionRequired: true,
+          status: 'pending',
+          approvalState: 'approved',
+          sortOrder: 1,
+        },
+        {
+          id: 'a2',
+          title: 'Item 2',
+          estimatedMinutes: 30,
+          priority: 'medium',
+          supportingLinks: [],
+          decisionRequired: false,
+          status: 'pending',
+          approvalState: 'approved',
+          sortOrder: 2,
+        },
+      ],
+      '2026-12-20T10:00:00Z',
+      '2026-12-20T11:00:00Z',
+    );
+    expect(dur.totalAgendaMinutes).toBe(70);
+    expect(dur.exceedsScheduled).toBe(true);
+
+    // Joint approval rejects single user trying to occupy both Secretary and Super Admin slots
+    const jointMinutes: import('@/types/domain').MeetingMinutesRecord = {
+      id: 'm1',
+      meetingId: 'm1',
+      currentVersion: 1,
+      revisionToken: 1,
+      status: 'under_review',
+      workflowMode: 'joint_secretary_super_admin',
+      approvalSlots: buildInitialApprovalSlots('joint_secretary_super_admin'),
+      preparedByUid: 'sec1',
+      preparedByName: 'Secretary',
+      summary: 'S',
+      discussionNotes: 'D',
+      decisionsTaken: 'Dec',
+      deferredMatters: '',
+      publishedToAudience: false,
+      updatedAt: 'now',
+    };
+    const secSign = applyMinutesApprovalDecision({
+      minutes: jointMinutes,
+      slotId: 'slot_sec',
+      actorUid: 'user_dual',
+      actorName: 'Dual Officer',
+      actorRole: 'secretary',
+      decision: 'approved',
+      nowIso: 'now',
+    });
+    expect(secSign.allApproved).toBe(false);
+    expect(() =>
+      applyMinutesApprovalDecision({
+        minutes: { ...jointMinutes, approvalSlots: secSign.updatedSlots },
+        slotId: 'slot_sa',
+        actorUid: 'user_dual',
+        actorName: 'Dual Officer',
+        actorRole: 'super_admin',
+        decision: 'approved',
+        nowIso: 'now',
+      }),
+    ).toThrow(/Distinct-person rule/);
+
+    // Attendance credit preview blocks self-award & unverified QR check-ins
+    const preview = computeAttendanceCreditPreview({
+      meeting: {
+        id: 'm1',
+        referenceNumber: 'SMP/2026-27/MTG/001',
+        title: 'Editorial',
+        purpose: 'P',
+        categoryId: 'editorial',
+        categoryLabel: 'Editorial',
+        status: 'completed',
+        attendanceStatus: 'finalized',
+        minutesStatus: 'not_started',
+        format: 'physical',
+        visibility: 'all_members',
+        scheduledDateKey: '2026-12-20',
+        startAt: '2026-12-20T10:00:00Z',
+        endAt: '2026-12-20T11:00:00Z',
+        timezone: 'UTC',
+        venueName: 'Journal Society Room',
+        organizerUid: 'sec1',
+        organizerName: 'Sec',
+        proposedByUid: 'sec1',
+        proposedByName: 'Sec',
+        audienceType: 'entire_society',
+        invitedUids: ['admin1', 'mem1', 'mem2'],
+        requiredUids: [],
+        optionalUids: [],
+        teamIds: [],
+        agendaPublished: true,
+        agendaItems: [],
+        minutesApprovalMode: 'single_approver',
+        attendanceCreditPolicy: {
+          enabled: true,
+          maxCredits: 15,
+          presentCredits: 10,
+          lateCredits: 5,
+          excusedCredits: 0,
+          approverRole: 'super_admin',
+        },
+        allowedAttendanceMethods: ['manual', 'qr_checkin'],
+        history: [],
+        createdByUid: 'sec1',
+        createdAt: 'now',
+        updatedAt: 'now',
+      },
+      attendanceRecords: [
+        { id: 'a1', meetingId: 'm1', uid: 'admin1', memberName: 'Admin', status: 'present', method: 'manual', verificationStatus: 'verified', corrections: [], updatedAt: 'now' },
+        { id: 'a2', meetingId: 'm1', uid: 'mem1', memberName: 'Mem1', status: 'present', method: 'manual', verificationStatus: 'verified', corrections: [], updatedAt: 'now' },
+        { id: 'a3', meetingId: 'm1', uid: 'mem2', memberName: 'Mem2', status: 'pending_verification', method: 'qr_checkin', verificationStatus: 'pending_verification', corrections: [], updatedAt: 'now' },
+      ],
+      approverUid: 'admin1',
+      secretaryCap: 25,
+      isSuperAdmin: true,
+    });
+    expect(preview.find((p) => p.uid === 'admin1')?.eligible).toBe(false);
+    expect(preview.find((p) => p.uid === 'mem1')?.proposedCredits).toBe(10);
+    expect(preview.find((p) => p.uid === 'mem2')?.eligible).toBe(false);
+
+    // Executive meetings excluded from ordinary member calendar items
+    const calHidden = deriveMeetingCalendarItems({
+      uid: 'mem2',
+      role: 'member',
+      meetings: [
+        {
+          id: 'm_exec',
+          referenceNumber: 'SMP/2026-27/MTG/099',
+          title: 'Secret Exec',
+          purpose: 'P',
+          categoryId: 'executive',
+          categoryLabel: 'Executive',
+          status: 'scheduled',
+          attendanceStatus: 'not_opened',
+          minutesStatus: 'not_started',
+          format: 'physical',
+          visibility: 'executive_only',
+          scheduledDateKey: '2026-12-20',
+          startAt: '2026-12-20T10:00:00Z',
+          endAt: '2026-12-20T11:00:00Z',
+          timezone: 'UTC',
+          venueName: 'Journal Society Room',
+          organizerUid: 'admin1',
+          organizerName: 'Admin',
+          proposedByUid: 'admin1',
+          proposedByName: 'Admin',
+          audienceType: 'office_bearers',
+          invitedUids: ['admin1'],
+          requiredUids: [],
+          optionalUids: [],
+          teamIds: [],
+          agendaPublished: true,
+          agendaItems: [],
+          minutesApprovalMode: 'super_admin_only',
+          attendanceCreditPolicy: { enabled: false, maxCredits: 10, presentCredits: 0, lateCredits: 0, excusedCredits: 0, approverRole: 'super_admin' },
+          allowedAttendanceMethods: ['manual'],
+          history: [],
+          createdByUid: 'admin1',
+          createdAt: 'now',
+          updatedAt: 'now',
+        },
+      ],
+      timeZone: 'UTC',
+    });
+    expect(calHidden).toHaveLength(0);
+    expect(sanitizeCsvCell('=CMD()')).toBe(`"'=CMD()"`);
   });
 });

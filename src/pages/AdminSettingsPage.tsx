@@ -40,6 +40,7 @@ import { EventCompetitionStudioTab } from '@/components/admin/EventCompetitionSt
 import { FormBuilderTab } from '@/components/admin/FormBuilderTab';
 import { JudgingResultsStudioTab } from '@/components/admin/JudgingResultsStudioTab';
 import { CalendarConfigTab } from '@/components/admin/CalendarConfigTab';
+import { MeetingsConfigTab } from '@/components/admin/MeetingsConfigTab';
 import { WebsiteStudioWorkspace } from '@/components/admin/website/WebsiteStudioWorkspace';
 import { SystemContinuityWorkspace } from '@/components/admin/continuity/SystemContinuityWorkspace';
 import { ConfirmActionModal } from '@/components/admin/ConfirmActionModal';
@@ -50,6 +51,7 @@ type StudioSection =
   | 'overview'
   | 'branding'
   | 'calendar'
+  | 'meetings'
   | 'members'
   | 'sessions'
   | 'events'
@@ -85,6 +87,13 @@ const STUDIO_NAV_ITEMS: Array<{
     route: '/admin/calendar',
     icon: <CalendarClock className="h-4 w-4" />,
     subtitle: 'Views, rooms & academic windows',
+  },
+  {
+    id: 'meetings',
+    label: 'Meetings & Rooms',
+    route: '/admin/meetings',
+    icon: <Users className="h-4 w-4" />,
+    subtitle: 'Proposals, minutes & room policy',
   },
   {
     id: 'members',
@@ -188,6 +197,7 @@ export const AdminSettingsPage: React.FC = () => {
     const seg = location.pathname.replace(/^\/admin\/?/, '').split('/')[0];
     if (seg === 'branding') return 'branding';
     if (seg === 'calendar') return 'calendar';
+    if (seg === 'meetings') return 'meetings';
     if (seg === 'members' || seg === 'roles') return 'members';
     if (seg === 'sessions') return 'sessions';
     if (seg === 'events-config' || seg === 'taxonomy') return 'events';
@@ -221,6 +231,7 @@ export const AdminSettingsPage: React.FC = () => {
     events: 'events-competitions',
     workflows: 'tasks-workflows',
     calendar: 'calendar-scheduling',
+    meetings: 'meetings-records',
     website: 'website-pages',
     system: 'backup-recovery',
   };
@@ -384,6 +395,7 @@ export const AdminSettingsPage: React.FC = () => {
   const showPublishingToolbar =
     currentSection === 'branding' ||
     currentSection === 'calendar' ||
+    currentSection === 'meetings' ||
     (currentSection === 'members' && membersSubTab === 'designations') ||
     (currentSection === 'events' && eventsSubTab === 'taxonomy') ||
     (currentSection === 'workflows' && workflowSubTab === 'policy');
@@ -782,6 +794,11 @@ export const AdminSettingsPage: React.FC = () => {
           {/* CALENDAR & SCHEDULING */}
           {currentSection === 'calendar' && (
             <CalendarConfigTab draft={localDraft} onChangeDraft={updateLocalDraft} />
+          )}
+
+          {/* MEETINGS & ROOMS */}
+          {currentSection === 'meetings' && (
+            <MeetingsConfigTab draft={localDraft} onChangeDraft={updateLocalDraft} />
           )}
 
           {/* MEMBERS & GOVERNANCE */}

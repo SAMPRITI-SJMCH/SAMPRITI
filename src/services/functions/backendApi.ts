@@ -7,6 +7,7 @@ import { stage25Api } from '@/services/functions/stage25Api';
 import { stage26Api } from '@/services/functions/stage26Api';
 import { stage5cProjectsApi } from '@/services/functions/stage5cProjectsApi';
 import { stage5d2bCalendarApi } from '@/services/functions/stage5d2bCalendarApi';
+import * as stage5d2cMeetingApi from '@/services/functions/stage5d2cMeetingApi';
 import type {
   AttachmentRef,
   CreditPolicySettings,
@@ -372,6 +373,7 @@ const cloudFunctionsApi = {
   ...stage26Api,
   ...stage5cProjectsApi,
   ...stage5d2bCalendarApi,
+  ...stage5d2cMeetingApi,
 };
 
 const combinedSparkApi = {
@@ -381,6 +383,7 @@ const combinedSparkApi = {
   ...stage26Api,
   ...stage5cProjectsApi,
   ...stage5d2bCalendarApi,
+  ...stage5d2cMeetingApi,
 };
 
 export const backendApi = USE_CLOUD_FUNCTIONS ? cloudFunctionsApi : combinedSparkApi;

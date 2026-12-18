@@ -172,7 +172,7 @@ service cloud.firestore {
       return route is string
         && (
           route == '/'
-          || route.matches('^/(my-work|reviews|events|tasks|projects|members|profile|credits|leaderboard|announcements|notifications|calendar|admin|website-preview)(/[a-zA-Z0-9_-]+)*(\\?[a-zA-Z0-9_=&.-]+)?$')
+          || route.matches('^/(my-work|reviews|events|tasks|projects|members|profile|credits|leaderboard|announcements|notifications|calendar|meetings|admin|website-preview)(/[a-zA-Z0-9_-]+)*(\\?[a-zA-Z0-9_=&.-]+)?$')
         );
     }
 
@@ -181,6 +181,7 @@ service cloud.firestore {
         && (nType != 'credit_adjusted' || memberHasAnyPerm2(mData, 'credits.award', 'submissions.review'))
         && (!(nType in ['announcement', 'announcement_required']) || memberHasPerm(mData, 'announcements.manage'))
         && (!(nType in ['calendar_reminder', 'schedule_updated', 'schedule_cancelled', 'schedule_invited']) || memberHasAnyPerm2(mData, 'calendar.manage', 'projects.manage'))
+        && (!(nType in ['meeting_invited', 'meeting_proposal_decision', 'meeting_rescheduled', 'meeting_cancelled', 'meeting_rsvp_reminder', 'meeting_agenda_published', 'meeting_attendance_opened', 'meeting_minutes_review', 'meeting_minutes_approved', 'meeting_action_assigned']) || memberHasAnyPerm2(mData, 'meetings.manage', 'meetings.schedule') || memberHasAnyPerm2(mData, 'meetings.approve', 'meetings.attendance') || memberHasAnyPerm2(mData, 'meetings.minutes.prepare', 'meetings.minutes.approve'))
         && (nType != 'role_changed' || memberHasAnyPerm2(mData, 'member_directory.manage', 'membership.approve'));
     }
 
@@ -827,6 +828,32 @@ service cloud.firestore {
             || get(/databases/$(database)/documents/events/$(txData.eventId)).data.publicationStatus != 'archived');
     }
 
+    function meetingExists(meetingId) {
+      return meetingId is string && exists(/databases/$(database)/documents/meetings/$(meetingId));
+    }
+
+    function meetingData(meetingId) {
+      return get(/databases/$(database)/documents/meetings/$(meetingId)).data;
+    }
+
+    function meetingAttendanceCreditConsistent(txId, txData) {
+      return ('meetingId' in txData)
+        && txData.meetingId is string
+        && txData.memberUid != request.auth.uid
+        && txId == ('mtg_att_' + txData.meetingId + '_' + txData.memberUid)
+        && meetingExists(txData.meetingId)
+        && meetingData(txData.meetingId).attendanceStatus == 'finalized'
+        && meetingData(txData.meetingId).status != 'archived'
+        && (!('sessionId' in meetingData(txData.meetingId)) || sessionNotArchived(meetingData(txData.meetingId).sessionId))
+        && ('attendanceCreditPolicy' in meetingData(txData.meetingId))
+        && meetingData(txData.meetingId).attendanceCreditPolicy.enabled == true
+        && txData.amount > 0
+        && txData.amount <= meetingData(txData.meetingId).attendanceCreditPolicy.maxCredits
+        && exists(/databases/$(database)/documents/meeting_attendance/$(txData.meetingId + '__' + txData.memberUid))
+        && get(/databases/$(database)/documents/meeting_attendance/$(txData.meetingId + '__' + txData.memberUid)).data.verificationStatus == 'verified'
+        && get(/databases/$(database)/documents/meeting_attendance/$(txData.meetingId + '__' + txData.memberUid)).data.status in ['present', 'late', 'excused'];
+    }
+
     function canCreateCreditTx(callerData, txId, txData) {
       return callerData.status == 'active'
         && txData.issuedByUid == request.auth.uid
@@ -851,6 +878,10 @@ service cloud.firestore {
               txData.type != 'competition_award'
               || competitionAwardConsistent(txData)
             )
+            && (
+              txData.type != 'meeting_attendance'
+              || meetingAttendanceCreditConsistent(txId, txData)
+            )
           ) || (
             txData.amount > 0
             && txData.amount <= secretaryCreditCap()
@@ -862,6 +893,10 @@ service cloud.firestore {
                   || (
                     txData.type == 'competition_award'
                     && competitionAwardConsistent(txData)
+                  )
+                  || (
+                    txData.type == 'meeting_attendance'
+                    && meetingAttendanceCreditConsistent(txId, txData)
                   )
                 )
               ) || (
@@ -2705,6 +2740,402 @@ service cloud.firestore {
         && request.resource.data.priority in ['low', 'medium', 'high', 'urgent']
         && request.resource.data.completed is bool;
       allow delete: if isActiveMember() && resource.data.ownerUid == request.auth.uid;
+    }
+
+    // =========================================================
+    // PHASE 5D.2C — MEETING MANAGEMENT, ROOMS, ATTENDANCE & RECORDS
+    // =========================================================
+
+    function canReadMeetingData(mData) {
+      return hasAnyPerm2('meetings.manage', 'meetings.approve')
+        || (
+          isActiveMember()
+          && (
+            (('createdByUid' in mData) && mData.createdByUid == request.auth.uid)
+            || (('proposedByUid' in mData) && mData.proposedByUid == request.auth.uid)
+            || (('organizerUid' in mData) && mData.organizerUid == request.auth.uid)
+            || (
+              ('status' in mData)
+              && mData.status in ['proposed', 'awaiting_approval', 'changes_requested', 'approved', 'scheduled', 'in_progress', 'completed', 'minutes_pending', 'minutes_under_review', 'finalized', 'archived', 'cancelled', 'rejected']
+              && (
+                (('invitedUids' in mData) && (request.auth.uid in mData.invitedUids))
+                || (('visibility' in mData) && mData.visibility == 'all_members')
+                || (
+                  ('visibility' in mData)
+                  && mData.visibility == 'executive_only'
+                  && memberDocData(request.auth.uid).role in ['super_admin', 'secretary']
+                )
+                || (
+                  ('visibility' in mData)
+                  && mData.visibility == 'project_and_team'
+                  && ('projectId' in mData)
+                  && mData.projectId is string
+                  && projectExists(mData.projectId)
+                  && isProjectParticipantData(projectData(mData.projectId))
+                )
+              )
+            )
+          )
+        );
+    }
+
+    match /meeting_counters/{counterId} {
+      allow read: if isActiveMember();
+      allow create: if isActiveMember()
+        && request.resource.data.nextSeq == 1;
+      allow update: if isActiveMember()
+        && request.resource.data.nextSeq == resource.data.nextSeq + 1;
+      allow delete: if false;
+    }
+
+    function canUpdateMeeting(callerData, meetingId, oldM, newM) {
+      return callerData.status == 'active'
+        && newM.id == meetingId
+        && newM.createdByUid == oldM.createdByUid
+        && newM.proposedByUid == oldM.proposedByUid
+        && newM.referenceNumber == oldM.referenceNumber
+        && oldM.status != 'archived'
+        && (!('sessionId' in oldM) || sessionNotArchived(oldM.sessionId))
+        && validOptionalMeetingUrl(newM)
+        && (
+          // Proposal approval / rejection / change request: requires meetings.approve or meetings.manage & NO self-approval
+          (
+            oldM.status in ['proposed', 'awaiting_approval', 'changes_requested']
+            && newM.status in ['approved', 'scheduled', 'changes_requested', 'rejected', 'cancelled']
+            && memberHasAnyPerm2(callerData, 'meetings.approve', 'meetings.manage')
+            && (
+              !(newM.status in ['approved', 'scheduled'])
+              || oldM.proposedByUid != request.auth.uid
+              || callerData.role == 'super_admin'
+            )
+          )
+          // Proposer updating own pending/changes_requested proposal without approving it
+          || (
+            oldM.proposedByUid == request.auth.uid
+            && oldM.status in ['draft', 'proposed', 'awaiting_approval', 'changes_requested']
+            && newM.status in ['proposed', 'awaiting_approval', 'cancelled']
+            && newM.attendanceCreditPolicy.enabled == oldM.attendanceCreditPolicy.enabled
+          )
+          // Finalized & pre-approval record protection: proposals must go through Branch 1/2
+          || (
+            !(oldM.status in ['proposed', 'awaiting_approval', 'changes_requested', 'rejected', 'finalized'])
+            && (
+              memberHasAnyPerm2(callerData, 'meetings.manage', 'meetings.schedule')
+              || oldM.organizerUid == request.auth.uid
+              || (
+                memberHasPerm(callerData, 'meetings.attendance')
+                && newM.diff(oldM).affectedKeys().hasOnly(['attendanceStatus', 'attendanceCreditPolicy', 'history', 'updatedAt'])
+              )
+              || (
+                memberHasAnyPerm2(callerData, 'meetings.minutes.prepare', 'meetings.minutes.approve')
+                && newM.diff(oldM).affectedKeys().hasOnly(['minutesStatus', 'status', 'history', 'updatedAt'])
+                && newM.status in ['completed', 'minutes_pending', 'minutes_under_review', 'finalized']
+              )
+            )
+          )
+          || (
+            oldM.status == 'finalized'
+            && callerData.role == 'super_admin'
+            && newM.status in ['finalized', 'archived']
+          )
+        );
+    }
+
+    match /meetings/{meetingId} {
+      allow read: if canReadMeetingData(resource.data);
+
+      allow create: if isActiveMember()
+        && request.resource.data.id == meetingId
+        && request.resource.data.createdByUid == request.auth.uid
+        && request.resource.data.proposedByUid == request.auth.uid
+        && validOptionalMeetingUrl(request.resource.data)
+        && (!('sessionId' in request.resource.data) || sessionNotArchived(request.resource.data.sessionId))
+        && (
+          (
+            hasAnyPerm2('meetings.schedule', 'meetings.manage')
+            && request.resource.data.status in ['draft', 'approved', 'scheduled', 'proposed', 'awaiting_approval']
+          )
+          || (
+            request.resource.data.status in ['proposed', 'awaiting_approval']
+            && request.resource.data.attendanceCreditPolicy.enabled == false
+            && request.resource.data.visibility != 'executive_only'
+          )
+        );
+
+      allow update: if isSignedIn()
+        && memberDocExists(request.auth.uid)
+        && canUpdateMeeting(memberDocData(request.auth.uid), meetingId, resource.data, request.resource.data);
+
+      allow delete: if isSuperAdmin()
+        && resource.data.status in ['draft', 'proposed', 'rejected']
+        && (!('sessionId' in resource.data) || sessionNotArchived(resource.data.sessionId));
+    }
+
+    match /meeting_rsvps/{rsvpId} {
+      allow read: if isActiveMember()
+        && (
+          (('uid' in resource.data) && resource.data.uid == request.auth.uid)
+          || hasAnyPerm2('meetings.manage', 'meetings.schedule')
+          || (
+            ('meetingId' in resource.data)
+            && meetingExists(resource.data.meetingId)
+            && meetingData(resource.data.meetingId).organizerUid == request.auth.uid
+          )
+        );
+
+      allow create, update: if isActiveMember()
+        && request.resource.data.id == rsvpId
+        && request.resource.data.uid == request.auth.uid
+        && rsvpId == (request.resource.data.meetingId + '__' + request.auth.uid)
+        && request.resource.data.response in ['attending', 'tentative', 'unable', 'awaiting']
+        && meetingExists(request.resource.data.meetingId)
+        && meetingData(request.resource.data.meetingId).status != 'archived'
+        && meetingData(request.resource.data.meetingId).status != 'finalized'
+        && canReadMeetingData(meetingData(request.resource.data.meetingId));
+
+      allow delete: if isSuperAdmin();
+    }
+
+    match /meeting_qr_challenges/{meetingId} {
+      allow read, create, update: if hasAnyPerm2('meetings.attendance', 'meetings.manage')
+        || (isActiveMember() && meetingExists(meetingId) && meetingData(meetingId).organizerUid == request.auth.uid);
+      allow delete: if isSuperAdmin();
+    }
+
+    match /meeting_attendance/{attId} {
+      allow read: if isActiveMember()
+        && (
+          (('uid' in resource.data) && resource.data.uid == request.auth.uid)
+          || hasAnyPerm2('meetings.attendance', 'meetings.manage')
+          || (
+            ('meetingId' in resource.data)
+            && meetingExists(resource.data.meetingId)
+            && meetingData(resource.data.meetingId).organizerUid == request.auth.uid
+          )
+        );
+
+      allow create, update: if isActiveMember()
+        && request.resource.data.id == attId
+        && attId == (request.resource.data.meetingId + '__' + request.resource.data.uid)
+        && meetingExists(request.resource.data.meetingId)
+        && meetingData(request.resource.data.meetingId).status != 'archived'
+        && (
+          // Authorized organizer / attendance officer
+          (
+            (
+              hasAnyPerm2('meetings.attendance', 'meetings.manage')
+              || meetingData(request.resource.data.meetingId).organizerUid == request.auth.uid
+            )
+            && request.resource.data.status in ['present', 'absent', 'late', 'excused', 'pending_verification', 'left_early']
+            && request.resource.data.verificationStatus in ['verified', 'pending_verification']
+            && (
+              meetingData(request.resource.data.meetingId).attendanceStatus != 'finalized'
+              || (
+                request.resource.data.corrections is list
+                && request.resource.data.corrections.size() > 0
+              )
+              || (
+                resource != null
+                && (hasPermission('credits.award') || isSuperAdmin())
+                && request.resource.data.diff(resource.data).affectedKeys().hasOnly(['creditsAwarded', 'creditTransactionId', 'updatedAt'])
+              )
+            )
+          )
+          // Member self check-in (QR challenge verified server-side via get() + request.time, OR organizer-verified pending)
+          || (
+            request.resource.data.uid == request.auth.uid
+            && meetingData(request.resource.data.meetingId).attendanceStatus == 'open'
+            && request.resource.data.status == 'pending_verification'
+            && request.resource.data.verificationStatus == 'pending_verification'
+            && (!('creditsAwarded' in request.resource.data) || request.resource.data.creditsAwarded == 0)
+            && (
+              (
+                request.resource.data.method == 'organizer_verified'
+                && canReadMeetingData(meetingData(request.resource.data.meetingId))
+              )
+              || (
+                request.resource.data.method == 'qr_checkin'
+                && ('submittedQrToken' in request.resource.data)
+                && exists(/databases/$(database)/documents/meeting_qr_challenges/$(request.resource.data.meetingId))
+                && get(/databases/$(database)/documents/meeting_qr_challenges/$(request.resource.data.meetingId)).data.active == true
+                && get(/databases/$(database)/documents/meeting_qr_challenges/$(request.resource.data.meetingId)).data.token == request.resource.data.submittedQrToken
+                && get(/databases/$(database)/documents/meeting_qr_challenges/$(request.resource.data.meetingId)).data.expiresAtTimestamp > request.time
+              )
+            )
+          )
+        );
+
+      allow delete: if isSuperAdmin() && meetingData(resource.data.meetingId).status != 'archived';
+    }
+
+    function canCreateMeetingMinutes(callerData, meetingId, newMin) {
+      let mData = meetingData(meetingId);
+      return callerData.status == 'active'
+        && newMin.id == meetingId
+        && newMin.meetingId == meetingId
+        && meetingExists(meetingId)
+        && mData.status != 'archived'
+        && (
+          (
+            (memberHasAnyPerm2(callerData, 'meetings.minutes.prepare', 'meetings.manage') || mData.organizerUid == request.auth.uid)
+            && newMin.status in ['draft', 'under_review']
+          )
+          || memberHasAnyPerm2(callerData, 'meetings.minutes.approve', 'meetings.manage')
+        );
+    }
+
+    function canUpdateMeetingMinutes(callerData, meetingId, oldMin, newMin) {
+      let mData = meetingData(meetingId);
+      return callerData.status == 'active'
+        && newMin.id == meetingId
+        && newMin.meetingId == meetingId
+        && meetingExists(meetingId)
+        && mData.status != 'archived'
+        && (
+          (
+            (memberHasAnyPerm2(callerData, 'meetings.minutes.prepare', 'meetings.manage') || mData.organizerUid == request.auth.uid)
+            && oldMin.status != 'finalized'
+            && newMin.status in ['draft', 'under_review']
+          )
+          || (
+            memberHasAnyPerm2(callerData, 'meetings.minutes.approve', 'meetings.manage')
+            && (
+              oldMin.status != 'finalized'
+              || (
+                newMin.currentVersion == oldMin.currentVersion + 1
+                && ('amendmentReason' in newMin)
+                && newMin.amendmentReason is string
+                && newMin.amendmentReason.size() >= 5
+              )
+            )
+          )
+        );
+    }
+
+    match /meeting_minutes/{meetingId} {
+      allow read: if meetingExists(meetingId) && canReadMeetingData(meetingData(meetingId));
+
+      allow create: if isSignedIn()
+        && memberDocExists(request.auth.uid)
+        && canCreateMeetingMinutes(memberDocData(request.auth.uid), meetingId, request.resource.data);
+
+      allow update: if isSignedIn()
+        && memberDocExists(request.auth.uid)
+        && canUpdateMeetingMinutes(memberDocData(request.auth.uid), meetingId, resource.data, request.resource.data);
+
+      allow delete: if false;
+    }
+
+    match /meeting_minutes_versions/{verId} {
+      allow read: if ('meetingId' in resource.data) && meetingExists(resource.data.meetingId) && canReadMeetingData(meetingData(resource.data.meetingId));
+      allow create: if hasAnyPerm2('meetings.minutes.approve', 'meetings.manage')
+        && request.resource.data.id == verId
+        && ('meetingId' in request.resource.data)
+        && meetingExists(request.resource.data.meetingId);
+      allow update, delete: if false;
+    }
+
+    match /meeting_resolutions/{resId} {
+      allow read: if hasAnyPerm2('meetings.manage', 'meetings.approve')
+        || (
+          isActiveMember()
+          && (
+            !('visibility' in resource.data)
+            || resource.data.visibility != 'executive_only'
+            || memberDocData(request.auth.uid).role in ['super_admin', 'secretary']
+            || (
+              ('meetingId' in resource.data)
+              && meetingExists(resource.data.meetingId)
+              && canReadMeetingData(meetingData(resource.data.meetingId))
+            )
+          )
+        );
+
+      allow create, update: if isActiveMember()
+        && request.resource.data.id == resId
+        && meetingExists(request.resource.data.meetingId)
+        && meetingData(request.resource.data.meetingId).status != 'archived'
+        && (
+          hasAnyPerm2('meetings.manage', 'meetings.minutes.prepare')
+          || hasPermission('meetings.minutes.approve')
+          || meetingData(request.resource.data.meetingId).organizerUid == request.auth.uid
+        );
+
+      allow delete: if isSuperAdmin() && meetingData(resource.data.meetingId).status != 'archived';
+    }
+
+    match /meeting_action_items/{actionId} {
+      allow read: if hasAnyPerm2('meetings.manage', 'tasks.view_all')
+        || (
+          isActiveMember()
+          && (
+            (('responsibleUid' in resource.data) && resource.data.responsibleUid == request.auth.uid)
+            || (
+              ('meetingId' in resource.data)
+              && meetingExists(resource.data.meetingId)
+              && canReadMeetingData(meetingData(resource.data.meetingId))
+            )
+          )
+        );
+
+      allow create, update: if isActiveMember()
+        && request.resource.data.id == actionId
+        && meetingExists(request.resource.data.meetingId)
+        && meetingData(request.resource.data.meetingId).status != 'archived'
+        && (
+          hasAnyPerm2('meetings.manage', 'meetings.minutes.prepare')
+          || hasPermission('tasks.manage')
+          || meetingData(request.resource.data.meetingId).organizerUid == request.auth.uid
+        );
+
+      allow delete: if isSuperAdmin() && meetingData(resource.data.meetingId).status != 'archived';
+    }
+
+    match /room_bookings/{bookingId} {
+      allow read: if isActiveMember();
+      allow create: if isActiveMember()
+        && request.resource.data.id == bookingId
+        && request.resource.data.status in ['requested', 'confirmed']
+        && (
+          hasAnyPerm2('meetings.rooms.manage', 'meetings.schedule')
+          || hasPermission('meetings.manage')
+          || (
+            request.resource.data.requestedByUid == request.auth.uid
+            && request.resource.data.status == 'requested'
+          )
+        );
+      allow update: if isActiveMember()
+        && request.resource.data.id == bookingId
+        && (
+          hasAnyPerm2('meetings.rooms.manage', 'meetings.manage')
+          || hasPermission('meetings.schedule')
+          || (
+            resource.data.requestedByUid == request.auth.uid
+            && request.resource.data.status == 'cancelled'
+          )
+        );
+      allow delete: if isSuperAdmin();
+    }
+
+    match /room_usage_registers/{regId} {
+      allow read: if hasAnyPerm2('meetings.rooms.manage', 'meetings.manage')
+        || hasPermission('meetings.schedule')
+        || (
+          isActiveMember()
+          && ('responsibleOfficerUid' in resource.data)
+          && resource.data.responsibleOfficerUid == request.auth.uid
+        );
+      allow create, update: if isActiveMember()
+        && request.resource.data.id == regId
+        && (
+          hasAnyPerm2('meetings.rooms.manage', 'meetings.manage')
+          || (
+            ('meetingId' in request.resource.data)
+            && meetingExists(request.resource.data.meetingId)
+            && meetingData(request.resource.data.meetingId).organizerUid == request.auth.uid
+          )
+        );
+      allow delete: if isSuperAdmin();
     }
   }
 }

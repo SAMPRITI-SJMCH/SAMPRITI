@@ -42,6 +42,7 @@ import { usePortalData } from '@/contexts/PortalDataContext';
 import { getFirebaseClient } from '@/services/firebase/client';
 import { COLLECTIONS, toIsoString } from '@/services/db/collections';
 import { computeProjectProgress } from '@/services/db/projects.repo';
+import { deriveMeetingCalendarItems } from '@/utils/meetingEngine';
 import {
   computeSessionLeaderboard,
 } from '@/services/db/sessions.repo';
@@ -114,6 +115,7 @@ export const DashboardOverviewPage: React.FC = () => {
     teams,
     calendarEvents,
     personalReminders,
+    meetings,
     myPermissions,
     auditLogs,
     selectedSession,
@@ -287,7 +289,7 @@ export const DashboardOverviewPage: React.FC = () => {
   const upcomingScheduleWidget = useMemo(() => {
     const nowMs = Date.now();
     const calCfg = config.calendarConfig || DEFAULT_CALENDAR_CONFIG;
-    const allCal = deriveUnifiedCalendarItems({
+    const baseCal = deriveUnifiedCalendarItems({
       uid,
       role: effectiveRole,
       permissions: myPermissions,
@@ -308,6 +310,16 @@ export const DashboardOverviewPage: React.FC = () => {
       rangeStartMs: nowMs - 86_400_000,
       rangeEndMs: nowMs + 8 * 86_400_000,
     });
+    const mtgCal = deriveMeetingCalendarItems({
+      uid,
+      role: effectiveRole,
+      meetings,
+      timeZone,
+    }).filter((m) => {
+      const ms = new Date(m.startAt).getTime();
+      return !Number.isNaN(ms) && ms >= nowMs - 86_400_000 && ms <= nowMs + 8 * 86_400_000;
+    });
+    const allCal = [...baseCal, ...mtgCal].sort((a, b) => a.startAt.localeCompare(b.startAt));
     // Exclude identical assigned task_deadline cards already surfaced in My Day to prevent clutter
     const myDayTaskIds = new Set(
       myDayItems
