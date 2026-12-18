@@ -46,6 +46,8 @@ const MODULE_ICONS: Record<PortalModuleKey, React.ReactNode> = {
   calendar: <CalendarDays className="h-4 w-4" />,
   meetings: <Gavel className="h-4 w-4" />,
   leadership: <BarChart3 className="h-4 w-4" />,
+  contributions: <Award className="h-4 w-4" />,
+  reports: <ClipboardCheck className="h-4 w-4" />,
   members: <Users className="h-4 w-4" />,
   profile: <UserCircle className="h-4 w-4" />,
   credits: <Award className="h-4 w-4" />,
@@ -157,6 +159,15 @@ export const PortalShell: React.FC<{ children: React.ReactNode }> = ({ children 
           (lCfg?.allowTeamLeaderScopedView ?? true) &&
           teams.some((t) => t.leaderUid === uid);
         return isCoordinator || isTeamLeader;
+      }
+      if (item.moduleKey === 'reports') {
+        return (
+          hasPermission('reports.institutional') ||
+          hasPermission('reports.approve') ||
+          hasPermission('reports.export') ||
+          effectiveRole === 'super_admin' ||
+          effectiveRole === 'secretary'
+        );
       }
       if (TIER_RANK[effectiveRole] >= TIER_RANK[item.minTier]) return true;
       if (item.moduleKey === 'admin' && (hasPermission('config.edit_draft') || hasPermission('events.manage'))) return true;

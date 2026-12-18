@@ -21,6 +21,17 @@ export type PermissionKey =
   | 'meetings.rooms.manage'
   | 'meetings.records.export'
   | 'leadership.view'
+  | 'contributions.submit'
+  | 'contributions.review'
+  | 'contributions.correct'
+  | 'contributions.credits.approve'
+  | 'reports.personal'
+  | 'reports.team'
+  | 'reports.project'
+  | 'reports.institutional'
+  | 'reports.approve'
+  | 'reports.export'
+  | 'reports.templates.manage'
   | 'config.edit_draft'
   | 'cms.content.edit'
   | 'cms.pages.manage'
@@ -774,6 +785,8 @@ export type PortalModuleKey =
   | 'calendar'
   | 'meetings'
   | 'leadership'
+  | 'contributions'
+  | 'reports'
   | 'members'
   | 'profile'
   | 'credits'
@@ -891,6 +904,8 @@ export interface PublishedPortalConfiguration {
   calendarConfig?: CalendarConfigSettings;
   meetingConfig?: MeetingConfigSettings;
   leadershipConfig?: LeadershipConfigSettings;
+  contributionConfig?: ContributionConfigSettings;
+  reportConfig?: ReportConfigSettings;
 }
 
 export interface DraftPortalConfiguration extends PublishedPortalConfiguration {
@@ -1889,6 +1904,7 @@ export type BackupCategoryId =
   | 'projects_planning'
   | 'meetings_governance'
   | 'calendar_communications'
+  | 'contributions_reports'
   | 'forms_registrations'
   | 'credits_achievements'
   | 'website_content'
@@ -2993,4 +3009,207 @@ export interface LeadershipConfigSettings {
   enabledQuickActions: string[];
   allowCoordinatorScopedView: boolean;
   allowTeamLeaderScopedView: boolean;
+}
+
+// ============================================================================
+// PHASE 5D.3B — CONTRIBUTION PORTFOLIOS, CLAIMS & INSTITUTIONAL REPORTING
+// ============================================================================
+
+export type ContributionClaimStatus =
+  | 'draft'
+  | 'submitted'
+  | 'under_review'
+  | 'clarification_requested'
+  | 'resubmitted'
+  | 'approved'
+  | 'rejected'
+  | 'withdrawn'
+  | 'revoked';
+
+export interface ContributionCategoryConfig {
+  id: string;
+  label: string;
+  enabled: boolean;
+  eligibleForCredits: boolean;
+  maxCredits: number;
+}
+
+export interface ContributionConfigSettings {
+  categories: ContributionCategoryConfig[];
+  manualCreditsEnabled: boolean;
+  maxCreditsPerClaim: number;
+  maxCreditsPerSession: number;
+  requireSecondaryCreditApproval: boolean;
+  allowTeamLeaderReview: boolean;
+  allowCoordinatorReview: boolean;
+}
+
+export interface ContributionHistoryEntry {
+  action:
+    | 'created'
+    | 'submitted'
+    | 'resubmitted'
+    | 'clarification_requested'
+    | 'approved'
+    | 'rejected'
+    | 'withdrawn'
+    | 'revoked'
+    | 'credits_awarded';
+  actorUid: string;
+  actorName: string;
+  note?: string;
+  timestamp: string;
+}
+
+export interface ContributionClaimRecord {
+  id: string;
+  memberUid: string;
+  memberName: string;
+  memberDesignation?: string;
+  title: string;
+  categoryId: string;
+  categoryLabel: string;
+  description: string;
+  startDate: string;
+  endDate?: string;
+  sessionId?: string;
+  sessionLabel?: string;
+  projectId?: string;
+  projectTitle?: string;
+  eventId?: string;
+  eventTitle?: string;
+  teamId?: string;
+  teamName?: string;
+  responsibility: string;
+  outcome: string;
+  hoursSpent?: number;
+  evidenceLinks: string[];
+  corroboratingUids?: string[];
+  remarks?: string;
+  status: ContributionClaimStatus;
+  assignedReviewerUid?: string;
+  assignedReviewerName?: string;
+  reviewNote?: string;
+  reviewerInternalNote?: string;
+  approvedByUid?: string;
+  approvedByName?: string;
+  approvedAt?: string;
+  revocationReason?: string;
+  creditsAwarded: number;
+  creditTransactionId?: string;
+  duplicateWarnings?: string[];
+  history: ContributionHistoryEntry[];
+  createdAt: string;
+  updatedAt: string;
+}
+
+export type InstitutionalReportType =
+  | 'individual_contribution'
+  | 'team_performance'
+  | 'project_completion'
+  | 'weekly_briefing'
+  | 'monthly_activity'
+  | 'meeting_attendance'
+  | 'event_competition'
+  | 'publication_activity'
+  | 'credit_recognition'
+  | 'annual_society'
+  | 'institutional_handover';
+
+export type InstitutionalReportStatus =
+  | 'draft'
+  | 'under_review'
+  | 'changes_requested'
+  | 'approved'
+  | 'finalized'
+  | 'archived'
+  | 'superseded';
+
+export interface ReportSectionContent {
+  id: string;
+  title: string;
+  visible: boolean;
+  sortOrder: number;
+  kind: 'derived' | 'narrative';
+  body: string;
+}
+
+export interface ReportApprovalSlot {
+  slotId: string;
+  label: string;
+  status: 'pending' | 'approved' | 'changes_requested';
+  actorUid?: string;
+  actorName?: string;
+  actedAt?: string;
+  note?: string;
+}
+
+export interface InstitutionalReportRecord {
+  id: string;
+  referenceNumber: string;
+  reportType: InstitutionalReportType;
+  title: string;
+  sessionId?: string;
+  sessionLabel?: string;
+  periodStart?: string;
+  periodEnd?: string;
+  visibility: 'staff_only' | 'all_members';
+  status: InstitutionalReportStatus;
+  currentVersion: number;
+  revisionToken: number;
+  approvalMode: 'single' | 'joint';
+  approvalSlots: ReportApprovalSlot[];
+  sections: ReportSectionContent[];
+  editorialNotes?: string;
+  dataCompletenessNote: string;
+  checksumSha256?: string;
+  createdByUid: string;
+  createdByName: string;
+  approvedByUid?: string;
+  approvedByName?: string;
+  approvedAt?: string;
+  createdAt: string;
+  updatedAt: string;
+}
+
+export interface InstitutionalReportVersion {
+  id: string;
+  reportId: string;
+  referenceNumber: string;
+  versionNumber: number;
+  reportType: InstitutionalReportType;
+  title: string;
+  sessionId?: string;
+  sections: ReportSectionContent[];
+  approvalSlots: ReportApprovalSlot[];
+  checksumSha256: string;
+  amendmentReason?: string;
+  finalizedByUid: string;
+  finalizedByName: string;
+  finalizedAt: string;
+}
+
+export interface ReportTemplateRecord {
+  id: string;
+  name: string;
+  reportType: InstitutionalReportType;
+  description: string;
+  sections: ReportSectionContent[];
+  approvalMode: 'single' | 'joint';
+  status: 'active' | 'archived';
+  createdByUid: string;
+  createdAt: string;
+  updatedAt: string;
+}
+
+export interface ReportConfigSettings {
+  institutionHeader: string;
+  institutionSubheader: string;
+  referenceFormat: string;
+  defaultApprovalMode: 'single' | 'joint';
+  draftWatermark: string;
+  confidentialityLabel: string;
+  primarySignatureLabel: string;
+  secondarySignatureLabel: string;
+  showPageNumbers: boolean;
 }

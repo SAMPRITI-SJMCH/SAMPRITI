@@ -5,10 +5,11 @@
 
 ---
 
-## 1. Collection Coverage Matrix (13 Categories)
+## 1. Collection Coverage Matrix (14 Categories)
 
 | Category ID | Display Label | Included Firestore Collections | Notes & Scope |
 |---|---|---|---|
+| `contributions_reports` | Contribution Claims, Reports & Templates | `contribution_claims`, `institutional_reports`, `institutional_report_versions`, `report_templates` | Added in Phase 5D.3B. Strips `reviewerInternalNote` and `evidenceLinks`. |
 | `config_branding` | Society Configuration & Branding | `config_published`, `config_drafts`, `config_versions` | Branding, navigation, policies, meeting & calendar config. |
 | `members_roles` | Members, Custom Roles & Invites | `members`, `role_definitions`, `member_invites` | Private `phone` excluded unless `includePrivateContacts: true` (`super_admin` or `member_directory.manage` required). |
 | `academic_sessions` | Academic Sessions & Historical Archives | `academic_sessions` | Session lifecycle, archived office-bearer snapshots. |

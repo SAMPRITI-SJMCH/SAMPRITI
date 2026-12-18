@@ -307,13 +307,15 @@ export const DEFAULT_PUBLISHED_CONFIG: PublishedPortalConfiguration = {
       { moduleKey: 'calendar', label: 'Calendar', route: '/calendar', visible: true, minTier: 'member', sortOrder: 7 },
       { moduleKey: 'meetings', label: 'Meetings & Records', route: '/meetings', visible: true, minTier: 'member', sortOrder: 8 },
       { moduleKey: 'leadership', label: 'Leadership Intel', route: '/leadership', visible: true, minTier: 'secretary', sortOrder: 9 },
-      { moduleKey: 'members', label: 'Member Directory', route: '/members', visible: true, minTier: 'member', sortOrder: 10 },
-      { moduleKey: 'profile', label: 'My Profile', route: '/members/__self__', visible: true, minTier: 'member', sortOrder: 11 },
-      { moduleKey: 'credits', label: 'Performance & Credits', route: '/credits', visible: true, minTier: 'member', sortOrder: 12 },
-      { moduleKey: 'leaderboard', label: 'Leaderboard', route: '/leaderboard', visible: true, minTier: 'member', sortOrder: 13 },
-      { moduleKey: 'announcements', label: 'Announcements', route: '/announcements', visible: true, minTier: 'member', sortOrder: 14 },
-      { moduleKey: 'notifications', label: 'Notifications', route: '/notifications', visible: true, minTier: 'member', sortOrder: 15 },
-      { moduleKey: 'admin', label: 'Admin Studio', route: '/admin', visible: true, minTier: 'secretary', sortOrder: 16 },
+      { moduleKey: 'contributions', label: 'Contributions', route: '/contributions', visible: true, minTier: 'member', sortOrder: 10 },
+      { moduleKey: 'reports', label: 'Report Centre', route: '/reports', visible: true, minTier: 'secretary', sortOrder: 11 },
+      { moduleKey: 'members', label: 'Member Directory', route: '/members', visible: true, minTier: 'member', sortOrder: 12 },
+      { moduleKey: 'profile', label: 'My Profile', route: '/members/__self__', visible: true, minTier: 'member', sortOrder: 13 },
+      { moduleKey: 'credits', label: 'Performance & Credits', route: '/credits', visible: true, minTier: 'member', sortOrder: 14 },
+      { moduleKey: 'leaderboard', label: 'Leaderboard', route: '/leaderboard', visible: true, minTier: 'member', sortOrder: 15 },
+      { moduleKey: 'announcements', label: 'Announcements', route: '/announcements', visible: true, minTier: 'member', sortOrder: 16 },
+      { moduleKey: 'notifications', label: 'Notifications', route: '/notifications', visible: true, minTier: 'member', sortOrder: 17 },
+      { moduleKey: 'admin', label: 'Admin Studio', route: '/admin', visible: true, minTier: 'secretary', sortOrder: 18 },
     ],
   },
   dashboardPreferences: DEFAULT_DASHBOARD_PREFERENCES,
@@ -370,6 +372,43 @@ export const DEFAULT_PUBLISHED_CONFIG: PublishedPortalConfiguration = {
 };
 
 export const DEFAULT_LEADERSHIP_CONFIG = DEFAULT_PUBLISHED_CONFIG.leadershipConfig!;
+
+export const DEFAULT_CONTRIBUTION_CONFIG: import('@/types/domain').ContributionConfigSettings = {
+  categories: [
+    { id: 'editorial_work', label: 'Editorial work', enabled: true, eligibleForCredits: false, maxCredits: 20 },
+    { id: 'article_collection', label: 'Article collection', enabled: true, eligibleForCredits: false, maxCredits: 15 },
+    { id: 'research_assistance', label: 'Research assistance', enabled: true, eligibleForCredits: false, maxCredits: 25 },
+    { id: 'graphic_design', label: 'Graphic design', enabled: true, eligibleForCredits: false, maxCredits: 20 },
+    { id: 'photography', label: 'Photography', enabled: true, eligibleForCredits: false, maxCredits: 15 },
+    { id: 'videography', label: 'Videography', enabled: true, eligibleForCredits: false, maxCredits: 20 },
+    { id: 'social_media', label: 'Social media management', enabled: true, eligibleForCredits: false, maxCredits: 15 },
+    { id: 'event_coordination', label: 'Event coordination', enabled: true, eligibleForCredits: false, maxCredits: 20 },
+    { id: 'faculty_coordination', label: 'Faculty coordination', enabled: true, eligibleForCredits: false, maxCredits: 15 },
+    { id: 'technical_assistance', label: 'Technical assistance', enabled: true, eligibleForCredits: false, maxCredits: 20 },
+    { id: 'publication_work', label: 'Publication work', enabled: true, eligibleForCredits: false, maxCredits: 25 },
+    { id: 'external_representation', label: 'External representation', enabled: true, eligibleForCredits: false, maxCredits: 20 },
+    { id: 'administrative_assistance', label: 'Administrative assistance', enabled: true, eligibleForCredits: false, maxCredits: 15 },
+    { id: 'other', label: 'Other', enabled: true, eligibleForCredits: false, maxCredits: 10 },
+  ],
+  manualCreditsEnabled: false,
+  maxCreditsPerClaim: 20,
+  maxCreditsPerSession: 100,
+  requireSecondaryCreditApproval: false,
+  allowTeamLeaderReview: false,
+  allowCoordinatorReview: true,
+};
+
+export const DEFAULT_REPORT_CONFIG: import('@/types/domain').ReportConfigSettings = {
+  institutionHeader: 'SAMPRITI — JOURNAL SOCIETY',
+  institutionSubheader: 'SHRI JAGANNATH MEDICAL COLLEGE & HOSPITAL, PURI',
+  referenceFormat: 'SMP/{SESSION}/RPT/{NNN}',
+  defaultApprovalMode: 'joint',
+  draftWatermark: 'DRAFT — NOT FINALIZED',
+  confidentialityLabel: 'Internal Society Record',
+  primarySignatureLabel: 'Assistant Secretary / Super Admin',
+  secondarySignatureLabel: 'Secretary, SAMPRITI',
+  showPageNumbers: true,
+};
 
 export function hydratePublishedConfig(
   rawPublished: Partial<PublishedPortalConfiguration> | null,
@@ -586,6 +625,32 @@ export function hydratePublishedConfig(
             rawItems.push(leadershipNav);
           }
         }
+        if (!rawItems.some((item) => item.moduleKey === 'contributions')) {
+          const idx = rawItems.findIndex((item) => item.moduleKey === 'leadership');
+          const contribNav = {
+            moduleKey: 'contributions' as const,
+            label: 'Contributions',
+            route: '/contributions',
+            visible: true,
+            minTier: 'member' as const,
+            sortOrder: 10,
+          };
+          if (idx >= 0) rawItems.splice(idx + 1, 0, contribNav);
+          else rawItems.push(contribNav);
+        }
+        if (!rawItems.some((item) => item.moduleKey === 'reports')) {
+          const idx = rawItems.findIndex((item) => item.moduleKey === 'contributions');
+          const repNav = {
+            moduleKey: 'reports' as const,
+            label: 'Report Centre',
+            route: '/reports',
+            visible: true,
+            minTier: 'secretary' as const,
+            sortOrder: 11,
+          };
+          if (idx >= 0) rawItems.splice(idx + 1, 0, repNav);
+          else rawItems.push(repNav);
+        }
         return rawItems;
       })(),
     },
@@ -661,6 +726,21 @@ export function hydratePublishedConfig(
           : base.enabledQuickActions,
       };
     })(),
+    contributionConfig: (() => {
+      const rawC = rawPublished.contributionConfig;
+      return {
+        ...DEFAULT_CONTRIBUTION_CONFIG,
+        ...(rawC || {}),
+        categories:
+          Array.isArray(rawC?.categories) && rawC!.categories.length > 0
+            ? rawC!.categories
+            : DEFAULT_CONTRIBUTION_CONFIG.categories,
+      };
+    })(),
+    reportConfig: (() => ({
+      ...DEFAULT_REPORT_CONFIG,
+      ...(rawPublished.reportConfig || {}),
+    }))(),
     dashboardPreferences: (() => {
       const rawDash = rawPublished.dashboardPreferences;
       const incomingOrder = Array.isArray(rawDash?.sectionOrder)

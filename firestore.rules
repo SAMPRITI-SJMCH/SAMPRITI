@@ -71,7 +71,15 @@ service cloud.firestore {
     }
 
     function isRestrictedBuiltInPerm(perm) {
-      return perm in ['cms.publish', 'continuity.backup', 'continuity.recovery', 'continuity.assets'];
+      return perm in [
+        'cms.publish',
+        'continuity.backup',
+        'continuity.recovery',
+        'continuity.assets',
+        'contributions.correct',
+        'contributions.credits.approve',
+        'reports.templates.manage',
+      ];
     }
 
     function memberHasPerm(mData, perm) {
@@ -3287,6 +3295,133 @@ service cloud.firestore {
           )
         );
       allow delete: if isSuperAdmin() && openMeeting(meetingData(regId));
+    }
+
+    // =========================================================
+    // PHASE 5D.3B — CONTRIBUTION CLAIMS & INSTITUTIONAL REPORTS
+    // =========================================================
+
+    match /contribution_claims/{claimId} {
+      allow read: if isActiveMember()
+        && (
+          (('memberUid' in resource.data) && resource.data.memberUid == request.auth.uid)
+          || hasAnyPerm2('contributions.review', 'contributions.correct')
+          || hasPermission('contributions.credits.approve')
+          || memberDocData(request.auth.uid).role in ['super_admin', 'secretary']
+        );
+
+      allow create: if isActiveMember()
+        && request.resource.data.id == claimId
+        && request.resource.data.memberUid == request.auth.uid
+        && request.resource.data.status in ['draft', 'submitted']
+        && request.resource.data.creditsAwarded == 0
+        && !request.resource.data.keys().hasAny(['approvedByUid', 'approvedByName', 'approvedAt', 'creditTransactionId'])
+        && (!('sessionId' in request.resource.data) || sessionNotArchived(request.resource.data.sessionId));
+
+      allow update: if isActiveMember()
+        && request.resource.data.id == claimId
+        && request.resource.data.memberUid == resource.data.memberUid
+        && (!('sessionId' in resource.data) || sessionNotArchived(resource.data.sessionId))
+        && (
+          // Member editing own draft / clarification_requested, resubmitting, or withdrawing
+          (
+            resource.data.memberUid == request.auth.uid
+            && resource.data.status in ['draft', 'clarification_requested', 'submitted', 'under_review', 'resubmitted']
+            && (
+              (
+                resource.data.status in ['draft', 'clarification_requested']
+                && request.resource.data.status in ['draft', 'submitted', 'resubmitted', 'withdrawn']
+              )
+              || request.resource.data.status == 'withdrawn'
+            )
+            && request.resource.data.creditsAwarded == resource.data.creditsAwarded
+            && !request.resource.data.diff(resource.data).affectedKeys().hasAny([
+              'approvedByUid', 'approvedByName', 'approvedAt', 'creditTransactionId', 'reviewerInternalNote'
+            ])
+          )
+          // Authorized reviewer (strictly non-self-approval)
+          || (
+            hasPermission('contributions.review')
+            && resource.data.memberUid != request.auth.uid
+            && resource.data.status in ['submitted', 'under_review', 'resubmitted', 'clarification_requested']
+            && request.resource.data.status in ['under_review', 'clarification_requested', 'approved', 'rejected']
+            && request.resource.data.creditsAwarded == resource.data.creditsAwarded
+          )
+          // Authorized revocation/correction of approved claims (never silent deletion)
+          || (
+            hasPermission('contributions.correct')
+            && resource.data.status == 'approved'
+            && request.resource.data.status == 'revoked'
+            && request.resource.data.revocationReason is string
+            && request.resource.data.revocationReason.size() >= 5
+          )
+          // Authorized credit provenance stamp after atomic ledger entry
+          || (
+            hasPermission('contributions.credits.approve')
+            && resource.data.memberUid != request.auth.uid
+            && resource.data.status == 'approved'
+            && request.resource.data.diff(resource.data).affectedKeys().hasOnly([
+              'creditsAwarded', 'creditTransactionId', 'history', 'updatedAt'
+            ])
+          )
+        );
+
+      allow delete: if false;
+    }
+
+    match /institutional_reports/{reportId} {
+      allow read: if isActiveMember()
+        && (
+          (
+            ('status' in resource.data)
+            && resource.data.status in ['finalized', 'archived']
+            && ('visibility' in resource.data)
+            && resource.data.visibility == 'all_members'
+          )
+          || hasAnyPerm2('reports.institutional', 'reports.approve')
+          || hasPermission('reports.export')
+          || (('createdByUid' in resource.data) && resource.data.createdByUid == request.auth.uid)
+        );
+
+      allow create: if isActiveMember()
+        && request.resource.data.id == reportId
+        && request.resource.data.createdByUid == request.auth.uid
+        && request.resource.data.status == 'draft'
+        && hasAnyPerm2('reports.institutional', 'reports.approve');
+
+      allow update: if isActiveMember()
+        && request.resource.data.id == reportId
+        && hasAnyPerm2('reports.institutional', 'reports.approve')
+        && (
+          resource.data.status in ['draft', 'under_review', 'changes_requested', 'approved']
+          || (
+            resource.data.status == 'finalized'
+            && hasPermission('reports.approve')
+            && request.resource.data.status in ['archived', 'superseded']
+          )
+        );
+
+      allow delete: if false;
+    }
+
+    match /institutional_report_versions/{versionId} {
+      allow read: if isActiveMember()
+        && (
+          hasAnyPerm2('reports.institutional', 'reports.approve')
+          || hasPermission('reports.export')
+          || memberDocData(request.auth.uid).role in ['super_admin', 'secretary']
+        );
+      allow create: if isActiveMember()
+        && request.resource.data.id == versionId
+        && hasPermission('reports.approve');
+      allow update, delete: if false;
+    }
+
+    match /report_templates/{templateId} {
+      allow read: if isActiveMember();
+      allow create, update: if isActiveMember()
+        && (hasPermission('reports.templates.manage') || isSuperAdmin());
+      allow delete: if false;
     }
   }
 }

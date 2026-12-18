@@ -4877,4 +4877,73 @@ describe('5D.2C.1: direct untrusted client writes', () => {
     const sampleMember = await getDoc(doc(adminDb, 'members', 'scale_u_250'));
     expect(sampleMember.data()?.stats?.totalCredits).toBe(10);
   }, 45000);
+
+  it('Phase 5D.3B: enforces contribution claim ownership, non-self-approval, immutable report snapshots, and no deletion', async () => {
+    const mem1Db = dbFor('mem1');
+    const secDb = dbFor('sec1');
+    const adminDb = dbFor('admin1');
+    await seed('members/mem1', makeMember('mem1', 'member', 'mem1@example.org'));
+    await seed('members/sec1', makeMember('sec1', 'secretary', 'sec1@example.org'));
+    await seed('members/mem2', makeMember('mem2', 'member', 'mem2@example.org'));
+    await seed('academic_sessions/term', { status: 'active' });
+
+    // Member cannot create pre-approved claim
+    await assertFails(
+      setDoc(doc(mem1Db, 'contribution_claims', 'clm_forged'), {
+        id: 'clm_forged',
+        memberUid: 'mem1',
+        status: 'approved',
+        creditsAwarded: 0,
+        sessionId: 'term',
+      }),
+    );
+
+    // Member creates valid submitted claim
+    await assertSucceeds(
+      setDoc(doc(mem1Db, 'contribution_claims', 'clm_valid'), {
+        id: 'clm_valid',
+        memberUid: 'mem1',
+        status: 'submitted',
+        creditsAwarded: 0,
+        sessionId: 'term',
+      }),
+    );
+
+    // Peer cannot read another member's claim
+    await assertFails(getDoc(doc(dbFor('mem2'), 'contribution_claims', 'clm_valid')));
+
+    // Member cannot self-approve
+    await assertFails(
+      updateDoc(doc(mem1Db, 'contribution_claims', 'clm_valid'), { status: 'approved' }),
+    );
+
+    // Secretary approves
+    await assertSucceeds(
+      updateDoc(doc(secDb, 'contribution_claims', 'clm_valid'), { status: 'approved' }),
+    );
+
+    // Silent deletion denied
+    await assertFails(deleteDoc(doc(adminDb, 'contribution_claims', 'clm_valid')));
+
+    // Revocation requires >= 5 char reason and contributions.correct
+    await assertFails(
+      updateDoc(doc(secDb, 'contribution_claims', 'clm_valid'), { status: 'revoked', revocationReason: 'Duplicate' }),
+    );
+    await assertSucceeds(
+      updateDoc(doc(adminDb, 'contribution_claims', 'clm_valid'), { status: 'revoked', revocationReason: 'Confirmed duplicate entry' }),
+    );
+
+    // Immutable institutional_report_versions
+    await assertSucceeds(
+      setDoc(doc(adminDb, 'institutional_report_versions', 'rpt_1_v1'), {
+        id: 'rpt_1_v1',
+        reportId: 'rpt_1',
+        versionNumber: 1,
+      }),
+    );
+    await assertFails(
+      updateDoc(doc(adminDb, 'institutional_report_versions', 'rpt_1_v1'), { versionNumber: 2 }),
+    );
+    await assertFails(deleteDoc(doc(adminDb, 'institutional_report_versions', 'rpt_1_v1')));
+  });
 });

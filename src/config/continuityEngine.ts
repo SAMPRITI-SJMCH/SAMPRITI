@@ -105,6 +105,17 @@ export const BACKUP_CATEGORY_CATALOG: BackupCategoryDefinition[] = [
     collections: [COLLECTIONS.CALENDAR_EVENTS, COLLECTIONS.ANNOUNCEMENTS, COLLECTIONS.ANNOUNCEMENT_ACKNOWLEDGEMENTS],
   },
   {
+    id: 'contributions_reports',
+    label: 'Contribution Claims, Reports & Templates',
+    description: 'Contribution claims, approved history, institutional report drafts, immutable report snapshots, and reusable templates (strips confidential evidence links & private reviewer notes).',
+    collections: [
+      COLLECTIONS.CONTRIBUTION_CLAIMS,
+      COLLECTIONS.INSTITUTIONAL_REPORTS,
+      COLLECTIONS.INSTITUTIONAL_REPORT_VERSIONS,
+      COLLECTIONS.REPORT_TEMPLATES,
+    ],
+  },
+  {
     id: 'forms_registrations',
     label: 'Forms & Permitted Registrations',
     description: 'Dynamic form schemas, immutable form versions, recorded responses, and permitted event registrations (excludes blind entry UID links).',
@@ -175,7 +186,7 @@ export function sanitizeRecordForExport(
     const keyLower = k.toLowerCase();
     if (SECRET_FIELD_NAMES.has(keyLower)) continue;
     if (keyLower === 'phone' && !options.allowPrivatePhone) continue;
-    if (keyLower === 'uploadkey' || keyLower === 'deviceids' || keyLower === 'absencereason') continue;
+    if (keyLower === 'uploadkey' || keyLower === 'deviceids' || keyLower === 'absencereason' || keyLower === 'reviewerinternalnote' || keyLower === 'evidencelinks') continue;
     if (v && typeof v === 'object' && !Array.isArray(v)) {
       out[k] = sanitizeRecordForExport(v as Record<string, unknown>, options);
     } else if (Array.isArray(v)) {

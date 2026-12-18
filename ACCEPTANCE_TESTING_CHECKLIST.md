@@ -339,6 +339,12 @@
 - [x] Scoped leadership access verified (`society_wide`, `project_coordinator`, `team_leader`, `none`) without granting society-wide KPIs or `tasks.view_all`.
 - [x] Project Health Monitoring (7 states), Team & Member Workload (neutral indicators), Review Bottlenecks (avg/median turnaround + sample size `n`), deduplicated Attention Required Centre, Quick Actions & cooldown-protected Reminders, global period/project/team/member filters, and Admin Studio `/admin/leadership` config tab verified.
 
+### Phase 5D.3B Contribution Portfolios, Claims & Institutional Reporting
+
+- [x] `/contributions` portfolio, 14 customizable categories, PHI warning, validated HTTPS links, non-self-approval, advisory duplicate warnings, and revocation-with-reason verified.
+- [x] `/reports` Central Report Centre (11 report types), joint approval slots, immutable `institutional_report_versions`, A4 PDF/CSV export, and `/admin/reports` Report Designer verified.
+- [x] Backup Centre expanded to 14 categories (`contributions_reports`), stripping `reviewerInternalNote` and `evidenceLinks`.
+
 
 
 

@@ -2317,4 +2317,81 @@ describe('Phase 5D.1 Daily Workspace, Deadline Intelligence, Scoped Review & Das
     expect(queue.some((i) => i.id === 'inst_cfg_draft')).toBe(true);
     expect(new Set(queue.map((i) => i.id)).size).toBe(queue.length);
   });
+
+  it('Phase 5D.3B: validates HTTPS evidence links, detects advisory duplicates, builds portfolios and 11 report types', async () => {
+    const {
+      validateEvidenceHttpsLinks,
+      detectDuplicateClaims,
+      REPORT_TYPE_CATALOG,
+      buildReportSections,
+    } = await import('@/utils/contributionEngine');
+    const { sanitizeRecordForExport } = await import('@/config/continuityEngine');
+
+    const links = validateEvidenceHttpsLinks(['https://sampriti.live/ok', 'http://insecure.test', 'javascript:alert(1)']);
+    expect(links.valid).toEqual(['https://sampriti.live/ok']);
+    expect(links.rejected).toHaveLength(2);
+
+    const dups = detectDuplicateClaims({
+      candidate: {
+        memberUid: 'm1',
+        title: 'Winter Newsletter Collection',
+        description: 'Collected articles across batches',
+        startDate: '2026-12-05',
+      },
+      existingClaims: [
+        {
+          id: 'c1',
+          memberUid: 'm1',
+          memberName: 'M1',
+          title: 'Winter Newsletter Collection',
+          categoryId: 'article_collection',
+          categoryLabel: 'Article collection',
+          description: '',
+          startDate: '2026-12-05',
+          responsibility: '',
+          outcome: '',
+          evidenceLinks: [],
+          status: 'approved',
+          creditsAwarded: 0,
+          history: [],
+          createdAt: '',
+          updatedAt: '',
+        },
+      ],
+      existingTasks: [],
+    });
+    expect(dups.length).toBeGreaterThan(0);
+    expect(REPORT_TYPE_CATALOG).toHaveLength(11);
+
+    const built = buildReportSections({
+      reportType: 'institutional_handover',
+      sessionLabel: '2026-27',
+      members: [],
+      projects: [],
+      tasks: [],
+      submissions: [],
+      meetings: [],
+      resolutions: [],
+      actionItems: [],
+      events: [],
+      publications: [],
+      claims: [],
+      creditTransactions: [],
+      announcements: [],
+      acknowledgements: [],
+      teams: [],
+      backupCount: 2,
+      hasMoreMeetings: true,
+    });
+    expect(built.dataCompletenessNote).toMatch(/Partial/i);
+    expect(built.sections.some((s) => s.id === 'handover_continuity')).toBe(true);
+
+    const sanitized = sanitizeRecordForExport({
+      id: 'c1',
+      title: 'Safe',
+      reviewerInternalNote: 'Private',
+      evidenceLinks: ['https://private.example'],
+    });
+    expect(sanitized).toEqual({ id: 'c1', title: 'Safe' });
+  });
 });

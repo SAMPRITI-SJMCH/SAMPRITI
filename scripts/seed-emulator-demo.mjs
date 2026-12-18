@@ -4140,6 +4140,86 @@ async function run() {
 
   await mtgBatch.commit();
 
+  // Phase 5D.3B synthetic contribution claims & institutional report
+  const crBatch = db.batch();
+  const sampleClaims = [
+    {
+      id: 'clm_seed_winter_edit',
+      memberUid: member1.uid,
+      memberName: 'S. Dash',
+      memberDesignation: 'Editorial Member / Team Leader',
+      title: 'Winter Newsletter Offline Article Collection',
+      categoryId: 'article_collection',
+      categoryLabel: 'Article collection',
+      description: 'Coordinated print article collection across 3 batches outside portal tasks.',
+      startDate: '2026-12-05',
+      sessionId: '2026-27',
+      sessionLabel: '2026–2027',
+      responsibility: 'Batch Liaison',
+      outcome: '12 draft manuscripts received',
+      evidenceLinks: ['https://sampriti.live/editorial-note'],
+      status: 'approved',
+      approvedByUid: secretary.uid,
+      approvedByName: 'R. Mohanty',
+      approvedAt: now,
+      creditsAwarded: 0,
+      history: [{ action: 'approved', actorUid: secretary.uid, actorName: 'R. Mohanty', timestamp: now }],
+      createdAt: now,
+      updatedAt: now,
+    },
+    {
+      id: 'clm_seed_faculty_coord',
+      memberUid: ordinaryMember2.uid,
+      memberName: 'N. Nayak',
+      memberDesignation: 'Ordinary Member',
+      title: 'Faculty Advisor Coordination',
+      categoryId: 'faculty_coordination',
+      categoryLabel: 'Faculty coordination',
+      description: 'Scheduled editorial briefing with faculty advisors.',
+      startDate: '2026-12-10',
+      sessionId: '2026-27',
+      sessionLabel: '2026–2027',
+      responsibility: 'Point of Contact',
+      outcome: 'Briefing confirmed',
+      evidenceLinks: [],
+      status: 'submitted',
+      creditsAwarded: 0,
+      history: [{ action: 'submitted', actorUid: ordinaryMember2.uid, actorName: 'N. Nayak', timestamp: now }],
+      createdAt: now,
+      updatedAt: now,
+    },
+  ];
+  for (const clm of sampleClaims) {
+    crBatch.set(db.collection('contribution_claims').doc(clm.id), clm);
+  }
+  crBatch.set(db.collection('institutional_reports').doc('rpt_seed_annual_2026'), {
+    id: 'rpt_seed_annual_2026',
+    referenceNumber: 'SMP/2026-27/RPT/001',
+    reportType: 'annual_society',
+    title: 'Annual Society Report (2026–2027 Draft)',
+    sessionId: '2026-27',
+    sessionLabel: '2026–2027',
+    visibility: 'all_members',
+    status: 'under_review',
+    currentVersion: 1,
+    revisionToken: 1,
+    approvalMode: 'joint',
+    approvalSlots: [
+      { slotId: 'slot_primary', label: 'Assistant Secretary / Super Admin', status: 'pending' },
+      { slotId: 'slot_secondary', label: 'Secretary, SAMPRITI', status: 'pending' },
+    ],
+    sections: [
+      { id: 'summary', title: 'Executive Summary', visible: true, sortOrder: 1, kind: 'derived', body: 'Seeded synthetic Annual Society Report for local verification.' },
+      { id: 'editorial', title: 'Editorial Notes', visible: true, sortOrder: 2, kind: 'narrative', body: 'Winter Edition Newsletter underway across four teams.' },
+    ],
+    dataCompletenessNote: 'Synthetic demonstration report.',
+    createdByUid: secretary.uid,
+    createdByName: 'R. Mohanty',
+    createdAt: now,
+    updatedAt: now,
+  });
+  await crBatch.commit();
+
   console.log('Synthetic emulator data seeded cleanly for demo-sampriti-local-test.');
 }
 

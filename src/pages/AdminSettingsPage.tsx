@@ -42,6 +42,7 @@ import { JudgingResultsStudioTab } from '@/components/admin/JudgingResultsStudio
 import { CalendarConfigTab } from '@/components/admin/CalendarConfigTab';
 import { MeetingsConfigTab } from '@/components/admin/MeetingsConfigTab';
 import { LeadershipConfigTab } from '@/components/admin/LeadershipConfigTab';
+import { ReportDesignerTab } from '@/components/admin/ReportDesignerTab';
 import { WebsiteStudioWorkspace } from '@/components/admin/website/WebsiteStudioWorkspace';
 import { SystemContinuityWorkspace } from '@/components/admin/continuity/SystemContinuityWorkspace';
 import { ConfirmActionModal } from '@/components/admin/ConfirmActionModal';
@@ -54,6 +55,7 @@ type StudioSection =
   | 'calendar'
   | 'meetings'
   | 'leadership'
+  | 'reports'
   | 'members'
   | 'sessions'
   | 'events'
@@ -103,6 +105,13 @@ const STUDIO_NAV_ITEMS: Array<{
     route: '/admin/leadership',
     icon: <Sliders className="h-4 w-4" />,
     subtitle: 'Risk, workload & dashboard rules',
+  },
+  {
+    id: 'reports',
+    label: 'Report Designer',
+    route: '/admin/reports',
+    icon: <Sliders className="h-4 w-4" />,
+    subtitle: 'Templates, headers & claim policy',
   },
   {
     id: 'members',
@@ -208,6 +217,7 @@ export const AdminSettingsPage: React.FC = () => {
     if (seg === 'calendar') return 'calendar';
     if (seg === 'meetings') return 'meetings';
     if (seg === 'leadership') return 'leadership';
+    if (seg === 'reports') return 'reports';
     if (seg === 'members' || seg === 'roles') return 'members';
     if (seg === 'sessions') return 'sessions';
     if (seg === 'events-config' || seg === 'taxonomy') return 'events';
@@ -243,6 +253,7 @@ export const AdminSettingsPage: React.FC = () => {
     calendar: 'calendar-scheduling',
     meetings: 'meetings-records',
     leadership: 'getting-started',
+    reports: 'backup-recovery',
     website: 'website-pages',
     system: 'backup-recovery',
   };
@@ -815,6 +826,11 @@ export const AdminSettingsPage: React.FC = () => {
           {/* LEADERSHIP & ANALYTICS */}
           {currentSection === 'leadership' && (
             <LeadershipConfigTab draft={localDraft} onChangeDraft={updateLocalDraft} />
+          )}
+
+          {/* REPORT DESIGNER */}
+          {currentSection === 'reports' && (
+            <ReportDesignerTab draft={localDraft} onChangeDraft={updateLocalDraft} />
           )}
 
           {/* MEMBERS & GOVERNANCE */}
