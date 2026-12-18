@@ -28,6 +28,7 @@ import { LeaderboardPage } from '@/pages/LeaderboardPage';
 import { AnnouncementsPage } from '@/pages/AnnouncementsPage';
 import { CalendarPage } from '@/pages/CalendarPage';
 import { MeetingsPage } from '@/pages/MeetingsPage';
+import { LeadershipDashboardPage } from '@/pages/LeadershipDashboardPage';
 import { MeetingDetailPage } from '@/pages/MeetingDetailPage';
 import { NotificationsPage } from '@/pages/NotificationsPage';
 import { AdminSettingsPage } from '@/pages/AdminSettingsPage';
@@ -141,6 +142,7 @@ const ProtectedPortalRoutes: React.FC = () => {
           <Route path="/calendar" element={<CalendarPage />} />
           <Route path="/meetings" element={<MeetingsPage />} />
           <Route path="/meetings/:meetingId" element={<MeetingDetailPage />} />
+          <Route path="/leadership" element={<LeadershipDashboardPage />} />
           <Route path="/members" element={<MembersDirectoryPage />} />
           <Route path="/members/:uid" element={<MemberProfilePage />} />
           <Route path="/credits" element={<PerformanceCreditsPage />} />

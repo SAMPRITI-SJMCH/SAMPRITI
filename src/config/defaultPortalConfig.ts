@@ -306,13 +306,14 @@ export const DEFAULT_PUBLISHED_CONFIG: PublishedPortalConfiguration = {
       { moduleKey: 'projects', label: 'Projects', route: '/projects', visible: true, minTier: 'member', sortOrder: 6 },
       { moduleKey: 'calendar', label: 'Calendar', route: '/calendar', visible: true, minTier: 'member', sortOrder: 7 },
       { moduleKey: 'meetings', label: 'Meetings & Records', route: '/meetings', visible: true, minTier: 'member', sortOrder: 8 },
-      { moduleKey: 'members', label: 'Member Directory', route: '/members', visible: true, minTier: 'member', sortOrder: 9 },
-      { moduleKey: 'profile', label: 'My Profile', route: '/members/__self__', visible: true, minTier: 'member', sortOrder: 10 },
-      { moduleKey: 'credits', label: 'Performance & Credits', route: '/credits', visible: true, minTier: 'member', sortOrder: 11 },
-      { moduleKey: 'leaderboard', label: 'Leaderboard', route: '/leaderboard', visible: true, minTier: 'member', sortOrder: 12 },
-      { moduleKey: 'announcements', label: 'Announcements', route: '/announcements', visible: true, minTier: 'member', sortOrder: 13 },
-      { moduleKey: 'notifications', label: 'Notifications', route: '/notifications', visible: true, minTier: 'member', sortOrder: 14 },
-      { moduleKey: 'admin', label: 'Admin Studio', route: '/admin', visible: true, minTier: 'secretary', sortOrder: 15 },
+      { moduleKey: 'leadership', label: 'Leadership Intel', route: '/leadership', visible: true, minTier: 'secretary', sortOrder: 9 },
+      { moduleKey: 'members', label: 'Member Directory', route: '/members', visible: true, minTier: 'member', sortOrder: 10 },
+      { moduleKey: 'profile', label: 'My Profile', route: '/members/__self__', visible: true, minTier: 'member', sortOrder: 11 },
+      { moduleKey: 'credits', label: 'Performance & Credits', route: '/credits', visible: true, minTier: 'member', sortOrder: 12 },
+      { moduleKey: 'leaderboard', label: 'Leaderboard', route: '/leaderboard', visible: true, minTier: 'member', sortOrder: 13 },
+      { moduleKey: 'announcements', label: 'Announcements', route: '/announcements', visible: true, minTier: 'member', sortOrder: 14 },
+      { moduleKey: 'notifications', label: 'Notifications', route: '/notifications', visible: true, minTier: 'member', sortOrder: 15 },
+      { moduleKey: 'admin', label: 'Admin Studio', route: '/admin', visible: true, minTier: 'secretary', sortOrder: 16 },
     ],
   },
   dashboardPreferences: DEFAULT_DASHBOARD_PREFERENCES,
@@ -517,6 +518,22 @@ export function hydratePublishedConfig(
             rawItems.splice(idx + 1, 0, meetingsNav);
           } else {
             rawItems.push(meetingsNav);
+          }
+        }
+        if (!rawItems.some((item) => item.moduleKey === 'leadership')) {
+          const idx = rawItems.findIndex((item) => item.moduleKey === 'meetings');
+          const leadershipNav = {
+            moduleKey: 'leadership' as const,
+            label: 'Leadership Intel',
+            route: '/leadership',
+            visible: true,
+            minTier: 'secretary' as const,
+            sortOrder: 9,
+          };
+          if (idx >= 0) {
+            rawItems.splice(idx + 1, 0, leadershipNav);
+          } else {
+            rawItems.push(leadershipNav);
           }
         }
         return rawItems;

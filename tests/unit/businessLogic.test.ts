@@ -2063,4 +2063,113 @@ describe('Phase 5D.1 Daily Workspace, Deadline Intelligence, Scoped Review & Das
       }
     }
   });
+
+  it('Phase 5D.3A: computes pagination-honest leadership analytics and 6-state meeting attendance funnel', async () => {
+    const {
+      computeLeadershipAnalytics,
+      computeMeetingAttendanceFunnel,
+      buildLeadershipSummaryCsv,
+    } = await import('@/utils/leadershipAnalytics');
+    const { previewCustomRolePermissions } = await import('@/config/permissionCatalog');
+
+    // leadership.view must never grant tasks.view_all
+    const leaderOnlyPerms = previewCustomRolePermissions({
+      status: 'active',
+      permissions: { 'leadership.view': true },
+    });
+    expect(leaderOnlyPerms['leadership.view']).toBe(true);
+    expect(leaderOnlyPerms['tasks.view_all']).toBe(false);
+
+    const sampleMtg = {
+      id: 'm1',
+      referenceNumber: 'SMP/2026-27/MTG/001',
+      title: 'General Body =CMD()',
+      purpose: 'P',
+      categoryId: 'general',
+      categoryLabel: 'General',
+      status: 'completed' as const,
+      attendanceStatus: 'finalized' as const,
+      minutesStatus: 'not_started' as const,
+      format: 'physical' as const,
+      visibility: 'all_members' as const,
+      scheduledDateKey: '2026-12-18',
+      startAt: '2026-12-18T10:00:00Z',
+      endAt: '2026-12-18T11:00:00Z',
+      timezone: 'Asia/Kolkata',
+      venueName: 'Journal Society Room',
+      organizerUid: 'a1',
+      organizerName: 'Admin',
+      proposedByUid: 'a1',
+      proposedByName: 'Admin',
+      audienceType: 'entire_society' as const,
+      invitedUids: ['u1', 'u2', 'u3', 'u4', 'u5', 'u6'],
+      requiredUids: [],
+      optionalUids: [],
+      teamIds: [],
+      agendaPublished: true,
+      agendaItems: [],
+      minutesApprovalMode: 'super_admin_only' as const,
+      attendanceCreditPolicy: { enabled: false, maxCredits: 10, presentCredits: 0, lateCredits: 0, excusedCredits: 0, approverRole: 'super_admin' as const },
+      allowedAttendanceMethods: ['manual' as const],
+      history: [],
+      createdByUid: 'a1',
+      createdAt: '2026-12-18T00:00:00Z',
+      updatedAt: '2026-12-18T00:00:00Z',
+    };
+
+    const funnel = computeMeetingAttendanceFunnel({
+      meeting: sampleMtg,
+      rsvps: [
+        { id: 'r1', meetingId: 'm1', uid: 'u1', memberName: 'U1', response: 'attending', updatedAt: '' },
+        { id: 'r2', meetingId: 'm1', uid: 'u2', memberName: 'U2', response: 'attending', updatedAt: '' },
+        { id: 'r3', meetingId: 'm1', uid: 'u3', memberName: 'U3', response: 'unable', updatedAt: '' },
+      ],
+      attendance: [
+        { id: 'a1', meetingId: 'm1', uid: 'u1', memberName: 'U1', status: 'present', verificationStatus: 'verified', method: 'manual', markedByUid: 'a1', markedByName: 'Admin', markedAt: '', corrections: [], updatedAt: '' },
+        { id: 'a2', meetingId: 'm1', uid: 'u2', memberName: 'U2', status: 'late', verificationStatus: 'verified', method: 'manual', markedByUid: 'a1', markedByName: 'Admin', markedAt: '', corrections: [], updatedAt: '' },
+        { id: 'a3', meetingId: 'm1', uid: 'u3', memberName: 'U3', status: 'excused', verificationStatus: 'verified', method: 'manual', markedByUid: 'a1', markedByName: 'Admin', markedAt: '', corrections: [], updatedAt: '' },
+        { id: 'a4', meetingId: 'm1', uid: 'u4', memberName: 'U4', status: 'absent', verificationStatus: 'verified', method: 'manual', markedByUid: 'a1', markedByName: 'Admin', markedAt: '', corrections: [], updatedAt: '' },
+        { id: 'a5', meetingId: 'm1', uid: 'u5', memberName: 'U5', status: 'present', verificationStatus: 'pending_verification', method: 'qr_checkin', markedByUid: 'u5', markedByName: 'U5', markedAt: '', corrections: [], updatedAt: '' },
+      ],
+    });
+    expect(funnel.invited).toBe(6);
+    expect(funnel.rsvpConfirmed).toBe(2);
+    expect(funnel.verifiedPresent).toBe(1);
+    expect(funnel.late).toBe(1);
+    expect(funnel.excused).toBe(1);
+    expect(funnel.absent).toBe(1);
+    expect(funnel.unverifiedPending).toBe(1);
+    expect(funnel.isAuthoritativeFinalized).toBe(true);
+
+    const snapshot = computeLeadershipAnalytics({
+      members: [],
+      enrollmentRequests: [],
+      projects: [],
+      tasks: [],
+      meetings: [sampleMtg, { ...sampleMtg, id: 'm_exec', visibility: 'executive_only' }],
+      meetingsHasMore: true,
+      meetingResolutions: [],
+      meetingActionItems: [],
+      roomBookings: [],
+      creditTransactions: [],
+      backupRecords: [],
+      activeSession: null,
+      canViewAllTasks: false,
+      canReadExecutiveMeetings: false,
+      canApproveMembership: false,
+      hasUnpublishedConfigDraft: true,
+      hasUnpublishedWebsiteDraft: false,
+    });
+    expect(snapshot.completeness.meetings).toBe('partial');
+    expect(snapshot.completeness.tasks).toBe('scoped');
+    expect(snapshot.kpis.meetingsInScope).toBe(1);
+    expect(snapshot.kpis.pendingApprovals).toBeNull();
+
+    const csv = buildLeadershipSummaryCsv(snapshot, funnel);
+    expect(csv).toContain('Verified Present');
+    expect(csv).toContain('RSVP Confirmed');
+    expect(csv).toContain('Late');
+    expect(csv).toContain('Excused');
+    expect(csv).toContain('Absent');
+  });
 });

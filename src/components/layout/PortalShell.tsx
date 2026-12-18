@@ -2,6 +2,7 @@ import React, { useEffect, useRef, useState } from 'react';
 import { NavLink, useNavigate } from 'react-router-dom';
 import {
   Award,
+  BarChart3,
   Bell,
   CalendarDays,
   CheckCheck,
@@ -44,6 +45,7 @@ const MODULE_ICONS: Record<PortalModuleKey, React.ReactNode> = {
   projects: <FolderKanban className="h-4 w-4" />,
   calendar: <CalendarDays className="h-4 w-4" />,
   meetings: <Gavel className="h-4 w-4" />,
+  leadership: <BarChart3 className="h-4 w-4" />,
   members: <Users className="h-4 w-4" />,
   profile: <UserCircle className="h-4 w-4" />,
   credits: <Award className="h-4 w-4" />,
@@ -143,6 +145,9 @@ export const PortalShell: React.FC<{ children: React.ReactNode }> = ({ children 
     .filter((item) => {
       if (!item.visible) return false;
       if (item.moduleKey === 'reviews') return hasReviewAccess;
+      if (item.moduleKey === 'leadership') {
+        return hasPermission('leadership.view') || effectiveRole === 'super_admin' || effectiveRole === 'secretary';
+      }
       if (TIER_RANK[effectiveRole] >= TIER_RANK[item.minTier]) return true;
       if (item.moduleKey === 'admin' && (hasPermission('config.edit_draft') || hasPermission('events.manage'))) return true;
       return false;

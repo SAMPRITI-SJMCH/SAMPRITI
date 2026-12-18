@@ -327,6 +327,13 @@
 - [x] Backup Centre covers 13 categories (`projects_planning`, `meetings_governance`, `calendar_communications` added) while excluding `meeting_qr_challenges`, `personal_reminders`, and `meeting_rsvps.absenceReason`.
 - [x] Cursor-based pagination and overflow indicators (`Load More`) verified over 260 attendance records, with complete export fetches independent of visible page size.
 
+### Phase 5D.3A Leadership Dashboard & Operational Intelligence
+
+- [x] Added granular `leadership.view` permission (independent of `tasks.view_all`), `/leadership` route, and sidebar link (`Leadership Intel`).
+- [x] Verified pagination-honest KPI badges (`partial`, `scoped`, `complete`), 6-state authoritative meeting attendance funnel (`Invited`, `RSVP Confirmed`, `Verified Present`, `Late`, `Excused`, `Absent`), and formula-safe summary CSV export.
+- [x] Verified zero extra Firestore writes / zero extra background listeners on initial login and preserved the 13-category backup architecture.
+- [x] Verified 152/152 automated tests (`56` unit, `44` Firestore rules, `10` Storage rules, `42` Playwright browser tests).
+
 
 
 
