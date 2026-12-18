@@ -1,10 +1,15 @@
 import {
   collection,
   doc,
+  documentId,
+  getDocs,
   limit,
   onSnapshot,
+  orderBy,
   query,
+  startAfter,
   where,
+  type QueryDocumentSnapshot,
   type Unsubscribe,
 } from 'firebase/firestore';
 import { getFirebaseClient } from '@/services/firebase/client';
@@ -99,112 +104,158 @@ export function mapMeetingDoc(id: string, data: Record<string, unknown>): Meetin
   };
 }
 
+export const NON_DRAFT_MEETING_STATUSES: MeetingRecord['status'][] = [
+  'proposed',
+  'awaiting_approval',
+  'changes_requested',
+  'approved',
+  'scheduled',
+  'in_progress',
+  'completed',
+  'minutes_pending',
+  'minutes_under_review',
+  'finalized',
+  'archived',
+  'cancelled',
+  'rejected',
+];
+
+export interface SubscriptionPaginationMeta {
+  loadedCount: number;
+  hasMore: boolean;
+  pageLimit: number;
+}
+
+export function buildProjectMeetingChunks(
+  projectIds: string[],
+  statusCount: number = NON_DRAFT_MEETING_STATUSES.length,
+  maxDisjunctions = 30,
+): string[][] {
+  const unique = Array.from(new Set(projectIds.map((p) => p.trim()).filter(Boolean)));
+  const safePerChunk = Math.max(1, Math.floor(maxDisjunctions / Math.max(1, statusCount)));
+  const chunks: string[][] = [];
+  for (let i = 0; i < unique.length; i += safePerChunk) {
+    chunks.push(unique.slice(i, i + safePerChunk));
+  }
+  return chunks;
+}
+
 export function subscribeMeetings(
   params: {
     canManageAll: boolean;
     uid: string;
     role: UserRole;
     projectIds: string[];
+    pageLimit?: number;
   },
-  onData: (meetings: MeetingRecord[]) => void,
+  onData: (meetings: MeetingRecord[], meta?: SubscriptionPaginationMeta) => void,
   onError?: (err: Error) => void,
 ): Unsubscribe {
   const { db } = getFirebaseClient();
   const baseRef = collection(db, COLLECTIONS.MEETINGS);
+  const pageLimit = Math.max(25, params.pageLimit ?? 200);
+  let disposed = false;
 
   if (params.canManageAll) {
     return onSnapshot(
-      query(baseRef, limit(250)),
+      query(baseRef, orderBy('startAt', 'desc'), limit(pageLimit + 1)),
       (snap) => {
+        if (disposed) return;
+        const hasMore = snap.docs.length > pageLimit;
+        const docs = hasMore ? snap.docs.slice(0, pageLimit) : snap.docs;
         onData(
-          snap.docs
-            .map((d) => mapMeetingDoc(d.id, d.data() as Record<string, unknown>))
-            .sort((a, b) => b.startAt.localeCompare(a.startAt)),
+          docs.map((d) => mapMeetingDoc(d.id, d.data() as Record<string, unknown>)),
+          { loadedCount: docs.length, hasMore, pageLimit },
         );
       },
-      (err) => onError?.(err),
+      (err) => {
+        if (!disposed) onError?.(err);
+      },
     );
   }
 
   const buckets = new Map<string, MeetingRecord[]>();
+  const bucketHasMore = new Map<string, boolean>();
   const emit = () => {
+    if (disposed) return;
     const merged = new Map<string, MeetingRecord>();
     for (const list of buckets.values()) {
       for (const m of list) merged.set(m.id, m);
     }
-    onData(Array.from(merged.values()).sort((a, b) => b.startAt.localeCompare(a.startAt)));
+    const sorted = Array.from(merged.values()).sort((a, b) => b.startAt.localeCompare(a.startAt));
+    const hasMore = Array.from(bucketHasMore.values()).some(Boolean);
+    onData(sorted, { loadedCount: sorted.length, hasMore, pageLimit });
   };
 
-  const watch = (key: string, q: ReturnType<typeof query>) =>
+  const watch = (key: string, q: ReturnType<typeof query>, cap: number) =>
     onSnapshot(
       q,
       (snap) => {
+        if (disposed) return;
+        const more = snap.docs.length > cap;
+        const docs = more ? snap.docs.slice(0, cap) : snap.docs;
+        bucketHasMore.set(key, more);
         buckets.set(
           key,
-          snap.docs.map((d) => mapMeetingDoc(d.id, d.data() as Record<string, unknown>)),
+          docs.map((d) => mapMeetingDoc(d.id, d.data() as Record<string, unknown>)),
         );
         emit();
       },
-      (err) => onError?.(err),
+      (err) => {
+        if (!disposed) onError?.(err);
+      },
     );
 
-  const nonDraftStatuses = [
-    'proposed',
-    'awaiting_approval',
-    'changes_requested',
-    'approved',
-    'scheduled',
-    'in_progress',
-    'completed',
-    'minutes_pending',
-    'minutes_under_review',
-    'finalized',
-    'archived',
-    'cancelled',
-    'rejected',
-  ];
+  const nonDraftStatuses = NON_DRAFT_MEETING_STATUSES;
+  const bucketCap = Math.min(pageLimit, 150);
 
   const unsubs: Unsubscribe[] = [
     watch(
       'all_members',
-      query(baseRef, where('visibility', '==', 'all_members'), where('status', 'in', nonDraftStatuses), limit(150)),
+      query(baseRef, where('visibility', '==', 'all_members'), where('status', 'in', nonDraftStatuses), limit(bucketCap + 1)),
+      bucketCap,
     ),
     watch(
       'invited',
-      query(baseRef, where('invitedUids', 'array-contains', params.uid), where('status', 'in', nonDraftStatuses), limit(100)),
+      query(baseRef, where('invitedUids', 'array-contains', params.uid), where('status', 'in', nonDraftStatuses), limit(101)),
+      100,
     ),
-    watch('proposedBy', query(baseRef, where('proposedByUid', '==', params.uid), limit(60))),
-    watch('organizer', query(baseRef, where('organizerUid', '==', params.uid), limit(60))),
+    watch('proposedBy', query(baseRef, where('proposedByUid', '==', params.uid), limit(61)), 60),
+    watch('organizer', query(baseRef, where('organizerUid', '==', params.uid), limit(61)), 60),
   ];
 
   if (params.role === 'super_admin' || params.role === 'secretary') {
     unsubs.push(
       watch(
         'executive',
-        query(baseRef, where('visibility', '==', 'executive_only'), where('status', 'in', nonDraftStatuses), limit(100)),
+        query(baseRef, where('visibility', '==', 'executive_only'), where('status', 'in', nonDraftStatuses), limit(101)),
+        100,
       ),
     );
   }
 
-  // 13 status alternatives × two projects stays within 30 disjunctions.
-  const projectIds = Array.from(new Set(params.projectIds.filter(Boolean)));
-  for (let i = 0; i < projectIds.length; i += 2) {
-    const chunk = projectIds.slice(i, i + 2);
+  // 13 status alternatives × two projects stays within Firestore's 30-disjunction cap.
+  const projectChunks = buildProjectMeetingChunks(params.projectIds, nonDraftStatuses.length, 30);
+  projectChunks.forEach((chunk, idx) => {
     unsubs.push(
       watch(
-        `proj_${i}`,
+        `proj_${idx}`,
         query(
           baseRef,
           where('visibility', '==', 'project_and_team'),
           where('projectId', 'in', chunk),
           where('status', 'in', nonDraftStatuses),
-          limit(100),
+          limit(101),
         ),
+        100,
       ),
     );
-  }
+  });
 
-  return () => unsubs.forEach((u) => u());
+  return () => {
+    disposed = true;
+    unsubs.forEach((u) => u());
+  };
 }
 
 export function subscribeMeetingResolutions(
@@ -313,6 +364,9 @@ export function subscribeMeetingDetailBundle(params: {
   canSeeAllAttendance: boolean;
   canSeeQrChallenge: boolean;
   canSeeRoomRegister: boolean;
+  rsvpLimit?: number;
+  attendanceLimit?: number;
+  onDetailMeta?: (meta: { rsvpHasMore: boolean; attendanceHasMore: boolean }) => void;
   onRsvps: (items: MeetingRsvpRecord[]) => void;
   onAttendance: (items: MeetingAttendanceRecord[]) => void;
   onMinutes: (item: MeetingMinutesRecord | null) => void;
@@ -322,12 +376,22 @@ export function subscribeMeetingDetailBundle(params: {
 }): Unsubscribe {
   const { db } = getFirebaseClient();
   const unsubs: Unsubscribe[] = [];
+  const rsvpCap = Math.max(25, params.rsvpLimit ?? 150);
+  const attCap = Math.max(25, params.attendanceLimit ?? 150);
+  let rsvpHasMore = false;
+  let attendanceHasMore = false;
+  const emitMeta = () => params.onDetailMeta?.({ rsvpHasMore, attendanceHasMore });
 
   if (params.canSeeAllRsvps) {
     unsubs.push(
       onSnapshot(
-        query(collection(db, COLLECTIONS.MEETING_RSVPS), where('meetingId', '==', params.meetingId), limit(250)),
-        (snap) => params.onRsvps(snap.docs.map((d) => ({ ...(d.data() as MeetingRsvpRecord), id: d.id }))),
+        query(collection(db, COLLECTIONS.MEETING_RSVPS), where('meetingId', '==', params.meetingId), orderBy(documentId()), limit(rsvpCap + 1)),
+        (snap) => {
+          rsvpHasMore = snap.docs.length > rsvpCap;
+          const docs = rsvpHasMore ? snap.docs.slice(0, rsvpCap) : snap.docs;
+          params.onRsvps(docs.map((d) => ({ ...(d.data() as MeetingRsvpRecord), id: d.id })));
+          emitMeta();
+        },
         () => params.onRsvps([]),
       ),
     );
@@ -344,8 +408,13 @@ export function subscribeMeetingDetailBundle(params: {
   if (params.canSeeAllAttendance) {
     unsubs.push(
       onSnapshot(
-        query(collection(db, COLLECTIONS.MEETING_ATTENDANCE), where('meetingId', '==', params.meetingId), limit(250)),
-        (snap) => params.onAttendance(snap.docs.map((d) => ({ ...(d.data() as MeetingAttendanceRecord), id: d.id }))),
+        query(collection(db, COLLECTIONS.MEETING_ATTENDANCE), where('meetingId', '==', params.meetingId), orderBy(documentId()), limit(attCap + 1)),
+        (snap) => {
+          attendanceHasMore = snap.docs.length > attCap;
+          const docs = attendanceHasMore ? snap.docs.slice(0, attCap) : snap.docs;
+          params.onAttendance(docs.map((d) => ({ ...(d.data() as MeetingAttendanceRecord), id: d.id })));
+          emitMeta();
+        },
         () => params.onAttendance([]),
       ),
     );
@@ -406,4 +475,112 @@ export function subscribeMeetingDetailBundle(params: {
   }
 
   return () => unsubs.forEach((u) => u());
+}
+
+export interface CursorPageResult<T> {
+  items: T[];
+  hasMore: boolean;
+  nextCursor: QueryDocumentSnapshot | null;
+}
+
+export async function fetchMeetingAttendancePage(
+  meetingId: string,
+  pageSize = 100,
+  cursor: QueryDocumentSnapshot | null = null,
+): Promise<CursorPageResult<MeetingAttendanceRecord>> {
+  const { db } = getFirebaseClient();
+  const base = collection(db, COLLECTIONS.MEETING_ATTENDANCE);
+  const q = cursor
+    ? query(base, where('meetingId', '==', meetingId), orderBy(documentId()), startAfter(cursor), limit(pageSize + 1))
+    : query(base, where('meetingId', '==', meetingId), orderBy(documentId()), limit(pageSize + 1));
+  const snap = await getDocs(q);
+  const hasMore = snap.docs.length > pageSize;
+  const docs = hasMore ? snap.docs.slice(0, pageSize) : snap.docs;
+  return {
+    items: docs.map((d) => ({ ...(d.data() as MeetingAttendanceRecord), id: d.id })),
+    hasMore,
+    nextCursor: docs.length > 0 ? docs[docs.length - 1] : null,
+  };
+}
+
+export async function fetchAllMeetingAttendance(meetingId: string, pageSize = 200): Promise<MeetingAttendanceRecord[]> {
+  const all: MeetingAttendanceRecord[] = [];
+  let cursor: QueryDocumentSnapshot | null = null;
+  for (let guard = 0; guard < 50; guard += 1) {
+    const page = await fetchMeetingAttendancePage(meetingId, pageSize, cursor);
+    all.push(...page.items);
+    if (!page.hasMore || !page.nextCursor) break;
+    cursor = page.nextCursor;
+  }
+  return all;
+}
+
+export async function fetchMeetingRsvpsPage(
+  meetingId: string,
+  pageSize = 100,
+  cursor: QueryDocumentSnapshot | null = null,
+): Promise<CursorPageResult<MeetingRsvpRecord>> {
+  const { db } = getFirebaseClient();
+  const base = collection(db, COLLECTIONS.MEETING_RSVPS);
+  const q = cursor
+    ? query(base, where('meetingId', '==', meetingId), orderBy(documentId()), startAfter(cursor), limit(pageSize + 1))
+    : query(base, where('meetingId', '==', meetingId), orderBy(documentId()), limit(pageSize + 1));
+  const snap = await getDocs(q);
+  const hasMore = snap.docs.length > pageSize;
+  const docs = hasMore ? snap.docs.slice(0, pageSize) : snap.docs;
+  return {
+    items: docs.map((d) => ({ ...(d.data() as MeetingRsvpRecord), id: d.id })),
+    hasMore,
+    nextCursor: docs.length > 0 ? docs[docs.length - 1] : null,
+  };
+}
+
+export async function fetchAllMeetingRsvps(meetingId: string, pageSize = 200): Promise<MeetingRsvpRecord[]> {
+  const all: MeetingRsvpRecord[] = [];
+  let cursor: QueryDocumentSnapshot | null = null;
+  for (let guard = 0; guard < 50; guard += 1) {
+    const page = await fetchMeetingRsvpsPage(meetingId, pageSize, cursor);
+    all.push(...page.items);
+    if (!page.hasMore || !page.nextCursor) break;
+    cursor = page.nextCursor;
+  }
+  return all;
+}
+
+export async function fetchMeetingsPage(
+  pageSize = 100,
+  cursor: QueryDocumentSnapshot | null = null,
+): Promise<CursorPageResult<MeetingRecord>> {
+  const { db } = getFirebaseClient();
+  const base = collection(db, COLLECTIONS.MEETINGS);
+  const q = cursor
+    ? query(base, orderBy('startAt', 'desc'), startAfter(cursor), limit(pageSize + 1))
+    : query(base, orderBy('startAt', 'desc'), limit(pageSize + 1));
+  const snap = await getDocs(q);
+  const hasMore = snap.docs.length > pageSize;
+  const docs = hasMore ? snap.docs.slice(0, pageSize) : snap.docs;
+  return {
+    items: docs.map((d) => mapMeetingDoc(d.id, d.data() as Record<string, unknown>)),
+    hasMore,
+    nextCursor: docs.length > 0 ? docs[docs.length - 1] : null,
+  };
+}
+
+export async function fetchMeetingResolutionsPage(
+  pageSize = 100,
+  cursor: QueryDocumentSnapshot | null = null,
+): Promise<CursorPageResult<MeetingResolutionRecord>> {
+  const { db } = getFirebaseClient();
+  const base = collection(db, COLLECTIONS.MEETING_RESOLUTIONS);
+  const q = cursor
+    ? query(base, orderBy('createdAt', 'desc'), startAfter(cursor), limit(pageSize + 1))
+    : query(base, orderBy('createdAt', 'desc'), limit(pageSize + 1));
+  const snap = await getDocs(q);
+  const hasMore = snap.docs.length > pageSize;
+  const docs = hasMore ? snap.docs.slice(0, pageSize) : snap.docs;
+  return {
+    items: docs.map((d) => ({ ...(d.data() as MeetingResolutionRecord), id: d.id })),
+    hasMore,
+    nextCursor: docs.length > 0 ? docs[docs.length - 1] : null,
+  };
 }

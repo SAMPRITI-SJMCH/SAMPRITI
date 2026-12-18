@@ -30,7 +30,7 @@
 - Change proposal policy, room settings and the default minutes workflow in **Admin Studio → Meetings & Rooms**, then publish the configuration. Leave proposal self-approval off unless the society authorizes the active Super Admin exception. The setting does not let other proposers approve their own meetings.
 - Use distinct authorized reviewers for joint or sequential minutes. Committee approval supports two or three designated reviewers and requires unanimity. Save drafts explicitly; if another editor has saved a newer revision, reload and reconcile before saving. Amend finalized minutes with a recorded reason; do not overwrite the approved version.
 - On Spark, a QR check-in requires organizer verification before attendance credits are eligible. When a credit release is interrupted, refresh and review the remaining eligible entries before retrying. Completed individual awards are recorded and are not issued twice.
-- Official document generation requires the relevant export permission. Meeting downloads and existing browser backup categories do not constitute a complete institutional or Firebase recovery backup; the current backup catalogue does not include meeting records.
+- Official document generation requires the relevant export permission. Meeting, project, and calendar records are included across the 13 Backup Centre categories (excluding active QR tokens, private reminders, and confidential RSVP absence notes), though browser exports still do not constitute a complete Firebase infrastructure recovery backup.
 
 ---
 

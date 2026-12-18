@@ -69,6 +69,8 @@ export const MeetingsPage: React.FC = () => {
   const { config } = useConfiguration();
   const {
     meetings,
+    meetingsMeta,
+    loadMoreMeetings,
     meetingResolutions,
     meetingActionItems,
     roomBookings,
@@ -568,6 +570,16 @@ export const MeetingsPage: React.FC = () => {
                 <ChevronRight className="h-5 w-5 text-slate-400 shrink-0 self-end sm:self-center" />
               </button>
             ))
+          )}
+          {meetingsMeta.hasMore && (
+            <div className="portal-card p-4 flex flex-col sm:flex-row sm:items-center justify-between gap-3 border-amber-200 bg-amber-50/70">
+              <p className="text-xs text-amber-900">
+                Showing {meetingsMeta.loadedCount} loaded meetings (page limit reached; additional records exist).
+              </p>
+              <button type="button" onClick={loadMoreMeetings} className="btn-secondary text-xs shrink-0">
+                Load More Meetings
+              </button>
+            </div>
           )}
         </div>
       )}

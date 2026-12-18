@@ -1,17 +1,17 @@
 # SAMPRITI Backup & Disaster Recovery Guide
 
 ## 1. Browser Exports vs. Full Infrastructure Disaster Recovery
-The portal's **Admin Studio → System & Recovery → Backup Centre** generates structured **JSON backups** (with canonical SHA-256 checksums and record manifests) and **formula-safe CSV exports** for all 10 society data categories.
+The portal's **Admin Studio → System & Recovery → Backup Centre** generates structured **JSON backups** (with canonical SHA-256 checksums and record manifests) and **formula-safe CSV exports** for all 13 society data categories (see [INSTITUTIONAL_BACKUP_COVERAGE.md](./INSTITUTIONAL_BACKUP_COVERAGE.md)).
 
 **What a browser backup DOES cover:**
-- Firestore portal documents (`config_*`, `members`, `role_definitions`, `academic_sessions`, `events`, `public_events`, `tasks`, `task_submissions`, `workflow_*`, `form_*`, `event_registrations`, `credit_transactions`, `website_*`, `publications`, `editorial_boards`).
+- Firestore portal documents (`config_*`, `members`, `role_definitions`, `academic_sessions`, `events`, `public_events`, `tasks`, `task_submissions`, `workflow_*`, `projects`, `project_milestones`, `project_templates`, `project_updates`, `meetings`, `meeting_attendance`, `meeting_minutes`, `meeting_minutes_versions`, `meeting_resolutions`, `meeting_action_items`, `room_bookings`, `room_usage_registers`, `calendar_events`, `announcements`, `announcement_acknowledgements`, `form_*`, `event_registrations`, `credit_transactions`, `website_*`, `publications`, `editorial_boards`).
 - Media asset **metadata, captions, alt text, usage arrays, and Storage paths/URLs** (`media_assets`).
 - Explicitly authorized `members/{uid}/private/contact` phone numbers ONLY when opted in by a Super Admin or dual `continuity.backup` + `member_directory.manage` holder.
 
 **What a browser backup does NOT cover:**
 - Firebase Auth user accounts, password hashes, OAuth providers, or custom claims.
 - Binary files stored inside Google Cloud / Firebase Storage (`cms_media/*`, `/events/*`, `/tasks/*`, `/competition_entries/*`).
-- Bootstrapped custody locks (`system_settings/bootstrap`, `system_settings/succession`) or anonymous judging UID mappings (`event_entry_links`).
+- Bootstrapped custody locks (`system_settings/bootstrap`, `system_settings/succession`), anonymous judging UID mappings (`event_entry_links`), active QR tokens (`meeting_qr_challenges`), confidential RSVP absence notes (`meeting_rsvps.absenceReason`), and private reminders (`personal_reminders`).
 - **A browser export is NOT a complete Firebase disaster-recovery backup.**
 
 ---

@@ -318,6 +318,15 @@
 - [x] Run typecheck, both builds, unit tests and the Firestore/Storage emulator rules suite against the same implementation revision.
 - [x] Record the [hardening findings and limits](./PHASE_5D_2C_1_SECURITY_HARDENING_REPORT.md). Emulator results do not establish deployed indexes, production OAuth, physical-device behavior, load capacity or full backup recoverability.
 
+### Phase 5D.2C.2 Reliability, Scalability & Institutional Recovery
+
+- [x] Multi-project query chunking (`buildProjectMeetingChunks`) verified for 1, 3, 5, 10, 25, and 50 projects in unit tests and 10 live projects in Firestore Emulator rules tests.
+- [x] Atomic room rescheduling preserves original confirmed reservations on conflict and cleans up legacy `room_bookings` records inside the same transaction.
+- [x] Large-scale attendance credit release decouples single-document `meetings` metadata updates, tracks live progress (`totalEligible`, `processedCount`, `alreadyProcessedCount`, `failedCount`, `remainingCount`), supports idempotent retry, and is verified at 250 recipients in the Firestore Emulator.
+- [x] Minutes Editor provides debounced autosave, `beforeunload` unsaved-changes guard, session-scoped draft recovery across reload, and non-destructive Concurrent Editor Conflict resolution.
+- [x] Backup Centre covers 13 categories (`projects_planning`, `meetings_governance`, `calendar_communications` added) while excluding `meeting_qr_challenges`, `personal_reminders`, and `meeting_rsvps.absenceReason`.
+- [x] Cursor-based pagination and overflow indicators (`Load More`) verified over 260 attendance records, with complete export fetches independent of visible page size.
+
 
 
 

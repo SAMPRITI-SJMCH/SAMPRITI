@@ -120,8 +120,11 @@ describe('Stage 2.6 Institutional Continuity, Backup, Recovery, Assets & Handboo
     ]);
   });
 
-  it('covers all 10 export categories, 21 handbook topics, and blocks continuity defaults for regular secretaries', () => {
-    expect(BACKUP_CATEGORY_CATALOG).toHaveLength(10);
+  it('covers all 13 export categories, 21 handbook topics, and blocks continuity defaults for regular secretaries', () => {
+    expect(BACKUP_CATEGORY_CATALOG).toHaveLength(13);
+    expect(BACKUP_CATEGORY_CATALOG.map((c) => c.id)).toEqual(
+      expect.arrayContaining(['projects_planning', 'meetings_governance', 'calendar_communications']),
+    );
     expect(ADMINISTRATOR_HANDBOOK_ARTICLES).toHaveLength(21);
 
     const secPerms = getBuiltinTierPermissions('secretary');
@@ -132,6 +135,7 @@ describe('Stage 2.6 Institutional Continuity, Backup, Recovery, Assets & Handboo
     const sanitized = sanitizeRecordForExport({
       uid: 'u1',
       phone: '+91-900',
+      absenceReason: 'Confidential medical leave',
       password: 'secret',
       accessToken: 'tok',
       nested: { privateKey: 'PEM', safe: 'ok' },

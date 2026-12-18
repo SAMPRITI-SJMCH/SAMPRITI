@@ -4,10 +4,14 @@ import {
   collection,
   doc,
   getDoc,
+  getDocs,
+  limit,
+  query,
   runTransaction,
   serverTimestamp,
   setDoc,
   updateDoc,
+  where,
   writeBatch,
 } from 'firebase/firestore';
 import { getFirebaseClient } from '@/services/firebase/client';
@@ -337,11 +341,32 @@ export async function transitionMeetingLifecycleSpark(payload: {
                   : 'changes_requested';
 
   const deciding = ['proposed','awaiting_approval','changes_requested'].includes(cur.status);
+  const legacyBookedRefs = release
+    ? (
+        await getDocs(
+          query(
+            collection(db, COLLECTIONS.ROOM_BOOKINGS),
+            where('meetingId', '==', cur.id),
+            where('status', '==', 'confirmed'),
+            limit(48),
+          ),
+        ).catch(() => null)
+      )?.docs.map((d) => d.ref) || []
+    : [];
+
   await runTransaction(db, async tx => {
     const latest = await tx.get(ref);
     if (!latest.exists() || latest.data().updatedAt !== cur.updatedAt || latest.data().status !== cur.status)
       throw new Error('Meeting changed. Refresh before continuing.');
-    const oldRefs = previous.map(s => doc(db,COLLECTIONS.ROOM_BOOKINGS,cur.roomId + '__' + s.slotKey));
+    const oldRefMap = new Map<string, ReturnType<typeof doc>>();
+    for (const s of previous) {
+      const r = doc(db, COLLECTIONS.ROOM_BOOKINGS, cur.roomId + '__' + s.slotKey);
+      oldRefMap.set(r.id, r);
+    }
+    for (const r of legacyBookedRefs) {
+      oldRefMap.set(r.id, r);
+    }
+    const oldRefs = Array.from(oldRefMap.values());
     const newRefs = slots.map(s => doc(db,COLLECTIONS.ROOM_BOOKINGS,nextRoomId + '__' + s.slotKey));
     const old = await Promise.all(oldRefs.map(r => tx.get(r)));
     const held = await Promise.all(newRefs.map(r => tx.get(r)));
@@ -638,81 +663,176 @@ export async function markOrganizerAttendanceSpark(payload: {
   );
 }
 
+export interface CreditReleaseProgress {
+  totalEligible: number;
+  processedCount: number;
+  alreadyProcessedCount: number;
+  failedCount: number;
+  remainingCount: number;
+  failedRecipients: Array<{ uid: string; memberName: string; reason: string }>;
+  status: 'running' | 'completed' | 'partial' | 'failed';
+}
+
 export async function releaseMeetingAttendanceCreditsSpark(payload: {
   meetingId: string;
   awards: Array<{ uid: string; memberName: string; amount: number }>;
   actorRole: UserRole;
   actorName: string;
-}): Promise<{ awardedCount: number }> {
+  onProgress?: (progress: CreditReleaseProgress) => void;
+}): Promise<{
+  awardedCount: number;
+  alreadyProcessedCount: number;
+  failedRecipients: Array<{ uid: string; memberName: string; reason: string }>;
+  totalEligible: number;
+  status: 'completed' | 'partial' | 'failed';
+}> {
   const { user, db } = assertSignedIn();
-  if (payload.awards.length === 0) return { awardedCount: 0 };
+  const eligible = payload.awards.filter((row) => row.uid !== user.uid && row.amount > 0);
+  const totalEligible = eligible.length;
+  if (totalEligible === 0) {
+    return {
+      awardedCount: 0,
+      alreadyProcessedCount: 0,
+      failedRecipients: [],
+      totalEligible: 0,
+      status: 'completed',
+    };
+  }
 
   const meetingRef = doc(db, COLLECTIONS.MEETINGS, payload.meetingId);
   // Each recipient is a separate atomic unit. A retry skips already committed ledger IDs.
   let awardedCount = 0;
-  for (const row of payload.awards) {
-    if (row.uid === user.uid || row.amount <= 0) continue;
+  let alreadyProcessedCount = 0;
+  const failedRecipients: Array<{ uid: string; memberName: string; reason: string }> = [];
+
+  const emitProgress = (running: boolean) => {
+    const completed = awardedCount + alreadyProcessedCount + failedRecipients.length;
+    const remainingCount = Math.max(0, totalEligible - completed);
+    const status: CreditReleaseProgress['status'] = running
+      ? 'running'
+      : failedRecipients.length === 0
+        ? 'completed'
+        : awardedCount > 0 || alreadyProcessedCount > 0
+          ? 'partial'
+          : 'failed';
+    payload.onProgress?.({
+      totalEligible,
+      processedCount: awardedCount,
+      alreadyProcessedCount,
+      failedCount: failedRecipients.length,
+      remainingCount,
+      failedRecipients: [...failedRecipients],
+      status,
+    });
+  };
+
+  emitProgress(true);
+
+  for (const row of eligible) {
     const txId = 'mtg_att_' + payload.meetingId + '_' + row.uid;
     const txRef = doc(db, COLLECTIONS.CREDIT_TRANSACTIONS, txId);
     const memRef = doc(db, COLLECTIONS.MEMBERS, row.uid);
-    const applied = await runTransaction(db, async batch => {
-      const [meetingSnap, existingTx, memSnap] = await Promise.all([
-        batch.get(meetingRef), batch.get(txRef), batch.get(memRef),
-      ]);
-      if (existingTx.exists()) return false;
-      if (!meetingSnap.exists() || !memSnap.exists()) throw new Error('Meeting or recipient no longer exists.');
-      const meeting = meetingSnap.data() as MeetingRecord;
-      if (meeting.attendanceStatus !== 'finalized' || !meeting.attendanceCreditPolicy.enabled)
-        throw new Error('Finalized attendance with an enabled credit policy is required.');
-      const prevTotal = Number(memSnap.data().stats?.totalCredits || 0);
-      const now = new Date().toISOString();
-      batch.set(txRef, {
-        id: txId,
-        memberUid: row.uid,
-        type: 'meeting_attendance',
-        meetingId: payload.meetingId,
-        amount: row.amount,
-        reason: `Verified attendance: ${meeting.referenceNumber} — ${meeting.title}`,
-        sessionId: meeting.sessionId || null,
-        issuedByUid: user.uid,
-        issuedByRole: payload.actorRole,
-        createdAt: now,
+    try {
+      const applied = await runTransaction(db, async (batch) => {
+        const [meetingSnap, existingTx, memSnap] = await Promise.all([
+          batch.get(meetingRef),
+          batch.get(txRef),
+          batch.get(memRef),
+        ]);
+        if (existingTx.exists()) return false;
+        if (!meetingSnap.exists() || !memSnap.exists()) {
+          throw new Error('Meeting or recipient record no longer exists.');
+        }
+        const meeting = meetingSnap.data() as MeetingRecord;
+        if (meeting.attendanceStatus !== 'finalized' || !meeting.attendanceCreditPolicy.enabled) {
+          throw new Error('Finalized attendance with an enabled credit policy is required.');
+        }
+        const prevTotal = Number(memSnap.data().stats?.totalCredits || 0);
+        const now = new Date().toISOString();
+        batch.set(txRef, {
+          id: txId,
+          memberUid: row.uid,
+          type: 'meeting_attendance',
+          meetingId: payload.meetingId,
+          amount: row.amount,
+          reason: `Verified attendance: ${meeting.referenceNumber} — ${meeting.title}`,
+          sessionId: meeting.sessionId || null,
+          issuedByUid: user.uid,
+          issuedByRole: payload.actorRole,
+          createdAt: now,
+        });
+
+        batch.update(memRef, {
+          'stats.totalCredits': prevTotal + row.amount,
+          'stats.lastCreditTxId': txId,
+          updatedAt: now,
+        });
+
+        batch.update(doc(db, COLLECTIONS.MEETING_ATTENDANCE, `${payload.meetingId}__${row.uid}`), {
+          creditsAwarded: row.amount,
+          creditTransactionId: txId,
+          updatedAt: now,
+        });
+        return true;
       });
 
-      batch.update(memRef, {
-        'stats.totalCredits': prevTotal + row.amount,
-        'stats.lastCreditTxId': txId,
-        updatedAt: now,
+      if (applied) {
+        awardedCount++;
+      } else {
+        alreadyProcessedCount++;
+      }
+    } catch (err) {
+      failedRecipients.push({
+        uid: row.uid,
+        memberName: row.memberName,
+        reason: err instanceof Error ? err.message : 'Transaction failed',
       });
-
-      batch.update(doc(db, COLLECTIONS.MEETING_ATTENDANCE, `${payload.meetingId}__${row.uid}`), {
-        creditsAwarded: row.amount,
-        creditTransactionId: txId,
-        updatedAt: now,
-      });
-      batch.update(meetingRef, {
-        'attendanceCreditPolicy.releasedAt': now,
-        'attendanceCreditPolicy.releasedByUid': user.uid,
-        'attendanceCreditPolicy.approvedByUid': user.uid,
-        'attendanceCreditPolicy.approvedByName': payload.actorName,
-        'attendanceCreditPolicy.approvedAt': now,
-        history: [
-          ...(meeting.history || []),
-          {
-            action: 'credits_released',
-            actorUid: user.uid,
-            actorName: payload.actorName,
-            note: 'Verified award: ' + txId,
-            timestamp: now,
-          },
-        ],
-        updatedAt: now,
-      });
-      return true;
-    });
-    if (applied) awardedCount++;
+    }
+    emitProgress(true);
   }
-  return { awardedCount };
+
+  if (awardedCount > 0) {
+    try {
+      const mSnap = await getDoc(meetingRef);
+      if (mSnap.exists()) {
+        const meeting = mSnap.data() as MeetingRecord;
+        const existingHistory = Array.isArray(meeting.history) ? meeting.history : [];
+        const now = new Date().toISOString();
+        await updateDoc(meetingRef, {
+          'attendanceCreditPolicy.releasedAt': now,
+          'attendanceCreditPolicy.releasedByUid': user.uid,
+          'attendanceCreditPolicy.approvedByUid': user.uid,
+          'attendanceCreditPolicy.approvedByName': payload.actorName,
+          'attendanceCreditPolicy.approvedAt': now,
+          history: [
+            ...existingHistory.slice(-49),
+            {
+              action: 'credits_released',
+              actorUid: user.uid,
+              actorName: payload.actorName,
+              note: `Verified attendance credit release (${awardedCount} awarded of ${totalEligible} eligible)`,
+              timestamp: now,
+            },
+          ],
+          updatedAt: now,
+        });
+      }
+    } catch {
+      // Recipient ledgers are already committed atomically; metadata update is non-blocking.
+    }
+  }
+
+  emitProgress(false);
+  const finalStatus: 'completed' | 'partial' | 'failed' =
+    failedRecipients.length === 0 ? 'completed' : awardedCount > 0 || alreadyProcessedCount > 0 ? 'partial' : 'failed';
+
+  return {
+    awardedCount,
+    alreadyProcessedCount,
+    failedRecipients,
+    totalEligible,
+    status: finalStatus,
+  };
 }
 
 export async function saveMeetingMinutesDraftSpark(payload: {

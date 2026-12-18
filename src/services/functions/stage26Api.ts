@@ -102,6 +102,9 @@ export const stage26Api = {
       'Firebase Auth passwords, tokens, and service account credentials (never exported)',
       'system_settings/bootstrap & system_settings/succession custody secrets',
       'event_entry_links & anonymous judge score identity mappings',
+      'meeting_qr_challenges (active QR check-in challenge tokens)',
+      'meeting_rsvps.absenceReason (confidential member absence explanations)',
+      'personal_reminders (private member-only reminders)',
       'Binary Firebase Storage files (only media_assets metadata & URLs/paths are exported)',
     ];
 

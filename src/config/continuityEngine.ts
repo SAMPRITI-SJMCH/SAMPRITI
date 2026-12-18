@@ -78,6 +78,33 @@ export const BACKUP_CATEGORY_CATALOG: BackupCategoryDefinition[] = [
     collections: [COLLECTIONS.TASKS, COLLECTIONS.TASK_SUBMISSIONS, COLLECTIONS.TEAMS, COLLECTIONS.WORKFLOW_TEMPLATES, COLLECTIONS.WORKFLOW_VERSIONS],
   },
   {
+    id: 'projects_planning',
+    label: 'Projects, Milestones, Templates & Updates',
+    description: 'Multi-team projects, milestones, reusable project templates, and authorized project discussions/updates.',
+    collections: [COLLECTIONS.PROJECTS, COLLECTIONS.PROJECT_MILESTONES, COLLECTIONS.PROJECT_TEMPLATES, COLLECTIONS.PROJECT_UPDATES],
+  },
+  {
+    id: 'meetings_governance',
+    label: 'Meetings, Attendance, Minutes & Rooms',
+    description: 'Meetings, agendas, verified attendance, Minutes & immutable versions, resolutions, action items, room bookings, and room registers (excludes active QR challenges and confidential RSVP absence notes).',
+    collections: [
+      COLLECTIONS.MEETINGS,
+      COLLECTIONS.MEETING_ATTENDANCE,
+      COLLECTIONS.MEETING_MINUTES,
+      COLLECTIONS.MEETING_MINUTES_VERSIONS,
+      COLLECTIONS.MEETING_RESOLUTIONS,
+      COLLECTIONS.MEETING_ACTION_ITEMS,
+      COLLECTIONS.ROOM_BOOKINGS,
+      COLLECTIONS.ROOM_USAGE_REGISTERS,
+    ],
+  },
+  {
+    id: 'calendar_communications',
+    label: 'Calendar Events, Announcements & Acknowledgements',
+    description: 'Authorized society calendar events, announcements, and announcement acknowledgements (excludes private personal reminders).',
+    collections: [COLLECTIONS.CALENDAR_EVENTS, COLLECTIONS.ANNOUNCEMENTS, COLLECTIONS.ANNOUNCEMENT_ACKNOWLEDGEMENTS],
+  },
+  {
     id: 'forms_registrations',
     label: 'Forms & Permitted Registrations',
     description: 'Dynamic form schemas, immutable form versions, recorded responses, and permitted event registrations (excludes blind entry UID links).',
@@ -148,7 +175,7 @@ export function sanitizeRecordForExport(
     const keyLower = k.toLowerCase();
     if (SECRET_FIELD_NAMES.has(keyLower)) continue;
     if (keyLower === 'phone' && !options.allowPrivatePhone) continue;
-    if (keyLower === 'uploadkey' || keyLower === 'deviceids') continue;
+    if (keyLower === 'uploadkey' || keyLower === 'deviceids' || keyLower === 'absencereason') continue;
     if (v && typeof v === 'object' && !Array.isArray(v)) {
       out[k] = sanitizeRecordForExport(v as Record<string, unknown>, options);
     } else if (Array.isArray(v)) {

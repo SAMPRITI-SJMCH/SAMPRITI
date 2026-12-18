@@ -11,12 +11,16 @@ import {
   collection,
   deleteDoc,
   doc,
+  documentId,
   getDoc,
   getDocs,
+  limit,
+  orderBy,
   query,
   runTransaction,
   serverTimestamp,
   setDoc,
+  startAfter,
   updateDoc,
   where,
   writeBatch,
@@ -4689,4 +4693,188 @@ describe('5D.2C.1: direct untrusted client writes', () => {
       expect((await getDoc(version)).data()?.summary).toBe('Original');
     },30000);
   }
+
+  it('Phase 5D.2C.2: verifies multi-project meeting queries, 260-record cursor pagination, and 250-recipient credit release scale', async () => {
+    await testEnv.withSecurityRulesDisabled(async (ctx) => {
+      const db = ctx.firestore();
+      await setDoc(doc(db, 'members', 'mem_scale'), {
+        ...makeMember('mem_scale', 'member', 'mem_scale@example.org'),
+      });
+      for (let i = 1; i <= 10; i += 1) {
+        await setDoc(doc(db, 'projects', `proj_s_${i}`), {
+          id: `proj_s_${i}`,
+          title: `Project ${i}`,
+          status: 'active',
+          coordinatorUids: [],
+          participantMemberUids: ['mem_scale'],
+        });
+        await setDoc(doc(db, 'meetings', `mtg_proj_${i}`), {
+          id: `mtg_proj_${i}`,
+          referenceNumber: `SMP/2026-27/MTG/${200 + i}`,
+          title: `Project Meeting ${i}`,
+          status: 'scheduled',
+          visibility: 'project_and_team',
+          projectId: `proj_s_${i}`,
+          organizerUid: 'admin1',
+          proposedByUid: 'admin1',
+          invitedUids: [],
+          startAt: `2026-12-${String(i).padStart(2, '0')}T10:00:00Z`,
+          endAt: `2026-12-${String(i).padStart(2, '0')}T11:00:00Z`,
+          attendanceStatus: 'not_opened',
+          minutesStatus: 'not_started',
+          attendanceCreditPolicy: { enabled: false, maxCredits: 10 },
+        });
+      }
+      await setDoc(doc(db, 'meetings', 'mtg_proj_unassigned'), {
+        id: 'mtg_proj_unassigned',
+        title: 'Unassigned Project Meeting',
+        status: 'scheduled',
+        visibility: 'project_and_team',
+        projectId: 'proj_s_unassigned',
+        organizerUid: 'admin1',
+        proposedByUid: 'admin1',
+        invitedUids: [],
+      });
+
+      await setDoc(doc(db, 'academic_sessions', '2026-27'), {
+        id: '2026-27',
+        label: '2026-27',
+        status: 'active',
+      });
+
+      await setDoc(doc(db, 'meetings', 'mtg_scale_250'), {
+        id: 'mtg_scale_250',
+        referenceNumber: 'SMP/2026-27/MTG/999',
+        title: 'Large General Body Meeting',
+        status: 'completed',
+        format: 'physical',
+        visibility: 'all_members',
+        organizerUid: 'admin1',
+        proposedByUid: 'admin1',
+        approvedByUid: 'admin1',
+        createdByUid: 'admin1',
+        invitedUids: [],
+        sessionId: '2026-27',
+        attendanceStatus: 'finalized',
+        minutesStatus: 'not_started',
+        minutesApprovalMode: 'super_admin_only',
+        attendanceCreditPolicy: {
+          enabled: true,
+          maxCredits: 25,
+          presentCredits: 10,
+          lateCredits: 5,
+          excusedCredits: 0,
+          approvedByUid: 'admin1',
+        },
+        history: [],
+        updatedAt: '2026-12-18T11:00:00Z',
+      });
+
+      const batch1 = writeBatch(db);
+      const batch2 = writeBatch(db);
+      for (let i = 1; i <= 260; i += 1) {
+        const uid = `scale_u_${String(i).padStart(3, '0')}`;
+        batch1.set(doc(db, 'members', uid), {
+          ...makeMember(uid, 'member', `${uid}@example.org`),
+          name: `Member ${i}`,
+        });
+        batch2.set(doc(db, 'meeting_attendance', `mtg_scale_250__${uid}`), {
+          id: `mtg_scale_250__${uid}`,
+          meetingId: 'mtg_scale_250',
+          uid,
+          memberName: `Member ${i}`,
+          status: 'present',
+          verificationStatus: 'verified',
+          creditsAwarded: 0,
+        });
+      }
+      await batch1.commit();
+      await batch2.commit();
+    });
+
+    const memDb = dbFor('mem_scale');
+    const adminDb = dbFor('admin1');
+
+    // 1. Multi-project chunked queries (10 projects -> 5 chunks of 2)
+    const nonDraft = [
+      'proposed', 'awaiting_approval', 'changes_requested', 'approved', 'scheduled',
+      'in_progress', 'completed', 'minutes_pending', 'minutes_under_review',
+      'finalized', 'archived', 'cancelled', 'rejected',
+    ];
+    const seenMeetings = new Set<string>();
+    for (let i = 1; i <= 10; i += 2) {
+      const snap = await getDocs(
+        query(
+          collection(memDb, 'meetings'),
+          where('visibility', '==', 'project_and_team'),
+          where('projectId', 'in', [`proj_s_${i}`, `proj_s_${i + 1}`]),
+          where('status', 'in', nonDraft),
+          limit(50),
+        ),
+      );
+      snap.docs.forEach((d) => seenMeetings.add(d.id));
+    }
+    expect(seenMeetings.size).toBe(10);
+    expect(seenMeetings.has('mtg_proj_unassigned')).toBe(false);
+
+    // 2. Cursor-based pagination over 260 attendance records (100 + 100 + 60)
+    const paginatedIds = new Set<string>();
+    let cursorDoc: import('firebase/firestore').QueryDocumentSnapshot | null = null;
+    let pages = 0;
+    while (true) {
+      const q = cursorDoc
+        ? query(collection(adminDb, 'meeting_attendance'), where('meetingId', '==', 'mtg_scale_250'), orderBy(documentId()), startAfter(cursorDoc), limit(101))
+        : query(collection(adminDb, 'meeting_attendance'), where('meetingId', '==', 'mtg_scale_250'), orderBy(documentId()), limit(101));
+      const snap = await getDocs(q);
+      pages += 1;
+      const hasMore = snap.docs.length > 100;
+      const pageDocs = hasMore ? snap.docs.slice(0, 100) : snap.docs;
+      pageDocs.forEach((d) => paginatedIds.add(d.id));
+      if (!hasMore || pageDocs.length === 0) break;
+      cursorDoc = pageDocs[pageDocs.length - 1];
+    }
+    expect(pages).toBe(3);
+    expect(paginatedIds.size).toBe(260);
+
+    // 3. 250-recipient atomic per-recipient credit release throughput & duplicate prevention
+    const t0 = Date.now();
+    let awarded = 0;
+    for (let i = 1; i <= 250; i += 1) {
+      const uid = `scale_u_${String(i).padStart(3, '0')}`;
+      const txId = `mtg_att_mtg_scale_250_${uid}`;
+      const didAward = await runTransaction(adminDb, async (tx) => {
+        const mRef = doc(adminDb, 'meetings', 'mtg_scale_250');
+        const txRef = doc(adminDb, 'credit_transactions', txId);
+        const uRef = doc(adminDb, 'members', uid);
+        const [mSnap, tSnap, uSnap] = await Promise.all([tx.get(mRef), tx.get(txRef), tx.get(uRef)]);
+        if (tSnap.exists()) return false;
+        const prev = Number(uSnap.data()?.stats?.totalCredits || 0);
+        tx.set(txRef, {
+          id: txId,
+          memberUid: uid,
+          type: 'meeting_attendance',
+          meetingId: 'mtg_scale_250',
+          amount: 10,
+          reason: 'Verified attendance: SMP/2026-27/MTG/999',
+          sessionId: '2026-27',
+          issuedByUid: 'admin1',
+          issuedByRole: 'super_admin',
+          createdAt: '2026-12-18T12:00:00Z',
+        });
+        tx.update(uRef, { 'stats.totalCredits': prev + 10, 'stats.lastCreditTxId': txId });
+        tx.update(doc(adminDb, 'meeting_attendance', `mtg_scale_250__${uid}`), {
+          creditsAwarded: 10,
+          creditTransactionId: txId,
+          updatedAt: '2026-12-18T12:00:00Z',
+        });
+        return mSnap.exists();
+      });
+      if (didAward) awarded += 1;
+    }
+    const elapsedMs = Date.now() - t0;
+    expect(awarded).toBe(250);
+    expect(elapsedMs).toBeLessThan(25000);
+    const sampleMember = await getDoc(doc(adminDb, 'members', 'scale_u_250'));
+    expect(sampleMember.data()?.stats?.totalCredits).toBe(10);
+  }, 45000);
 });

@@ -188,6 +188,8 @@ interface PortalDataContextValue {
   calendarEvents: import('@/types/domain').CalendarEventRecord[];
   personalReminders: import('@/types/domain').PersonalReminder[];
   meetings: import('@/types/domain').MeetingRecord[];
+  meetingsMeta: { loadedCount: number; hasMore: boolean; pageLimit: number };
+  loadMoreMeetings: () => void;
   meetingResolutions: import('@/types/domain').MeetingResolutionRecord[];
   meetingActionItems: import('@/types/domain').MeetingActionItemRecord[];
   roomBookings: import('@/types/domain').RoomBookingSlotRecord[];
@@ -265,6 +267,12 @@ export const PortalDataProvider: React.FC<{ children: React.ReactNode }> = ({ ch
   const [calendarEvents, setCalendarEvents] = useState<import('@/types/domain').CalendarEventRecord[]>([]);
   const [personalReminders, setPersonalReminders] = useState<import('@/types/domain').PersonalReminder[]>([]);
   const [meetings, setMeetings] = useState<import('@/types/domain').MeetingRecord[]>([]);
+  const [meetingsLimit, setMeetingsLimit] = useState<number>(150);
+  const [meetingsMeta, setMeetingsMeta] = useState<{ loadedCount: number; hasMore: boolean; pageLimit: number }>({
+    loadedCount: 0,
+    hasMore: false,
+    pageLimit: 150,
+  });
   const [meetingResolutions, setMeetingResolutions] = useState<import('@/types/domain').MeetingResolutionRecord[]>([]);
   const [meetingActionItems, setMeetingActionItems] = useState<import('@/types/domain').MeetingActionItemRecord[]>([]);
   const [roomBookings, setRoomBookings] = useState<import('@/types/domain').RoomBookingSlotRecord[]>([]);
@@ -685,8 +693,12 @@ export const PortalDataProvider: React.FC<{ children: React.ReactNode }> = ({ ch
         uid: identityUid,
         role: effectiveRole,
         projectIds,
+        pageLimit: meetingsLimit,
       },
-      setMeetings,
+      (items, meta) => {
+        setMeetings(items);
+        if (meta) setMeetingsMeta(meta);
+      },
       pushError('meetings'),
     );
     const unsubRes = subscribeMeetingResolutions(
@@ -724,9 +736,19 @@ export const PortalDataProvider: React.FC<{ children: React.ReactNode }> = ({ ch
     canReadAllActionItems,
     canReadAllProjects,
     memberProjectIdsKey,
+    meetingsLimit,
     syncGeneration,
     pushError,
   ]);
+
+  useEffect(() => {
+    setMeetingsLimit(150);
+    setMeetingsMeta({ loadedCount: 0, hasMore: false, pageLimit: 150 });
+  }, [identityUid]);
+
+  const loadMoreMeetings = useCallback(() => {
+    setMeetingsLimit((prev) => Math.min(2000, prev + 150));
+  }, []);
 
   const activeSession = useMemo(
     () =>
@@ -946,6 +968,8 @@ export const PortalDataProvider: React.FC<{ children: React.ReactNode }> = ({ ch
         calendarEvents,
         personalReminders,
         meetings,
+        meetingsMeta,
+        loadMoreMeetings,
         meetingResolutions,
         meetingActionItems,
         roomBookings,

@@ -2048,4 +2048,19 @@ describe('Phase 5D.1 Daily Workspace, Deadline Intelligence, Scoped Review & Das
     expect(calHidden).toHaveLength(0);
     expect(sanitizeCsvCell('=CMD()')).toBe(`"'=CMD()"`);
   });
+
+  it('chunks 1, 3, 5, 10, 25, and 50 project IDs cleanly within Firestore disjunction limits', async () => {
+    const { buildProjectMeetingChunks, NON_DRAFT_MEETING_STATUSES } = await import('@/services/db/meetings.repo');
+    for (const count of [1, 3, 5, 10, 25, 50]) {
+      const ids = Array.from({ length: count }, (_, i) => `proj_${i + 1}`);
+      const withDups = [...ids, ids[0], '', '  '];
+      const chunks = buildProjectMeetingChunks(withDups, NON_DRAFT_MEETING_STATUSES.length, 30);
+      const flattened = chunks.flat();
+      expect(flattened).toHaveLength(count);
+      expect(new Set(flattened).size).toBe(count);
+      for (const c of chunks) {
+        expect(c.length * NON_DRAFT_MEETING_STATUSES.length).toBeLessThanOrEqual(30);
+      }
+    }
+  });
 });

@@ -23,8 +23,9 @@ import { useAuth } from '@/contexts/AuthContext';
 import { useConfiguration } from '@/contexts/ConfigurationContext';
 import { usePortalData } from '@/contexts/PortalDataContext';
 import { DEFAULT_MEETING_CONFIG } from '@/config/defaultPortalConfig';
-import { subscribeMeetingDetailBundle } from '@/services/db/meetings.repo';
+import { fetchAllMeetingAttendance, subscribeMeetingDetailBundle } from '@/services/db/meetings.repo';
 import { backendApi } from '@/services/functions/backendApi';
+import type { CreditReleaseProgress } from '@/services/functions/stage5d2cMeetingApi';
 import { formatDateInTimezone, resolveOperationalTimezone } from '@/utils/deadlineEngine';
 import {
   computeAgendaDurationSummary,
@@ -118,7 +119,7 @@ export const MeetingDetailPage: React.FC = () => {
   // QR Check-in input
   const [qrTokenInput, setQrTokenInput] = useState(() => searchParams.get('qr') || '');
 
-  // Minutes Editor inputs
+  // Minutes Editor inputs & autosave/conflict state
   const [minSummary, setMinSummary] = useState('');
   const [minDiscussion, setMinDiscussion] = useState('');
   const [minDecisions, setMinDecisions] = useState('');
@@ -127,6 +128,30 @@ export const MeetingDetailPage: React.FC = () => {
   const [minAmendReason, setMinAmendReason] = useState('');
   const [minApprovalNote, setMinApprovalNote] = useState('');
   const [publishOnFinal, setPublishOnFinal] = useState(true);
+  const [minDirty, setMinDirty] = useState(false);
+  const [minBaseRevision, setMinBaseRevision] = useState<number | undefined>(undefined);
+  const [minSaveState, setMinSaveState] = useState<'idle' | 'saving' | 'saved' | 'error' | 'conflict'>('idle');
+  const [minLastSavedAt, setMinLastSavedAt] = useState<string | null>(null);
+  const [minAutosaveError, setMinAutosaveError] = useState<string | null>(null);
+  const [minConflictServer, setMinConflictServer] = useState<MeetingMinutesRecord | null>(null);
+  const [recoverableDraft, setRecoverableDraft] = useState<{
+    baseRevision?: number;
+    summary: string;
+    discussionNotes: string;
+    decisionsTaken: string;
+    deferredMatters: string;
+    nextMeetingNotes: string;
+    savedAt: string;
+  } | null>(null);
+
+  // Detail pagination & credit release progress
+  const [rsvpLimit, setRsvpLimit] = useState(150);
+  const [attendanceLimit, setAttendanceLimit] = useState(150);
+  const [detailMeta, setDetailMeta] = useState<{ rsvpHasMore: boolean; attendanceHasMore: boolean }>({
+    rsvpHasMore: false,
+    attendanceHasMore: false,
+  });
+  const [creditReleaseProgress, setCreditReleaseProgress] = useState<CreditReleaseProgress | null>(null);
 
   // Resolution + Action Item inputs
   const [resTitle, setResTitle] = useState('');
@@ -162,6 +187,18 @@ export const MeetingDetailPage: React.FC = () => {
   const canManageRooms = hasPermission('meetings.rooms.manage') || hasPermission('meetings.manage') || isOrganizer;
 
   useEffect(() => {
+    setRsvpLimit(150);
+    setAttendanceLimit(150);
+    setDetailMeta({ rsvpHasMore: false, attendanceHasMore: false });
+    setCreditReleaseProgress(null);
+    setMinDirty(false);
+    setMinSaveState('idle');
+    setMinConflictServer(null);
+    setMinAutosaveError(null);
+    setRecoverableDraft(null);
+  }, [meetingId, uid]);
+
+  useEffect(() => {
     if (gateState !== 'authenticated' || !meeting?.id || !uid) return;
     let unsub: (() => void) | undefined;
     let cancelled = false;
@@ -174,6 +211,9 @@ export const MeetingDetailPage: React.FC = () => {
         canSeeAllAttendance: canManageAttendance,
         canSeeQrChallenge: canManageAttendance,
         canSeeRoomRegister: canManageRooms,
+        rsvpLimit,
+        attendanceLimit,
+        onDetailMeta: setDetailMeta,
         onRsvps: setRsvps,
         onAttendance: setAttendance,
         onMinutes: setMinutes,
@@ -187,7 +227,7 @@ export const MeetingDetailPage: React.FC = () => {
       window.clearTimeout(timer);
       unsub?.();
     };
-  }, [gateState, meeting?.id, uid, canManage, canManageAttendance, canManageRooms]);
+  }, [gateState, meeting?.id, uid, canManage, canManageAttendance, canManageRooms, rsvpLimit, attendanceLimit]);
 
   useEffect(() => {
     if (qrChallenge?.active && qrChallenge.token) {
@@ -198,15 +238,163 @@ export const MeetingDetailPage: React.FC = () => {
     }
   }, [qrChallenge?.active, qrChallenge?.token, meetingId]);
 
+  const draftStorageKey = uid && meeting?.id ? `sampriti_mtg_min_draft_${uid}_${meeting.id}` : '';
+
   useEffect(() => {
-    if (minutes) {
+    if (!draftStorageKey || !canPrepareMinutes || minutes?.status === 'finalized') return;
+    try {
+      const raw = window.sessionStorage.getItem(draftStorageKey);
+      if (raw) {
+        const parsed = JSON.parse(raw);
+        if (
+          parsed &&
+          typeof parsed.summary === 'string' &&
+          (parsed.summary !== (minutes?.summary || '') ||
+            parsed.discussionNotes !== (minutes?.discussionNotes || '') ||
+            parsed.decisionsTaken !== (minutes?.decisionsTaken || '') ||
+            parsed.deferredMatters !== (minutes?.deferredMatters || ''))
+        ) {
+          setRecoverableDraft(parsed);
+        }
+      }
+    } catch {
+      // Ignore malformed sessionStorage draft
+    }
+  }, [draftStorageKey, canPrepareMinutes, minutes?.id, minutes?.status]);
+
+  useEffect(() => {
+    if (!minutes) {
+      if (!minDirty) {
+        setMinBaseRevision(undefined);
+      }
+      return;
+    }
+    if (!minDirty) {
       setMinSummary(minutes.summary || '');
       setMinDiscussion(minutes.discussionNotes || '');
       setMinDecisions(minutes.decisionsTaken || '');
       setMinDeferred(minutes.deferredMatters || '');
       setMinNext(minutes.nextMeetingNotes || '');
+      setMinBaseRevision(minutes.revisionToken);
+      if (minSaveState === 'conflict') {
+        setMinConflictServer(null);
+        setMinSaveState('idle');
+      }
+    } else if (minutes.revisionToken !== minBaseRevision) {
+      setMinConflictServer(minutes);
+      setMinSaveState('conflict');
     }
-  }, [minutes?.id, minutes?.revisionToken]);
+  }, [minutes, minDirty, minBaseRevision, minSaveState]);
+
+  useEffect(() => {
+    if (!minDirty || !draftStorageKey || minutes?.status === 'finalized' || minutes?.status === 'under_review') return;
+    try {
+      window.sessionStorage.setItem(
+        draftStorageKey,
+        JSON.stringify({
+          baseRevision: minBaseRevision,
+          summary: minSummary,
+          discussionNotes: minDiscussion,
+          decisionsTaken: minDecisions,
+          deferredMatters: minDeferred,
+          nextMeetingNotes: minNext,
+          savedAt: new Date().toISOString(),
+        }),
+      );
+    } catch {
+      // Ignore sessionStorage quota issues
+    }
+  }, [minDirty, draftStorageKey, minBaseRevision, minSummary, minDiscussion, minDecisions, minDeferred, minNext, minutes?.status]);
+
+  useEffect(() => {
+    if (!minDirty) return;
+    const onBeforeUnload = (e: BeforeUnloadEvent) => {
+      e.preventDefault();
+      e.returnValue = '';
+    };
+    window.addEventListener('beforeunload', onBeforeUnload);
+    return () => window.removeEventListener('beforeunload', onBeforeUnload);
+  }, [minDirty]);
+
+  const saveMinutesDraftNow = async (opts?: { expectedRevisionOverride?: number; submitForReview?: boolean }) => {
+    if (!meeting || !canPrepareMinutes || meeting.status === 'archived') return;
+    if (minutes?.status === 'finalized' || minutes?.status === 'under_review') return;
+    setMinSaveState('saving');
+    setMinAutosaveError(null);
+    const expectedRevision =
+      opts && 'expectedRevisionOverride' in opts ? opts.expectedRevisionOverride : minBaseRevision;
+    try {
+      await backendApi.saveMeetingMinutesDraftSpark({
+        meeting,
+        existingMinutes: minutes,
+        expectedRevisionToken: expectedRevision,
+        summary: minSummary,
+        discussionNotes: minDiscussion,
+        decisionsTaken: minDecisions,
+        deferredMatters: minDeferred,
+        nextMeetingNotes: minNext,
+        submitForReview: Boolean(opts?.submitForReview),
+        actorName: profile?.name || 'Minutes Preparer',
+      });
+      setMinBaseRevision((expectedRevision || 0) + 1);
+      setMinDirty(false);
+      setMinConflictServer(null);
+      setMinSaveState('saved');
+      setMinLastSavedAt(new Date().toISOString());
+      setRecoverableDraft(null);
+      if (draftStorageKey) {
+        try {
+          window.sessionStorage.removeItem(draftStorageKey);
+        } catch {
+          // ignore
+        }
+      }
+      if (opts?.submitForReview) {
+        setBanner({ type: 'ok', text: 'Minutes submitted for configured approval workflow.' });
+      }
+    } catch (err) {
+      const msg = err instanceof Error ? err.message : 'Failed to save draft.';
+      if (/another editor|conflict|reload the latest/i.test(msg)) {
+        setMinConflictServer(minutes);
+        setMinSaveState('conflict');
+      } else {
+        setMinSaveState('error');
+        setMinAutosaveError(formatFriendlyError(err, 'Autosave failed.').friendlyMessage);
+      }
+    }
+  };
+
+  useEffect(() => {
+    if (
+      tab !== 'minutes' ||
+      !minDirty ||
+      !meeting ||
+      !canPrepareMinutes ||
+      meeting.status === 'archived' ||
+      minutes?.status === 'finalized' ||
+      minutes?.status === 'under_review' ||
+      minSaveState === 'conflict' ||
+      minSaveState === 'saving'
+    ) {
+      return;
+    }
+    const timer = window.setTimeout(() => {
+      void saveMinutesDraftNow();
+    }, 1800);
+    return () => window.clearTimeout(timer);
+  }, [
+    tab,
+    minDirty,
+    minSummary,
+    minDiscussion,
+    minDecisions,
+    minDeferred,
+    minNext,
+    meeting?.id,
+    canPrepareMinutes,
+    minutes?.status,
+    minSaveState,
+  ]);
 
   useEffect(() => {
     if (roomRegister) {
@@ -595,6 +783,18 @@ export const MeetingDetailPage: React.FC = () => {
                 ))}
               </ul>
             </div>
+            {canManage && detailMeta.rsvpHasMore && (
+              <div className="rounded-xl border border-amber-200 bg-amber-50 p-3 flex items-center justify-between gap-2 text-xs text-amber-900">
+                <span>Showing {rsvps.length} loaded RSVPs (more records exist).</span>
+                <button
+                  type="button"
+                  onClick={() => setRsvpLimit((prev) => prev + 150)}
+                  className="btn-secondary text-[11px]"
+                >
+                  Load More RSVPs
+                </button>
+              </div>
+            )}
           </div>
         </div>
       )}
@@ -692,6 +892,18 @@ export const MeetingDetailPage: React.FC = () => {
                     </span>
                   </div>
                 ))}
+              </div>
+            )}
+            {canManage && detailMeta.rsvpHasMore && (
+              <div className="rounded-xl border border-amber-200 bg-amber-50 p-3 flex items-center justify-between gap-2 text-xs text-amber-900">
+                <span>Showing {rsvps.length} loaded RSVPs (more records exist).</span>
+                <button
+                  type="button"
+                  onClick={() => setRsvpLimit((prev) => prev + 150)}
+                  className="btn-secondary text-[11px]"
+                >
+                  Load More RSVPs
+                </button>
               </div>
             )}
           </div>
@@ -1233,10 +1445,23 @@ export const MeetingDetailPage: React.FC = () => {
                   })}
                 </div>
 
+                {canManageAttendance && detailMeta.attendanceHasMore && (
+                  <div className="rounded-xl border border-amber-200 bg-amber-50 p-3 flex items-center justify-between gap-2 text-xs text-amber-900">
+                    <span>Showing {attendance.length} loaded attendance records (more records exist).</span>
+                    <button
+                      type="button"
+                      onClick={() => setAttendanceLimit((prev) => prev + 150)}
+                      className="btn-secondary text-[11px]"
+                    >
+                      Load More Attendance
+                    </button>
+                  </div>
+                )}
+
                 {/* Attendance Credit Preview & Release (Part I) */}
                 {meeting.attendanceCreditPolicy.enabled && (hasPermission('credits.award') || effectiveRole === 'super_admin') && (
                   <div className="rounded-xl border border-emerald-200 bg-emerald-50/60 p-4 space-y-2">
-                    <div className="flex items-center justify-between">
+                    <div className="flex flex-wrap items-center justify-between gap-2">
                       <p className="font-bold text-emerald-950 flex items-center gap-1.5">
                         <Award className="h-4 w-4 text-emerald-700" />
                         Attendance Credit Release Preview (retry skips saved awards)
@@ -1248,31 +1473,106 @@ export const MeetingDetailPage: React.FC = () => {
                           meeting.attendanceStatus !== 'finalized' ||
                           creditPreview.filter((c) => c.eligible).length === 0
                         }
-                        onClick={() =>
-                          runOp(
-                            () =>
-                              backendApi
-                                .releaseMeetingAttendanceCreditsSpark({
-                                  meetingId: meeting.id,
-                                  awards: creditPreview
-                                    .filter((c) => c.eligible)
-                                    .map((c) => ({
-                                      uid: c.uid,
-                                      memberName: c.memberName,
-                                      amount: c.proposedCredits,
-                                    })),
-                                  actorRole: effectiveRole,
-                                  actorName: profile?.name || 'Approver',
-                                })
-                                .then(() => undefined),
-                            'Verified awards saved. Each recipient is committed separately.',
-                          )
-                        }
+                        onClick={async () => {
+                          setBusy(true);
+                          setBanner(null);
+                          try {
+                            const res = await backendApi.releaseMeetingAttendanceCreditsSpark({
+                              meetingId: meeting.id,
+                              awards: creditPreview
+                                .filter((c) => c.eligible)
+                                .map((c) => ({
+                                  uid: c.uid,
+                                  memberName: c.memberName,
+                                  amount: c.proposedCredits,
+                                })),
+                              actorRole: effectiveRole,
+                              actorName: profile?.name || 'Approver',
+                              onProgress: setCreditReleaseProgress,
+                            });
+                            if (res.failedRecipients.length === 0) {
+                              setBanner({
+                                type: 'ok',
+                                text: `Verified awards saved (${res.awardedCount} awarded, ${res.alreadyProcessedCount} already processed). Each recipient is committed separately.`,
+                              });
+                            } else {
+                              setBanner({
+                                type: 'err',
+                                text: `Partial release: ${res.awardedCount} awarded, ${res.alreadyProcessedCount} already processed, ${res.failedRecipients.length} failed. Retry incomplete recipients below.`,
+                              });
+                            }
+                          } catch (err) {
+                            setBanner({
+                              type: 'err',
+                              text: formatFriendlyError(err, 'Unable to release attendance credits.').friendlyMessage,
+                            });
+                          } finally {
+                            setBusy(false);
+                          }
+                        }}
                         className="btn-primary disabled:opacity-50"
                       >
                         Approve &amp; Release Credits ({creditPreview.filter((c) => c.eligible).length})
                       </button>
                     </div>
+                    {creditReleaseProgress && (
+                      <div
+                        className={`rounded-lg border p-3 space-y-2 text-[11px] ${
+                          creditReleaseProgress.status === 'partial' || creditReleaseProgress.status === 'failed'
+                            ? 'border-amber-300 bg-amber-50 text-amber-950'
+                            : 'border-emerald-200 bg-white text-emerald-950'
+                        }`}
+                      >
+                        <div className="flex flex-wrap items-center justify-between gap-2 font-semibold">
+                          <span>
+                            Credit Release Status: {creditReleaseProgress.status.toUpperCase()} • Total Eligible:{' '}
+                            {creditReleaseProgress.totalEligible} • Processed: {creditReleaseProgress.processedCount} •
+                            Already Processed: {creditReleaseProgress.alreadyProcessedCount} • Failed:{' '}
+                            {creditReleaseProgress.failedCount} • Remaining: {creditReleaseProgress.remainingCount}
+                          </span>
+                          {creditReleaseProgress.failedRecipients.length > 0 && (
+                            <button
+                              type="button"
+                              disabled={busy}
+                              onClick={async () => {
+                                const retryList = creditPreview
+                                  .filter((c) =>
+                                    creditReleaseProgress.failedRecipients.some((f) => f.uid === c.uid),
+                                  )
+                                  .map((c) => ({
+                                    uid: c.uid,
+                                    memberName: c.memberName,
+                                    amount: c.proposedCredits,
+                                  }));
+                                if (retryList.length === 0) return;
+                                setBusy(true);
+                                try {
+                                  const res = await backendApi.releaseMeetingAttendanceCreditsSpark({
+                                    meetingId: meeting.id,
+                                    awards: retryList,
+                                    actorRole: effectiveRole,
+                                    actorName: profile?.name || 'Approver',
+                                    onProgress: setCreditReleaseProgress,
+                                  });
+                                  setBanner({
+                                    type: res.failedRecipients.length === 0 ? 'ok' : 'err',
+                                    text:
+                                      res.failedRecipients.length === 0
+                                        ? `Retry completed: ${res.awardedCount} awarded.`
+                                        : `Retry partial: ${res.awardedCount} awarded, ${res.failedRecipients.length} still failed.`,
+                                  });
+                                } finally {
+                                  setBusy(false);
+                                }
+                              }}
+                              className="btn-secondary text-[11px]"
+                            >
+                              Retry Incomplete Recipients ({creditReleaseProgress.failedRecipients.length})
+                            </button>
+                          )}
+                        </div>
+                      </div>
+                    )}
                     {meeting.attendanceStatus !== 'finalized' && (
                       <p className="text-[11px] text-amber-800">
                         Finalize attendance first before releasing credits.
@@ -1300,11 +1600,128 @@ export const MeetingDetailPage: React.FC = () => {
       {tab === 'minutes' && (
         <div className="grid grid-cols-1 lg:grid-cols-12 gap-6 text-xs">
           <div className="lg:col-span-8 portal-card p-6 space-y-4">
-            <div className="flex items-center justify-between">
+            <div className="flex flex-wrap items-center justify-between gap-2">
               <h2 className="font-serif text-xl font-bold text-navy-900">
                 Minutes of Meeting {minutes ? `(v${minutes.currentVersion} • ${minutes.status.replace(/_/g, ' ')})` : '(New Draft)'}
               </h2>
+              {minutes?.status !== 'finalized' && canPrepareMinutes && !isLocked && (
+                <div className="flex items-center gap-2 text-[11px]">
+                  {minSaveState === 'saving' && (
+                    <span className="rounded-full bg-amber-50 border border-amber-200 px-2.5 py-0.5 text-amber-800 font-semibold">
+                      Saving draft...
+                    </span>
+                  )}
+                  {minSaveState === 'saved' && !minDirty && (
+                    <span className="rounded-full bg-emerald-50 border border-emerald-200 px-2.5 py-0.5 text-emerald-800 font-semibold">
+                      Saved {minLastSavedAt ? formatDateTimeInTimezone(minLastSavedAt, timeZone) : ''}
+                    </span>
+                  )}
+                  {minDirty && minSaveState !== 'saving' && minSaveState !== 'conflict' && (
+                    <span className="rounded-full bg-beige-100 border border-beige-300 px-2.5 py-0.5 text-navy-800 font-semibold">
+                      Unsaved changes
+                    </span>
+                  )}
+                  {minSaveState === 'error' && (
+                    <button
+                      type="button"
+                      onClick={() => void saveMinutesDraftNow()}
+                      className="rounded-full bg-rose-50 border border-rose-200 px-2.5 py-0.5 text-rose-800 font-semibold"
+                    >
+                      Retry Save ({minAutosaveError || 'Error'})
+                    </button>
+                  )}
+                </div>
+              )}
             </div>
+
+            {recoverableDraft && minutes?.status !== 'finalized' && canPrepareMinutes && (
+              <div className="rounded-xl border border-amber-300 bg-amber-50 p-3 flex flex-wrap items-center justify-between gap-2 text-xs text-amber-950">
+                <span>
+                  Unsaved local draft from {formatDateTimeInTimezone(recoverableDraft.savedAt, timeZone)} was found for your session.
+                </span>
+                <div className="flex gap-2">
+                  <button
+                    type="button"
+                    onClick={() => {
+                      setMinSummary(recoverableDraft.summary);
+                      setMinDiscussion(recoverableDraft.discussionNotes);
+                      setMinDecisions(recoverableDraft.decisionsTaken);
+                      setMinDeferred(recoverableDraft.deferredMatters);
+                      setMinNext(recoverableDraft.nextMeetingNotes);
+                      if (recoverableDraft.baseRevision !== undefined) {
+                        setMinBaseRevision(recoverableDraft.baseRevision);
+                      }
+                      setMinDirty(true);
+                      setRecoverableDraft(null);
+                    }}
+                    className="btn-primary text-[11px]"
+                  >
+                    Recover Draft
+                  </button>
+                  <button
+                    type="button"
+                    onClick={() => {
+                      setRecoverableDraft(null);
+                      if (draftStorageKey) window.sessionStorage.removeItem(draftStorageKey);
+                    }}
+                    className="btn-secondary text-[11px]"
+                  >
+                    Discard
+                  </button>
+                </div>
+              </div>
+            )}
+
+            {minSaveState === 'conflict' && minConflictServer && minutes?.status !== 'finalized' && (
+              <div className="rounded-xl border border-rose-300 bg-rose-50 p-4 space-y-3 text-rose-950">
+                <p className="font-bold">
+                  Concurrent Editor Conflict (Server revision {minConflictServer.revisionToken} vs your base revision{' '}
+                  {minBaseRevision ?? 0})
+                </p>
+                <p className="text-[11px]">
+                  Another editor saved a newer draft while you had unsaved changes. Review both versions below before choosing how to proceed.
+                </p>
+                <div className="grid grid-cols-1 md:grid-cols-2 gap-2 text-[11px]">
+                  <div className="rounded-lg bg-white border border-rose-200 p-2.5">
+                    <p className="font-bold text-navy-900">Your Unsaved Edits</p>
+                    <p className="mt-1 whitespace-pre-line text-slate-700">{minSummary || '(empty summary)'}</p>
+                    <p className="mt-1 whitespace-pre-line text-slate-600">{minDiscussion || '(empty discussion)'}</p>
+                  </div>
+                  <div className="rounded-lg bg-white border border-rose-200 p-2.5">
+                    <p className="font-bold text-navy-900">Latest Server Draft</p>
+                    <p className="mt-1 whitespace-pre-line text-slate-700">{minConflictServer.summary || '(empty summary)'}</p>
+                    <p className="mt-1 whitespace-pre-line text-slate-600">{minConflictServer.discussionNotes || '(empty discussion)'}</p>
+                  </div>
+                </div>
+                <div className="flex flex-wrap gap-2">
+                  <button
+                    type="button"
+                    onClick={() => {
+                      setMinSummary(minConflictServer.summary || '');
+                      setMinDiscussion(minConflictServer.discussionNotes || '');
+                      setMinDecisions(minConflictServer.decisionsTaken || '');
+                      setMinDeferred(minConflictServer.deferredMatters || '');
+                      setMinNext(minConflictServer.nextMeetingNotes || '');
+                      setMinBaseRevision(minConflictServer.revisionToken);
+                      setMinDirty(false);
+                      setMinConflictServer(null);
+                      setMinSaveState('idle');
+                      if (draftStorageKey) window.sessionStorage.removeItem(draftStorageKey);
+                    }}
+                    className="btn-secondary text-[11px]"
+                  >
+                    Reload Latest Version
+                  </button>
+                  <button
+                    type="button"
+                    onClick={() => void saveMinutesDraftNow({ expectedRevisionOverride: minConflictServer.revisionToken })}
+                    className="btn-primary text-[11px]"
+                  >
+                    Overwrite with My Unsaved Edits
+                  </button>
+                </div>
+              </div>
+            )}
 
             {minutes?.status === 'finalized' ? (
               <div className="space-y-3">
@@ -1362,68 +1779,66 @@ export const MeetingDetailPage: React.FC = () => {
               <div className="space-y-3">
                 <div>
                   <label className="font-semibold uppercase text-navy-800">Executive Summary</label>
-                  <textarea rows={2} value={minSummary} onChange={(e) => setMinSummary(e.target.value)} className="input-field mt-1" />
+                  <textarea
+                    rows={2}
+                    value={minSummary}
+                    onChange={(e) => {
+                      setMinSummary(e.target.value);
+                      setMinDirty(true);
+                    }}
+                    className="input-field mt-1"
+                  />
                 </div>
                 <div>
                   <label className="font-semibold uppercase text-navy-800">Discussion Summaries</label>
-                  <textarea rows={4} value={minDiscussion} onChange={(e) => setMinDiscussion(e.target.value)} className="input-field mt-1" />
+                  <textarea
+                    rows={4}
+                    value={minDiscussion}
+                    onChange={(e) => {
+                      setMinDiscussion(e.target.value);
+                      setMinDirty(true);
+                    }}
+                    className="input-field mt-1"
+                  />
                 </div>
                 <div>
                   <label className="font-semibold uppercase text-navy-800">Decisions &amp; Key Outcomes</label>
-                  <textarea rows={3} value={minDecisions} onChange={(e) => setMinDecisions(e.target.value)} className="input-field mt-1" />
+                  <textarea
+                    rows={3}
+                    value={minDecisions}
+                    onChange={(e) => {
+                      setMinDecisions(e.target.value);
+                      setMinDirty(true);
+                    }}
+                    className="input-field mt-1"
+                  />
                 </div>
                 <div>
                   <label className="font-semibold uppercase text-navy-800">Matters Deferred</label>
-                  <textarea rows={2} value={minDeferred} onChange={(e) => setMinDeferred(e.target.value)} className="input-field mt-1" />
+                  <textarea
+                    rows={2}
+                    value={minDeferred}
+                    onChange={(e) => {
+                      setMinDeferred(e.target.value);
+                      setMinDirty(true);
+                    }}
+                    className="input-field mt-1"
+                  />
                 </div>
                 {canPrepareMinutes && !isLocked && minutes?.status !== 'under_review' && (
                   <div className="flex flex-wrap gap-2">
                     <button
                       type="button"
-                      disabled={busy}
-                      onClick={() =>
-                        runOp(
-                          () =>
-                            backendApi.saveMeetingMinutesDraftSpark({
-                              meeting,
-                              existingMinutes: minutes,
-                              expectedRevisionToken: minutes?.revisionToken,
-                              summary: minSummary,
-                              discussionNotes: minDiscussion,
-                              decisionsTaken: minDecisions,
-                              deferredMatters: minDeferred,
-                              nextMeetingNotes: minNext,
-                              submitForReview: false,
-                              actorName: profile?.name || 'Minutes Preparer',
-                            }),
-                          'Minutes draft saved cleanly.',
-                        )
-                      }
+                      disabled={busy || minSaveState === 'saving'}
+                      onClick={() => void saveMinutesDraftNow({ submitForReview: false })}
                       className="btn-secondary"
                     >
                       Save Draft
                     </button>
                     <button
                       type="button"
-                      disabled={busy}
-                      onClick={() =>
-                        runOp(
-                          () =>
-                            backendApi.saveMeetingMinutesDraftSpark({
-                              meeting,
-                              existingMinutes: minutes,
-                              expectedRevisionToken: minutes?.revisionToken,
-                              summary: minSummary,
-                              discussionNotes: minDiscussion,
-                              decisionsTaken: minDecisions,
-                              deferredMatters: minDeferred,
-                              nextMeetingNotes: minNext,
-                              submitForReview: true,
-                              actorName: profile?.name || 'Minutes Preparer',
-                            }),
-                          'Minutes submitted for configured approval workflow.',
-                        )
-                      }
+                      disabled={busy || minSaveState === 'saving'}
+                      onClick={() => void saveMinutesDraftNow({ submitForReview: true })}
                       className="btn-primary"
                     >
                       Submit for Approval
@@ -1534,6 +1949,18 @@ export const MeetingDetailPage: React.FC = () => {
                     {v.amendmentReason && <p className="text-slate-700">Reason: {v.amendmentReason}</p>}
                   </div>
                 ))}
+              </div>
+            )}
+            {canManage && detailMeta.rsvpHasMore && (
+              <div className="rounded-xl border border-amber-200 bg-amber-50 p-3 flex items-center justify-between gap-2 text-xs text-amber-900">
+                <span>Showing {rsvps.length} loaded RSVPs (more records exist).</span>
+                <button
+                  type="button"
+                  onClick={() => setRsvpLimit((prev) => prev + 150)}
+                  className="btn-secondary text-[11px]"
+                >
+                  Load More RSVPs
+                </button>
               </div>
             )}
           </div>
@@ -1711,6 +2138,18 @@ export const MeetingDetailPage: React.FC = () => {
                 </button>
               </div>
             )}
+            {canManage && detailMeta.rsvpHasMore && (
+              <div className="rounded-xl border border-amber-200 bg-amber-50 p-3 flex items-center justify-between gap-2 text-xs text-amber-900">
+                <span>Showing {rsvps.length} loaded RSVPs (more records exist).</span>
+                <button
+                  type="button"
+                  onClick={() => setRsvpLimit((prev) => prev + 150)}
+                  className="btn-secondary text-[11px]"
+                >
+                  Load More RSVPs
+                </button>
+              </div>
+            )}
           </div>
         </div>
       )}
@@ -1746,18 +2185,21 @@ export const MeetingDetailPage: React.FC = () => {
               <button
                 key={d.type}
                 type="button"
-                onClick={() =>
+                onClick={async () => {
+                  const fullAttendance = detailMeta.attendanceHasMore && canManageAttendance
+                    ? await fetchAllMeetingAttendance(meeting.id)
+                    : attendance;
                   exportOfficialMeetingPdf({
                     docType: d.type,
                     meeting,
                     config: mtgCfg,
-                    attendance,
+                    attendance: fullAttendance,
                     minutes,
                     resolutions: scopedResolutions,
                     actionItems: scopedActionItems,
                     roomRegister,
-                  })
-                }
+                  });
+                }}
                 className="btn-secondary justify-start"
               >
                 <Download className="h-3.5 w-3.5 shrink-0" />
@@ -1769,12 +2211,15 @@ export const MeetingDetailPage: React.FC = () => {
           <div className="flex flex-wrap gap-2 pt-2 border-t border-beige-200">
             {canManageAttendance && <button
               type="button"
-              onClick={() =>
+              onClick={async () => {
+                const fullAttendance = detailMeta.attendanceHasMore
+                  ? await fetchAllMeetingAttendance(meeting.id)
+                  : attendance;
                 handleDownloadCsv(
                   `${meeting.referenceNumber.replace(/[/\\]/g, '-')}-attendance.csv`,
-                  buildMeetingAttendanceCsv(meeting, attendance),
-                )
-              }
+                  buildMeetingAttendanceCsv(meeting, fullAttendance),
+                );
+              }}
               className="btn-secondary"
             >
               Export Attendance CSV
@@ -1791,6 +2236,18 @@ export const MeetingDetailPage: React.FC = () => {
             >
               Export Resolutions CSV
             </button>
+            {canManage && detailMeta.rsvpHasMore && (
+              <div className="rounded-xl border border-amber-200 bg-amber-50 p-3 flex items-center justify-between gap-2 text-xs text-amber-900">
+                <span>Showing {rsvps.length} loaded RSVPs (more records exist).</span>
+                <button
+                  type="button"
+                  onClick={() => setRsvpLimit((prev) => prev + 150)}
+                  className="btn-secondary text-[11px]"
+                >
+                  Load More RSVPs
+                </button>
+              </div>
+            )}
           </div>
         </div>
       )}
