@@ -3507,6 +3507,31 @@ service cloud.firestore {
       allow update, delete: if false;
     }
 
+    match /certificate_batches/{batchId} {
+      allow read: if isActiveMember()
+        && (
+          hasAnyPerm2('certificates.prepare', 'certificates.approve')
+          || hasAnyPerm2('certificates.issue', 'certificates.revoke')
+          || isSuperAdmin()
+        );
+      allow create: if isActiveMember()
+        && request.resource.data.id == batchId
+        && request.resource.data.createdByUid == request.auth.uid
+        && request.resource.data.status in ['prepared', 'awaiting_approval']
+        && (!('sessionId' in request.resource.data) || sessionNotArchived(request.resource.data.sessionId))
+        && (hasPermission('certificates.prepare') || isSuperAdmin());
+      allow update: if isActiveMember()
+        && request.resource.data.id == batchId
+        && request.resource.data.createdByUid == resource.data.createdByUid
+        && (
+          hasPermission('certificates.prepare')
+          || hasPermission('certificates.approve')
+          || hasPermission('certificates.issue')
+          || isSuperAdmin()
+        );
+      allow delete: if false;
+    }
+
     match /certificates/{certId} {
       allow read: if isActiveMember()
         && (
@@ -3544,7 +3569,7 @@ service cloud.firestore {
             && request.resource.data.verificationId == resource.data.verificationId
             && (!('sessionId' in resource.data) || sessionNotArchived(resource.data.sessionId))
           )
-          // Approver signing slots or deciding (strictly non-self-approval and non-self-recipient)
+          // Approver signing slots or deciding (strictly non-self-approval and non-self-recipient; content locked)
           || (
             (hasPermission('certificates.approve') || isSuperAdmin())
             && resource.data.preparedByUid != request.auth.uid
@@ -3554,6 +3579,9 @@ service cloud.firestore {
             && request.resource.data.referenceNumber == resource.data.referenceNumber
             && request.resource.data.verificationId == resource.data.verificationId
             && request.resource.data.contentRevision == resource.data.contentRevision
+            && request.resource.data.diff(resource.data).affectedKeys().hasOnly([
+              'status', 'approvalSlots', 'approvedContentRevision', 'history', 'reviewerInternalNote', 'updatedAt'
+            ])
             && (!('sessionId' in resource.data) || sessionNotArchived(resource.data.sessionId))
           )
           // Issuer transitioning strictly approved -> issued

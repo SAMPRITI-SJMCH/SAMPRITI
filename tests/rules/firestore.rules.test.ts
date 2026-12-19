@@ -5172,5 +5172,25 @@ describe('26. Phase 5D.3C-A — Certification, Recognition & Official Letters Se
     await assertFails(getDoc(doc(mem1Db, 'official_letters', 'ltr_exec_1')));
     await assertFails(getDoc(doc(secDb, 'official_letters', 'ltr_exec_1')));
     await assertSucceeds(getDoc(doc(adminDb, 'official_letters', 'ltr_exec_1')));
+
+    // Phase 5D.3C-C: certificate_batches authorization & no-delete protection
+    await assertFails(
+      setDoc(doc(mem1Db, 'certificate_batches', 'batch_rogue'), {
+        id: 'batch_rogue',
+        createdByUid: 'mem1',
+        status: 'prepared',
+      }),
+    );
+    await assertSucceeds(
+      setDoc(doc(secDb, 'certificate_batches', 'batch_1'), {
+        id: 'batch_1',
+        createdByUid: 'sec1',
+        status: 'prepared',
+        totalCount: 5,
+      }),
+    );
+    await assertFails(getDoc(doc(mem1Db, 'certificate_batches', 'batch_1')));
+    await assertSucceeds(getDoc(doc(adminDb, 'certificate_batches', 'batch_1')));
+    await assertFails(deleteDoc(doc(adminDb, 'certificate_batches', 'batch_1')));
   });
 });

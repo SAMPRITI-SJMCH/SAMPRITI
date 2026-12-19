@@ -41,6 +41,40 @@ import { hasAnyReviewResponsibility } from '@/utils/workspaceHelpers';
 const LazyCertificateDesignerPage = React.lazy(() =>
   import('@/pages/CertificateDesignerPage').then((m) => ({ default: m.CertificateDesignerPage })),
 );
+const LazyCertificatesPage = React.lazy(() =>
+  import('@/pages/CertificatesPage').then((m) => ({ default: m.CertificatesPage })),
+);
+
+const CertificatesRouteGuard: React.FC = () => {
+  const { effectiveRole } = useAuth();
+  const { hasPermission } = usePortalData();
+  const allowed =
+    effectiveRole === 'super_admin' ||
+    hasPermission('certificates.prepare') ||
+    hasPermission('certificates.approve') ||
+    hasPermission('certificates.issue') ||
+    hasPermission('certificates.revoke');
+  if (!allowed) {
+    return (
+      <AccessDeniedScreen
+        title="Certificate Issuance Centre Restricted"
+        message="Issuance workspace access requires Super Admin authority or an explicit certificate preparation, approval, issuance, or revocation permission."
+        showSignOut={false}
+      />
+    );
+  }
+  return (
+    <React.Suspense
+      fallback={
+        <div className="flex h-64 items-center justify-center text-sm text-navy-800">
+          Loading Certificate Issuance Centre…
+        </div>
+      }
+    >
+      <LazyCertificatesPage />
+    </React.Suspense>
+  );
+};
 
 const CertificateDesignerRouteGuard: React.FC = () => {
   const { effectiveRole } = useAuth();
@@ -184,6 +218,7 @@ const ProtectedPortalRoutes: React.FC = () => {
                 <Route path="/leadership" element={<LeadershipDashboardPage />} />
                 <Route path="/contributions" element={<ContributionsPage />} />
                 <Route path="/reports" element={<ReportsPage />} />
+                <Route path="/certificates" element={<CertificatesRouteGuard />} />
                 <Route path="/members" element={<MembersDirectoryPage />} />
                 <Route path="/members/:uid" element={<MemberProfilePage />} />
                 <Route path="/credits" element={<PerformanceCreditsPage />} />

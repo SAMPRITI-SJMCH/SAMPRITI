@@ -72,6 +72,7 @@ export const COLLECTIONS = {
   CERTIFICATE_DEDUPE: 'certificate_dedupe',
   CERTIFICATES: 'certificates',
   CERTIFICATE_VERSIONS: 'certificate_versions',
+  CERTIFICATE_BATCHES: 'certificate_batches',
   CERTIFICATE_VERIFICATION_INDEX: 'certificate_verification_index',
   RECOGNITION_RECORDS: 'recognition_records',
   OFFICIAL_LETTERS: 'official_letters',

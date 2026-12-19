@@ -1,5 +1,7 @@
 import jsPDF from 'jspdf';
 import QRCode from 'qrcode';
+import { USE_FIREBASE_EMULATORS } from '@/config/firebase.config';
+import { DEMO_ISSUED_WATERMARK } from '@/utils/certificateIssuanceEngine';
 import {
   buildSamplePlaceholderData,
   computeAutoFittedFontSize,
@@ -267,7 +269,7 @@ export async function renderCertificateTemplateToPdfBlob(params: {
     });
   }
 
-  // Mandatory SAMPLE watermark for every designer test PDF
+  // Mandatory watermark: SAMPLE for drafts/previews; unmistakable TEST/DEMO mark on emulator issued PDFs
   if (isSample) {
     pdf.setFont('helvetica', 'bold');
     pdf.setFontSize(22);
@@ -278,6 +280,16 @@ export async function renderCertificateTemplateToPdfBlob(params: {
     });
     pdf.setFontSize(7.5);
     pdf.text(SAMPLE_WATERMARK_TEXT, widthMm / 2, 7.5, { align: 'center' });
+  } else if (USE_FIREBASE_EMULATORS) {
+    pdf.setFont('helvetica', 'bold');
+    pdf.setFontSize(20);
+    pdf.setTextColor(180, 83, 9);
+    pdf.text(DEMO_ISSUED_WATERMARK, widthMm / 2, heightMm / 2, {
+      align: 'center',
+      angle: 26,
+    });
+    pdf.setFontSize(8);
+    pdf.text(DEMO_ISSUED_WATERMARK, widthMm / 2, 7.5, { align: 'center' });
   }
 
   return pdf.output('blob');

@@ -3803,3 +3803,48 @@ export interface CredentialCorrectionRequest {
   createdAt: string;
   updatedAt: string;
 }
+
+export type CertificateBatchStatus =
+  | 'prepared'
+  | 'awaiting_approval'
+  | 'approved'
+  | 'processing'
+  | 'partially_completed'
+  | 'completed'
+  | 'failed'
+  | 'cancelled';
+
+export interface CertificateBatchItemSummary {
+  certificateId: string;
+  recipientName: string;
+  recipientInstitution?: string;
+  recipientType: 'member' | 'external';
+  categoryKey: string;
+  templateId: string;
+  status: 'pending' | 'issued' | 'failed' | 'skipped' | 'cancelled';
+  referenceNumber?: string;
+  errorMessage?: string;
+}
+
+export interface CertificateBatchRecord {
+  id: string;
+  title: string;
+  sourceModule: 'event' | 'competition' | 'project' | 'meeting' | 'csv' | 'manual';
+  sourceId?: string;
+  sessionId: string;
+  sessionLabel: string;
+  status: CertificateBatchStatus;
+  totalCount: number;
+  issuedCount: number;
+  failedCount: number;
+  skippedCount: number;
+  /** Stored only for bounded Spark batches (<= 250 items summary). */
+  items: CertificateBatchItemSummary[];
+  manifestChecksumSha256: string;
+  createdByUid: string;
+  createdByName: string;
+  approvedByUid?: string;
+  approvedAt?: string;
+  createdAt: string;
+  updatedAt: string;
+}

@@ -24,16 +24,20 @@ import {
   generateVerificationId,
   isApprovalQuorumSatisfied,
   reserveSequenceRange,
+  validateApprovalAction,
   validateCertificateTemplateElements,
 } from '@/utils/credentialsEngine';
 import type {
+  CertificateBatchRecord,
   CertificateCounterRecord,
   CertificateRecord,
   CertificateSnapshotVersion,
   CertificateTemplateRecord,
   CertificateTemplateVersion,
+  CredentialApprovalSlot,
   CredentialCorrectionRequest,
   CredentialKind,
+  CredentialLifecycleStatus,
   CredentialVerificationIndexRecord,
   OfficialLetterRecord,
   OfficialLetterSnapshotVersion,
@@ -330,7 +334,7 @@ export async function issueApprovedCertificate(params: {
       updatedAt: now,
     };
 
-    tx.set(counterRef, {
+    tx.set(counterRef, stripUndefinedDeep({
       id: counterId,
       sessionId: cert.sessionId,
       prefix: 'CERT',
@@ -338,8 +342,8 @@ export async function issueApprovedCertificate(params: {
       nextSeq: currentNextSeq + 1,
       reservedCount: (counterSnap.exists() ? (counterSnap.data() as CertificateCounterRecord).reservedCount || 0 : 0) + 1,
       updatedAt: now,
-    });
-    tx.set(dedupeRef, {
+    }));
+    tx.set(dedupeRef, stripUndefinedDeep({
       id: cert.dedupeKey,
       dedupeKey: cert.dedupeKey,
       credentialId: cert.id,
@@ -347,10 +351,10 @@ export async function issueApprovedCertificate(params: {
       sessionId: cert.sessionId,
       createdAt: now,
       createdByUid: params.actorUid,
-    });
-    tx.set(certRef, updatedCert);
-    tx.set(doc(db, COLLECTIONS.CERTIFICATE_VERSIONS, snapshot.id), snapshot);
-    tx.set(verificationRef, verification);
+    }));
+    tx.set(certRef, stripUndefinedDeep(updatedCert));
+    tx.set(doc(db, COLLECTIONS.CERTIFICATE_VERSIONS, snapshot.id), stripUndefinedDeep(snapshot));
+    tx.set(verificationRef, stripUndefinedDeep(verification));
 
     return {
       alreadyIssued: false,
@@ -583,4 +587,221 @@ export async function setCertificateTemplateArchiveStatus(params: {
     updatedAt: now,
   };
   await writeBatch(db).set(doc(db, COLLECTIONS.CERTIFICATE_TEMPLATES, params.template.id), stripUndefinedDeep(updated)).commit();
+}
+
+// ============================================================================
+// PHASE 5D.3C-C — CERTIFICATE ISSUANCE, APPROVAL, REVOCATION & BATCH REPOSITORY
+// ============================================================================
+
+export async function createCertificateDraft(cert: CertificateRecord): Promise<void> {
+  const { db } = getFirebaseClient();
+  await writeBatch(db)
+    .set(doc(db, COLLECTIONS.CERTIFICATES, cert.id), stripUndefinedDeep(cert))
+    .commit();
+}
+
+export async function submitCertificateForApproval(params: {
+  certificate: CertificateRecord;
+  actorUid: string;
+  actorName: string;
+}): Promise<void> {
+  const { db } = getFirebaseClient();
+  const now = new Date().toISOString();
+  const updated: CertificateRecord = {
+    ...params.certificate,
+    status: 'pending_approval',
+    history: [
+      ...params.certificate.history,
+      { at: now, actorUid: params.actorUid, actorName: params.actorName, action: 'submitted_for_approval' },
+    ],
+    updatedAt: now,
+  };
+  await writeBatch(db)
+    .set(doc(db, COLLECTIONS.CERTIFICATES, updated.id), stripUndefinedDeep(updated))
+    .commit();
+}
+
+export async function decideCertificateApprovalSlot(params: {
+  certificateId: string;
+  slotId: string;
+  decision: 'approved' | 'revision_requested';
+  actorUid: string;
+  actorName: string;
+  actorDesignation?: string;
+  note?: string;
+}): Promise<CertificateRecord> {
+  const { db } = getFirebaseClient();
+  const ref = doc(db, COLLECTIONS.CERTIFICATES, params.certificateId);
+  const now = new Date().toISOString();
+
+  return runTransaction(db, async (tx) => {
+    const snap = await tx.get(ref);
+    if (!snap.exists()) throw new Error('Certificate draft not found.');
+    const cert = snap.data() as CertificateRecord;
+
+    const check = validateApprovalAction({
+      actorUid: params.actorUid,
+      preparedByUid: cert.preparedByUid,
+      recipientUid: cert.recipientUid,
+      mode: cert.approvalMode,
+      slots: cert.approvalSlots,
+      targetSlotId: params.slotId,
+      decision: params.decision,
+    });
+    if (!check.ok) throw new Error(check.error || 'Approval rejected.');
+
+    const nextSlots: CredentialApprovalSlot[] = cert.approvalSlots.map((s) =>
+      s.slotId === params.slotId
+        ? {
+            ...s,
+            status: params.decision,
+            actorUid: params.actorUid,
+            actorName: params.actorName,
+            ...(params.actorDesignation ? { actorDesignation: params.actorDesignation } : {}),
+            actedAt: now,
+            ...(params.note ? { note: params.note } : {}),
+          }
+        : s,
+    );
+
+    const satisfied =
+      params.decision === 'approved' &&
+      isApprovalQuorumSatisfied({
+        mode: cert.approvalMode,
+        slots: nextSlots,
+        committeeQuorum: cert.committeeQuorum,
+        contentRevision: cert.contentRevision,
+        approvedContentRevision: cert.contentRevision,
+      });
+
+    const nextStatus: CredentialLifecycleStatus =
+      params.decision === 'revision_requested'
+        ? 'revision_requested'
+        : satisfied
+          ? 'approved'
+          : 'pending_approval';
+
+    const updatePayload: Record<string, unknown> = {
+      status: nextStatus,
+      approvalSlots: nextSlots,
+      ...(satisfied ? { approvedContentRevision: cert.contentRevision } : {}),
+      history: [
+        ...cert.history,
+        {
+          at: now,
+          actorUid: params.actorUid,
+          actorName: params.actorName,
+          action: params.decision === 'revision_requested' ? 'revision_requested' : satisfied ? 'fully_approved' : 'approved_slot',
+          ...(params.note ? { note: params.note } : {}),
+        },
+      ],
+      updatedAt: now,
+    };
+
+    tx.update(ref, stripUndefinedDeep(updatePayload));
+    return { ...cert, ...updatePayload } as CertificateRecord;
+  });
+}
+
+export async function revokeIssuedCertificate(params: {
+  certificateId: string;
+  reason: string;
+  actorUid: string;
+  actorName: string;
+}): Promise<void> {
+  if (params.reason.trim().length < 5) {
+    throw new Error('Revocation justification must be at least 5 characters.');
+  }
+  const { db } = getFirebaseClient();
+  const ref = doc(db, COLLECTIONS.CERTIFICATES, params.certificateId);
+  const now = new Date().toISOString();
+
+  await runTransaction(db, async (tx) => {
+    const snap = await tx.get(ref);
+    if (!snap.exists()) throw new Error('Certificate not found.');
+    const cert = snap.data() as CertificateRecord;
+    if (cert.status !== 'issued') {
+      throw new Error(`Only issued certificates can be revoked (current: ${cert.status}).`);
+    }
+
+    tx.update(ref, stripUndefinedDeep({
+      status: 'revoked',
+      revocationReason: params.reason.trim(),
+      revokedByUid: params.actorUid,
+      revokedAt: now,
+      history: [
+        ...cert.history,
+        { at: now, actorUid: params.actorUid, actorName: params.actorName, action: 'revoked', note: params.reason.trim() },
+      ],
+      updatedAt: now,
+    }));
+
+    if (cert.verificationId) {
+      tx.update(doc(db, COLLECTIONS.CERTIFICATE_VERIFICATION_INDEX, cert.verificationId), {
+        status: 'revoked',
+        revokedDate: now.slice(0, 10),
+        revocationSummary: 'Revoked by authorized society administration.',
+        updatedAt: now,
+      });
+    }
+  });
+}
+
+export async function listCertificatesAdmin(options: {
+  status?: CredentialLifecycleStatus;
+  pageSize?: number;
+  cursor?: QueryDocumentSnapshot | null;
+} = {}): Promise<PaginatedResult<CertificateRecord>> {
+  const { db } = getFirebaseClient();
+  const pageSize = Math.min(options.pageSize || DEFAULT_PAGE_SIZE, 100);
+  const constraints: QueryConstraint[] = [];
+  if (options.status) constraints.push(where('status', '==', options.status));
+  constraints.push(orderBy('updatedAt', 'desc'));
+  if (options.cursor) constraints.push(startAfter(options.cursor));
+  constraints.push(limit(pageSize + 1));
+
+  const snap = await getDocs(query(collection(db, COLLECTIONS.CERTIFICATES), ...constraints));
+  const hasMore = snap.docs.length > pageSize;
+  const pageDocs = hasMore ? snap.docs.slice(0, pageSize) : snap.docs;
+  return {
+    items: pageDocs.map((d) => d.data() as CertificateRecord),
+    lastCursor: pageDocs.length > 0 ? pageDocs[pageDocs.length - 1] : null,
+    hasMore,
+  };
+}
+
+export async function getCertificateSnapshotVersion(
+  snapshotId: string,
+): Promise<CertificateSnapshotVersion | null> {
+  const { db } = getFirebaseClient();
+  const snap = await getDoc(doc(db, COLLECTIONS.CERTIFICATE_VERSIONS, snapshotId));
+  return snap.exists() ? (snap.data() as CertificateSnapshotVersion) : null;
+}
+
+export async function saveCertificateBatch(batchRecord: CertificateBatchRecord): Promise<void> {
+  const { db } = getFirebaseClient();
+  await writeBatch(db)
+    .set(doc(db, COLLECTIONS.CERTIFICATE_BATCHES, batchRecord.id), stripUndefinedDeep(batchRecord))
+    .commit();
+}
+
+export async function listCertificateBatches(
+  pageSize = 20,
+): Promise<CertificateBatchRecord[]> {
+  const { db } = getFirebaseClient();
+  const q = query(
+    collection(db, COLLECTIONS.CERTIFICATE_BATCHES),
+    orderBy('updatedAt', 'desc'),
+    limit(Math.min(pageSize, 50)),
+  );
+  const snap = await getDocs(q);
+  return snap.docs.map((d) => d.data() as CertificateBatchRecord);
+}
+
+export async function lookupCertificateByVerificationId(
+  verificationId: string,
+): Promise<CredentialVerificationIndexRecord | null> {
+  const clean = verificationId.trim().toLowerCase();
+  if (!/^[a-f0-9]{16,64}$/.test(clean)) return null;
+  return getVerificationIndexRecord(clean);
 }
