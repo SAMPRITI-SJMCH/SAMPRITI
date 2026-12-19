@@ -10,6 +10,7 @@ import {
   startAfter,
   type DocumentData,
   type Query,
+  type QueryConstraint,
   type QueryDocumentSnapshot,
   type QuerySnapshot,
   type Unsubscribe,
@@ -27,6 +28,7 @@ import type {
 export async function fetchCollectionPaginated(
   collectionName: string,
   pageSize = 200,
+  filters: QueryConstraint[] = [],
 ): Promise<Array<{ id: string; data: Record<string, unknown> }>> {
   const { db } = getFirebaseClient();
   const rows: Array<{ id: string; data: Record<string, unknown> }> = [];
@@ -34,8 +36,8 @@ export async function fetchCollectionPaginated(
 
   while (true) {
     const q: Query<DocumentData> = cursor
-      ? query(collection(db, collectionName), orderBy(documentId()), startAfter(cursor), limit(pageSize))
-      : query(collection(db, collectionName), orderBy(documentId()), limit(pageSize));
+      ? query(collection(db, collectionName), ...filters, orderBy(documentId()), startAfter(cursor), limit(pageSize))
+      : query(collection(db, collectionName), ...filters, orderBy(documentId()), limit(pageSize));
     const snap: QuerySnapshot<DocumentData> = await getDocs(q);
     for (const d of snap.docs) {
       rows.push({ id: d.id, data: d.data() as Record<string, unknown> });

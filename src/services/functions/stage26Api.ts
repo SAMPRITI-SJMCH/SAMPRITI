@@ -1,7 +1,8 @@
-import { deleteDoc, doc, getDoc, setDoc, updateDoc } from 'firebase/firestore';
+import { deleteDoc, doc, getDoc, setDoc, updateDoc, where } from 'firebase/firestore';
 import { getFirebaseClient } from '@/services/firebase/client';
 import { getFirebaseWebConfig } from '@/config/firebase.config';
 import { COLLECTIONS } from '@/services/db/collections';
+import { isOfficialLetterAllowedInStandardBackup } from '@/utils/credentialsEngine';
 import {
   fetchCollectionPaginated,
   fetchMemberPrivateContactMap,
@@ -33,6 +34,7 @@ import type {
   BackupFormat,
   BackupRecord,
   DraftPortalConfiguration,
+  OfficialLetterRecord,
   EditorialBoard,
   HandoverChecklistItem,
   HandoverRecord,
@@ -95,6 +97,9 @@ export const stage26Api = {
     }
 
     const selectedDefs = BACKUP_CATEGORY_CATALOG.filter((c) => uniqueCategories.includes(c.id));
+    if (uniqueCategories.includes('credentials_recognition') && (callerCtx.role !== 'super_admin' || !user.emailVerified)) {
+      throw new Error('Exporting the credentials and correspondence category requires an active, email-verified Super Admin.');
+    }
     const data: Record<string, Array<Record<string, unknown>>> = {};
     const recordCounts: Record<string, number> = {};
     const includedCollections: string[] = [];
@@ -115,9 +120,13 @@ export const stage26Api = {
     for (const def of selectedDefs) {
       for (const col of def.collections) {
         if (data[col]) continue;
-        const rows = await fetchCollectionPaginated(col, 200);
+        const isLetter = col === COLLECTIONS.OFFICIAL_LETTERS || col === COLLECTIONS.OFFICIAL_LETTER_VERSIONS;
+        const rows = await fetchCollectionPaginated(col, 200,
+          isLetter ? [where('confidentialityLevel', '==', 'recipient_and_officers')] : []);
         const allowPrivatePhone = Boolean(payload.includePrivateContacts && col === COLLECTIONS.MEMBERS);
-        let sanitized = rows.map((r) => ({
+        const eligible = isLetter ? rows.filter(({ data }) =>
+          isOfficialLetterAllowedInStandardBackup(data as Pick<OfficialLetterRecord, 'confidentialityLevel' | 'letterType'>)) : rows;
+        let sanitized = eligible.map((r) => ({
           id: r.id,
           ...sanitizeRecordForExport(r.data, { allowPrivatePhone }),
         }));
@@ -138,6 +147,9 @@ export const stage26Api = {
         recordCounts[col] = sanitized.length;
         includedCollections.push(col);
       }
+    }
+    if (uniqueCategories.includes('credentials_recognition')) {
+      excludedData.push('Officers-only and executive-only correspondence, including immutable snapshots');
     }
 
     const now = new Date().toISOString();

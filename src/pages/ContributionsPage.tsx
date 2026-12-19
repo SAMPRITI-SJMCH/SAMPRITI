@@ -423,6 +423,7 @@ export const ContributionsPage: React.FC = () => {
                     </span>
                   </div>
                   <p className="text-slate-600">{c.categoryLabel} • {c.startDate.slice(0, 10)} • {c.responsibility}</p>
+                  {c.status === 'approved' && <p className="break-all text-slate-600">Evidence claim ID {c.id}</p>}
                   {c.reviewNote && <p className="text-amber-900 italic">Reviewer note: {c.reviewNote}</p>}
                   {c.duplicateWarnings && c.duplicateWarnings.length > 0 && (
                     <p className="text-amber-800 flex items-center gap-1">
@@ -455,6 +456,7 @@ export const ContributionsPage: React.FC = () => {
                     </span>
                   </div>
                   <p className="text-slate-600">{c.description}</p>
+                  {c.status === 'approved' && <p className="break-all text-slate-600">Evidence claim ID {c.id}</p>}
                   {c.duplicateWarnings && c.duplicateWarnings.length > 0 && (
                     <div className="rounded-lg bg-amber-50 border border-amber-200 p-2 text-amber-900">
                       Advisory duplicate warning: {c.duplicateWarnings.join(' ')}

@@ -157,7 +157,7 @@ export const BACKUP_CATEGORY_CATALOG: BackupCategoryDefinition[] = [
   {
     id: 'credentials_recognition',
     label: 'Certificates, Recognition, Official Letters & Templates',
-    description: 'Certificate/letter templates, immutable template versions, issued snapshots, reference counters, recognition awards, official letters (excluding executive-only notices), and correction requests. Strips private committee notes, reviewer notes, verification index token lists, signature assets, and personal email addresses.',
+    description: 'Templates, certificates, recognition, recipient-visible correspondence, immutable snapshots and reference counters. Restricted letter classes and verification indexes are excluded. An active, email-verified Super Admin is required.',
     collections: [
       COLLECTIONS.CERTIFICATE_TEMPLATES,
       COLLECTIONS.CERTIFICATE_TEMPLATE_VERSIONS,
@@ -215,6 +215,7 @@ export function sanitizeRecordForExport(
       keyLower === 'signaturedatauri' ||
       keyLower === 'signatureimage' ||
       keyLower === 'verificationsecret' ||
+      keyLower === 'lastletterid' ||
       keyLower === 'evidencelinks'
     ) continue;
     if (v && typeof v === 'object' && !Array.isArray(v)) {
@@ -404,6 +405,9 @@ export async function parseAndValidateBackupBundle(
     [COLLECTIONS.WEBSITE_PUBLISHED]: 'Published website manifest updates only via explicit Publish or 1-Click Release Rollback.',
     [COLLECTIONS.WEBSITE_RELEASES]: 'Immutable website releases cannot be overwritten; use Publishing History 1-Click Rollback.',
     [COLLECTIONS.MEDIA_ASSETS]: 'Media binary files & published asset deletion locks are not restored by metadata imports.',
+    [COLLECTIONS.RECOGNITION_RECORDS]: 'Recognition history and publication consent cannot be replayed by browser recovery.',
+    [COLLECTIONS.OFFICIAL_LETTERS]: 'Correspondence and its confidentiality classifications cannot be restored through the browser.',
+    [COLLECTIONS.OFFICIAL_LETTER_VERSIONS]: 'Immutable correspondence snapshots are protected from browser recovery.',
   };
 
   if (data && typeof data === 'object') {
@@ -614,6 +618,14 @@ export function createDefaultHandoverChecklist(params: {
       description: 'Decide whether unfinished tasks carry forward or archive during Academic Session Rollover.',
       completed: Boolean(params.rolloverCompleted),
       linkedSection: 'sessions',
+    },
+    {
+      id: 'credentials_reviewed',
+      category: 'outgoing',
+      label: 'Review recognition and official correspondence',
+      description: 'Resolve or record pending approvals, verify session history and confirm the incoming officers have appropriate correspondence access.',
+      completed: false,
+      linkedSection: 'system',
     },
     {
       id: 'website_publications_reviewed',

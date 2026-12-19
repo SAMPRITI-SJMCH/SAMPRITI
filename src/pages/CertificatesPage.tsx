@@ -18,6 +18,8 @@ import { useAuth } from '@/contexts/AuthContext';
 import { useConfiguration } from '@/contexts/ConfigurationContext';
 import { usePortalData } from '@/contexts/PortalDataContext';
 import { DEFAULT_CREDENTIALS_CONFIG } from '@/config/defaultPortalConfig';
+import { getRecognition } from '@/services/db/correspondence.repo';
+import type { RecognitionRecord } from '@/types/domain';
 import { USE_FIREBASE_EMULATORS } from '@/config/firebase.config';
 import {
   createCertificateDraft,
@@ -88,6 +90,9 @@ export const CertificatesPage: React.FC = () => {
   const { members, hasPermission, activeSession } = usePortalData();
   const [searchParams] = useSearchParams();
   const replacementForId = searchParams.get('replace') || '';
+  const recognitionId = searchParams.get('recognition') || '';
+  const recognitionRecipient = searchParams.get('recipient') || '';
+  const [recognition, setRecognition] = useState<RecognitionRecord | null>(null);
 
   const uid = identity?.uid || '';
   const actorName = identity?.displayName || 'Authorized Officer';
@@ -100,7 +105,7 @@ export const CertificatesPage: React.FC = () => {
   const canIssue = effectiveRole === 'super_admin' || hasPermission('certificates.issue');
   const canRevoke = effectiveRole === 'super_admin' || hasPermission('certificates.revoke');
 
-  const [tab, setTab] = useState<HubTab>(replacementForId ? 'issue' : 'overview');
+  const [tab, setTab] = useState<HubTab>(replacementForId || recognitionId ? 'issue' : 'overview');
   const [loading, setLoading] = useState(true);
   const [certificates, setCertificates] = useState<CertificateRecord[]>([]);
   const [hasMoreCerts, setHasMoreCerts] = useState(false);
@@ -155,7 +160,7 @@ export const CertificatesPage: React.FC = () => {
       ]);
       setCertificates(certRes.items);
       setHasMoreCerts(certRes.hasMore);
-      const validPublished = tplRes.items.filter((t) => t.currentVersion > 0);
+      const validPublished = tplRes.items.filter((t) => t.kind === 'certificate' && t.currentVersion > 0);
       setPublishedTemplates(validPublished);
       if (validPublished.length > 0 && !templateId) {
         setTemplateId(validPublished[0].id);
@@ -172,6 +177,28 @@ export const CertificatesPage: React.FC = () => {
   useEffect(() => {
     void loadData();
   }, [loadData]);
+
+  useEffect(() => {
+    if (!recognitionId || !canPrepare) return;
+    let current = true;
+    getRecognition(recognitionId).then((award) => {
+      if (!current) return;
+      if (award?.status !== 'approved' || !award.recipientUids?.includes(recognitionRecipient)) {
+        throw new Error('Select a recipient of an approved recognition.');
+      }
+      setRecognition(award);
+      setSelectedMemberUid(recognitionRecipient);
+      setCategoryKey('achievement');
+      setCertTitle(award.title);
+      setEventName(award.title);
+      setCitationText(award.citation);
+      setApprovalMode('joint');
+      setTab('issue');
+    }).catch((err: unknown) => {
+      if (current) setToast({ kind: 'err', text: err instanceof Error ? err.message : 'Recognition unavailable.' });
+    });
+    return () => { current = false; };
+  }, [recognitionId, recognitionRecipient, canPrepare]);
 
   const counts = useMemo(() => {
     const out = { total: certificates.length, issued: 0, pending: 0, approved: 0, revoked: 0, draft: 0 };
@@ -201,6 +228,10 @@ export const CertificatesPage: React.FC = () => {
 
   const handleCreateIndividual = async (submitNow: boolean) => {
     if (!canPrepare) return;
+    if (recognitionId && (!recognition || recognition.id !== recognitionId || replacementForId || recognition.sessionId !== sessionId)) {
+      setToast({ kind: 'err', text: 'Select an approved recognition from the active session.' });
+      return;
+    }
     const tpl = publishedTemplates.find((t) => t.id === templateId);
     if (!tpl || tpl.currentVersion < 1) {
       setToast({ kind: 'err', text: 'Select a published certificate template before creating a certificate.' });
@@ -215,7 +246,8 @@ export const CertificatesPage: React.FC = () => {
     const cat = credCfg.certificateCategories.find((c) => c.key === categoryKey);
     const now = new Date().toISOString();
     const id = `cert_${Date.now()}_${Math.random().toString(36).slice(2, 6)}`;
-    const dedupeKey = replacementForId ? `certificate_replacement__${replacementForId}` : buildCredentialDedupeKey({
+    const dedupeKey = recognition ? `recognition__${recognition.id}__${recognitionRecipient}`
+      : replacementForId ? `certificate_replacement__${replacementForId}` : buildCredentialDedupeKey({
       kind: 'certificate',
       categoryKey,
       sessionId,
@@ -237,7 +269,8 @@ export const CertificatesPage: React.FC = () => {
       recipientDesignation: recipientType === 'member' ? chosenMember?.designation : extDesignation || undefined,
       title: certTitle.trim() || 'Certificate',
       citation: rankText ? `${rankText} — ${citationText.trim()}` : citationText.trim(),
-      sourceRef: { module: 'manual', id: sanitizeIdSegment(eventName || 'manual'), label: eventName || 'Manual Entry' },
+      sourceRef: recognition ? { module: 'recognition', id: recognition.id, label: recognition.title }
+        : { module: 'manual', id: sanitizeIdSegment(eventName || 'manual'), label: eventName || 'Manual Entry' },
       dedupeKey,
       ...(replacementForId ? { replacementForId } : {}),
       referenceNumber: null,
@@ -654,7 +687,7 @@ export const CertificatesPage: React.FC = () => {
               {replacementForId && <p className="text-sm text-navy-800 md:col-span-2">Preparing a replacement. Select the member on the original certificate.</p>}
               <label className="font-semibold text-navy-900">
                 Recipient Type
-                <select value={recipientType} onChange={(e) => setRecipientType(e.target.value as 'member' | 'external')} className="mt-1 w-full rounded-xl border border-slate-300 px-3 py-2 font-normal">
+                <select value={recipientType} disabled={Boolean(recognitionId)} onChange={(e) => setRecipientType(e.target.value as 'member' | 'external')} className="mt-1 w-full rounded-xl border border-slate-300 px-3 py-2 font-normal">
                   <option value="member">Active Society Member</option>
                   <option value="external">External Non-Member Recipient</option>
                 </select>
@@ -663,7 +696,7 @@ export const CertificatesPage: React.FC = () => {
               {recipientType === 'member' ? (
                 <label className="font-semibold text-navy-900">
                   Society Member
-                  <select value={selectedMemberUid} onChange={(e) => setSelectedMemberUid(e.target.value)} className="mt-1 w-full rounded-xl border border-slate-300 px-3 py-2 font-normal">
+                  <select value={selectedMemberUid} disabled={Boolean(recognitionId)} onChange={(e) => setSelectedMemberUid(e.target.value)} className="mt-1 w-full rounded-xl border border-slate-300 px-3 py-2 font-normal">
                     <option value="">Select member…</option>
                     {members.filter((m) => m.status === 'active').map((m) => (
                       <option key={m.uid} value={m.uid}>{m.name} ({m.designation})</option>

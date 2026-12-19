@@ -84,6 +84,7 @@ service cloud.firestore {
         'certificates.templates.manage',
         'recognition.approve',
         'letters.issue',
+        'letters.executive',
       ];
     }
 
@@ -2389,11 +2390,17 @@ service cloud.firestore {
 
     match /public_achievements/{achId} {
       allow read: if resource != null;
-      allow create, update: if (hasPermission('cms.content.edit') || hasPermission('cms.publish'))
+      allow create, update: if !achId.matches('^recognition_.*')
+        && (hasPermission('cms.content.edit') || hasPermission('cms.publish'))
         && request.resource.data.id == achId
         && hasNoUnsafeMarkup(request.resource.data.title)
         && (!('imageUrl' in request.resource.data) || request.resource.data.imageUrl == null || isSafeCmsUrl(request.resource.data.imageUrl));
-      allow delete: if hasPermission('cms.content.edit') || hasPermission('cms.publish');
+      allow delete: if !achId.matches('^recognition_.*')
+        && (hasPermission('cms.content.edit') || hasPermission('cms.publish'));
+      allow create, update: if achId.matches('^recognition_.*') && hasPermission('cms.publish')
+        && validRecognitionProjection(achId.replace('^recognition_', ''), request.resource.data);
+      allow delete: if achId.matches('^recognition_.*') && isActiveMember()
+        && canRemoveRecognitionProjection(achId.replace('^recognition_', ''));
     }
 
     // Enforces that unofficial or Spark client-preview competition rankings CANNOT be exposed on public website
@@ -3471,6 +3478,7 @@ service cloud.firestore {
         );
       allow create: if isActiveMember()
         && request.resource.data.id == counterId
+        && (!counterId.matches('.*__letter$') || validLetterCounter(counterId, request.resource.data))
         && request.resource.data.nextSeq is int
         && request.resource.data.nextSeq >= 1
         && (
@@ -3480,6 +3488,7 @@ service cloud.firestore {
         );
       allow update: if isActiveMember()
         && request.resource.data.id == counterId
+        && (!counterId.matches('.*__letter$') || validLetterCounter(counterId, request.resource.data))
         && request.resource.data.nextSeq is int
         // Counters are strictly monotonically increasing — issued/reserved numbers are never reused.
         && request.resource.data.nextSeq > resource.data.nextSeq
@@ -3663,6 +3672,7 @@ service cloud.firestore {
         && request.resource.data.referenceNumber == null
         && request.resource.data.verificationId == null
         && validCertificateReplacement(request.resource.data)
+        && recognitionCertificateSource(request.resource.data)
         && (!('sessionId' in request.resource.data) || sessionNotArchived(request.resource.data.sessionId))
         && (hasPermission('certificates.prepare') || isSuperAdmin());
 
@@ -3679,6 +3689,7 @@ service cloud.firestore {
             && (request.resource.data.status != 'pending_approval'
               || (request.resource.data.approvalRulesVersion == 1 && certificateSlotsReset(request.resource.data)))
             && validCertificateReplacement(request.resource.data)
+            && recognitionCertificateSource(request.resource.data)
             && request.resource.data.referenceNumber == resource.data.referenceNumber
             && request.resource.data.verificationId == resource.data.verificationId
             && (!('sessionId' in resource.data) || sessionNotArchived(resource.data.sessionId))
@@ -3713,6 +3724,7 @@ service cloud.firestore {
             && request.resource.data.issuedByUid == request.auth.uid
             && certificateHistoryAppended(resource.data, request.resource.data, 'issued')
             && validCertificateReplacement(request.resource.data)
+            && recognitionCertificateSource(request.resource.data)
             && !exists(certificateVerificationPath(request.resource.data.verificationId))
             && getAfter(issuedCertificateSnapshotPath(certId)).data.verificationId == request.resource.data.verificationId
             && getAfter(certificateVerificationPath(request.resource.data.verificationId)).data.status == 'valid'
@@ -3839,171 +3851,367 @@ service cloud.firestore {
       allow delete: if false;
     }
 
+
+    function recognitionPath(id) {
+      return /databases/$(database)/documents/recognition_records/$(id);
+    }
+
+    function showcasePath(id) {
+      return /databases/$(database)/documents/public_achievements/$(id);
+    }
+
+    function recognitionRecipient(d) {
+      return d.get('recipientUid', '') == request.auth.uid
+        || request.auth.uid in d.get('recipientUids', []);
+    }
+
+    function recognitionCertificateSource(d) {
+      let src = d.get('sourceRef', {});
+      return src == null || src.get('module', '') != 'recognition' || (
+        src.id is string && d.recipientUid is string
+        && get(recognitionPath(src.id)).data.status == 'approved'
+        && get(recognitionPath(src.id)).data.sessionId == d.sessionId
+        && d.recipientUid in get(recognitionPath(src.id)).data.recipientUids
+        && (d.status != 'issued' || d.recipientUid != request.auth.uid)
+        && d.dedupeKey == 'recognition__' + src.id + '__' + d.recipientUid
+      );
+    }
+
+    function validRecognitionClaim(id, d) {
+      let claim = get(/databases/$(database)/documents/contribution_claims/$(id)).data;
+      return claim.status == 'approved' && claim.sessionId == d.sessionId && claim.memberUid in d.recipientUids;
+    }
+
+    function validRecognitionEvidence(d) {
+      let refs = d.evidenceRefs;
+      return refs is list && refs.size() >= 1 && refs.size() <= 3
+        && refs[0].module == 'claim' && validRecognitionClaim(refs[0].id, d)
+        && (refs.size() < 2 || (refs[1].module == 'claim' && validRecognitionClaim(refs[1].id, d)))
+        && (refs.size() < 3 || (refs[2].module == 'claim' && validRecognitionClaim(refs[2].id, d)));
+    }
+
+    function validRecognitionRecipients(d) {
+      let u = d.recipientUids;
+      return u is list && u.size() >= 1 && u.size() <= 4 && u.toSet().size() == u.size()
+        && d.recipientUid == u[0] && !(request.auth.uid in u)
+        && activeRoleFromData(memberDocData(u[0])) != null
+        && (u.size() < 2 || activeRoleFromData(memberDocData(u[1])) != null)
+        && (u.size() < 3 || activeRoleFromData(memberDocData(u[2])) != null)
+        && (u.size() < 4 || activeRoleFromData(memberDocData(u[3])) != null);
+    }
+
+    function validPhaseHistory(old, next, action) {
+      let index = old.get('history', []).size();
+      return certificateHistoryAppended(old, next, action)
+        && next.history[index].keys().hasOnly(['at','actorUid','actorName','action','note'])
+        && next.history[index].at == next.updatedAt;
+    }
+
+    function validPhaseCreation(d) {
+      return d.history == [{
+        'at': d.createdAt, 'actorUid': request.auth.uid,
+        'actorName': d.history[0].actorName, 'action': 'created'
+      }] && d.updatedAt == d.createdAt;
+    }
+
+    function validRecognitionDecision(old, next) {
+      let a = old.approvalSlots;
+      let b = next.approvalSlots;
+      return old.approvalMode == 'committee' && certificateSlotsValid(old) && b.size() == 3
+        && (changedCertificateSlot(a, b, 0, 1, 2, 'approved')
+          || changedCertificateSlot(a, b, 1, 0, 2, 'approved')
+          || changedCertificateSlot(a, b, 2, 0, 1, 'approved'))
+        && (certificateQuorum(next)
+          ? next.status == 'approved' && next.approvedContentRevision == old.contentRevision && validRecognitionEvidence(old)
+          : next.status == 'under_review' && !next.diff(old).affectedKeys().hasAny(['approvedContentRevision']))
+        && validPhaseHistory(old, next, next.status == 'approved' ? 'fully_approved' : 'approved_slot');
+    }
+
+    function recognitionShowcaseEnabled() {
+      return get(/databases/$(database)/documents/config_published/sampriti)
+        .data.get('credentialsConfig', {}).get('recognitionShowcaseEnabled', false) == true;
+    }
+
+    function validRecognitionProjection(id, d) {
+      let r = getAfter(recognitionPath(id)).data;
+      return recognitionShowcaseEnabled() && r.status == 'approved' && r.showcasePublished == true
+        && get(recognitionPath(id)).data.showcasePublished == false
+        && r.consentUids.toSet() == r.recipientUids.toSet()
+        && d.keys().hasOnly(['id','title','recipientLabel','category','description','awardedDate',
+          'featured','sessionLabel','updatedAt','createdAt'])
+        && d.id == 'recognition_' + id && d.title == r.title && d.recipientLabel == r.recipientName
+        && d.category == r.categoryLabel && d.description == '' && d.featured == false
+        && d.sessionLabel == r.sessionLabel && d.createdAt == r.updatedAt && d.updatedAt == r.updatedAt
+        && d.awardedDate.matches('^[0-9]{4}-[0-9]{2}-[0-9]{2}$')
+        && hasNoUnsafeMarkup(d.title) && hasNoUnsafeMarkup(d.recipientLabel)
+        && hasNoUnsafeMarkup(d.category) && hasNoUnsafeMarkup(d.sessionLabel);
+    }
+
+    function canRemoveRecognitionProjection(id) {
+      let next = getAfter(recognitionPath(id)).data;
+      return next.showcasePublished == false && (
+        (request.auth.uid in next.recipientUids && !(request.auth.uid in next.consentUids))
+        || hasAnyPerm2('cms.publish','recognition.approve')
+      );
+    }
+
+    function validRecognitionConsent(id, old, next) {
+      let before = old.consentUids.toSet();
+      let after = next.consentUids.toSet();
+      return old.status == 'approved' && request.auth.uid in old.recipientUids
+        && next.diff(old).affectedKeys().hasOnly(['consentUids','showcasePublished','history','updatedAt'])
+        && next.consentUids.size() == after.size() && after.size() <= old.recipientUids.size()
+        && (
+          (!(request.auth.uid in before) && after == before.union([request.auth.uid].toSet())
+            && next.showcasePublished == old.showcasePublished && validPhaseHistory(old, next, 'consent_given'))
+          || (request.auth.uid in before && after == before.difference([request.auth.uid].toSet())
+            && next.showcasePublished == false && !existsAfter(showcasePath('recognition_' + id))
+            && validPhaseHistory(old, next, 'consent_withdrawn'))
+        );
+    }
+
+
+    function canCreateRecognition(id, d) {
+      return hasPermission('recognition.nominate')
+        && d.keys().hasOnly(['id','sessionId','sessionLabel','categoryKey','categoryLabel',
+          'recipientUid','recipientUids','recipientName','title','citation','evidenceRefs','nominatedByUid',
+          'nominatedByName','status','contentRevision','approvalMode','committeeQuorum','approvalSlots',
+          'publicShowcaseOptIn','consentUids','recusedUids','showcasePublished','history','createdAt','updatedAt'])
+        && d.id == id && d.nominatedByUid == request.auth.uid && d.status == 'nominated'
+        && d.contentRevision == 1 && d.approvalMode == 'committee' && certificateSlotsReset(d)
+        && d.consentUids == [] && d.publicShowcaseOptIn == false && d.get('recusedUids', []) == []
+        && d.showcasePublished == false && validPhaseCreation(d)
+        && d.recipientName.size() > 0 && d.recipientName.size() <= 240
+        && d.title.size() > 0 && d.title.size() <= 240 && d.citation.size() > 0 && d.citation.size() <= 4000
+        && d.recipientName is string && d.title is string && d.citation is string
+        && d.sessionId is string && sessionNotArchived(d.sessionId)
+        && validRecognitionRecipients(d) && validRecognitionEvidence(d);
+    }
+
     match /recognition_records/{recognitionId} {
-      allow read: if isActiveMember()
-        && (
-          (
-            ('recipientUid' in resource.data)
-            && resource.data.recipientUid == request.auth.uid
-            && ('status' in resource.data)
-            && resource.data.status in ['approved', 'revoked', 'archived']
-          )
-          || (('nominatedByUid' in resource.data) && resource.data.nominatedByUid == request.auth.uid)
-          || hasAnyPerm2('recognition.nominate', 'recognition.approve')
-          || isSuperAdmin()
-        );
+      allow read: if isActiveMember() && (
+        hasPermission('recognition.approve')
+        || resource.data.nominatedByUid == request.auth.uid
+        || (resource.data.status in ['approved','revoked'] && recognitionRecipient(resource.data))
+      );
+      allow get: if isActiveMember() && hasPermission('certificates.prepare') && resource.data.status == 'approved'
+        && !resource.data.keys().hasAny(['internalCommitteeNote']);
+      allow create: if canCreateRecognition(recognitionId, request.resource.data);
 
-      allow create: if isActiveMember()
-        && request.resource.data.id == recognitionId
-        && request.resource.data.nominatedByUid == request.auth.uid
-        && request.resource.data.status in ['draft', 'nominated']
-        && (!('sessionId' in request.resource.data) || sessionNotArchived(request.resource.data.sessionId))
-        && (hasPermission('recognition.nominate') || isSuperAdmin());
-
-      allow update: if isActiveMember()
-        && request.resource.data.id == recognitionId
-        && request.resource.data.nominatedByUid == resource.data.nominatedByUid
-        && request.resource.data.recipientUid == resource.data.recipientUid
-        && (
-          (
-            resource.data.nominatedByUid == request.auth.uid
-            && resource.data.status in ['draft', 'nominated']
-            && request.resource.data.status in ['draft', 'nominated', 'archived']
-            && (!('sessionId' in resource.data) || sessionNotArchived(resource.data.sessionId))
-          )
-          || (
-            (hasPermission('recognition.approve') || isSuperAdmin())
-            && resource.data.nominatedByUid != request.auth.uid
-            && resource.data.recipientUid != request.auth.uid
-            && (
-              (
-                resource.data.status in ['nominated', 'under_review']
-                && request.resource.data.status in ['under_review', 'approved', 'rejected', 'nominated']
-              )
-              || (
-                resource.data.status == 'approved'
-                && request.resource.data.status == 'revoked'
-                && request.resource.data.revocationReason is string
-                && request.resource.data.revocationReason.size() >= 5
-              )
-              || (
-                resource.data.status in ['revoked', 'rejected', 'approved']
-                && request.resource.data.status == 'archived'
-              )
-            )
-          )
-        );
-
+      allow update: if isActiveMember() && (
+        validRecognitionConsent(recognitionId, resource.data, request.resource.data)
+        || recognitionWorkflow(recognitionId, resource.data, request.resource.data)
+      );
       allow delete: if false;
+    }
+
+    function recognitionWorkflow(id, old, next) {
+      let changed = next.diff(old).affectedKeys();
+      let recused = old.get('recusedUids', []);
+      let conflictFree = old.nominatedByUid != request.auth.uid && !recognitionRecipient(old) && !(request.auth.uid in recused);
+      return (
+        old.status in ['nominated','under_review'] && next.status == 'withdrawn'
+        && old.nominatedByUid == request.auth.uid && hasPermission('recognition.nominate')
+        && changed.hasOnly(['status','history','updatedAt']) && validPhaseHistory(old, next, 'withdrawn')
+      ) || (
+        hasPermission('recognition.approve') && conflictFree && (
+          (old.status in ['nominated','under_review'] && sessionNotArchived(old.sessionId)
+            && (
+              (changed.hasOnly(['recusedUids','history','updatedAt']) && recused.size() < 25
+                && next.recusedUids == recused.concat([request.auth.uid])
+                && old.approvalSlots[0].get('actorUid', '') != request.auth.uid
+                && old.approvalSlots[1].get('actorUid', '') != request.auth.uid
+                && old.approvalSlots[2].get('actorUid', '') != request.auth.uid
+                && validPhaseHistory(old, next, 'recused'))
+              ||
+              (next.status in ['under_review','approved']
+                && changed.hasOnly(['status','approvalSlots','approvedContentRevision','history','updatedAt'])
+                && validRecognitionDecision(old, next))
+              || (next.status in ['under_review','rejected'] && changed.hasOnly(['status','history','updatedAt'])
+                && next.status != old.status && validPhaseHistory(old, next, next.status)
+                && (next.status != 'rejected' || next.history[old.history.size()].note.size() >= 5))
+            ))
+          || (old.status == 'approved' && next.status == 'revoked'
+            && changed.hasOnly(['status','history','updatedAt','showcasePublished','revocationReason'])
+            && next.revocationReason is string && next.revocationReason.size() >= 5
+            && next.showcasePublished == false && !existsAfter(showcasePath('recognition_' + id))
+            && validPhaseHistory(old, next, 'revoked'))
+        )
+      ) || (
+        old.status == 'approved' && hasPermission('cms.publish') && conflictFree
+        && changed.hasOnly(['showcasePublished','history','updatedAt'])
+        && next.showcasePublished != old.showcasePublished
+        && (next.showcasePublished == true
+          ? recognitionShowcaseEnabled() && old.consentUids.toSet() == old.recipientUids.toSet()
+            && existsAfter(showcasePath('recognition_' + id)) && validPhaseHistory(old, next, 'published')
+          : next.showcasePublished == false && !existsAfter(showcasePath('recognition_' + id))
+            && validPhaseHistory(old, next, 'unpublished'))
+      );
+    }
+
+    function letterPath(id) {
+      return /databases/$(database)/documents/official_letters/$(id);
+    }
+
+    function letterSnapshotPath(id) {
+      return /databases/$(database)/documents/official_letter_versions/$(id + '__issued');
+    }
+
+    function letterAccess(d) {
+      return (d.confidentialityLevel in ['recipient_and_officers','officers_only']
+        || (d.confidentialityLevel == 'executive_only' && hasPermission('letters.executive')))
+        && (hasAnyPerm2('letters.prepare','letters.approve') || hasPermission('letters.issue'));
+    }
+
+    function letterRecipient(d) {
+      return d.confidentialityLevel == 'recipient_and_officers' && d.recipientUid == request.auth.uid;
+    }
+
+    function letterContentChanges() {
+      return ['subject','bodyParagraphs','status','contentRevision','approvalSlots',
+        'approvedContentRevision','history','updatedAt'];
+    }
+
+    function validLetterContent(d) {
+      return d.subject is string && d.subject.size() > 0 && d.subject.size() <= 240
+        && d.bodyParagraphs is list && d.bodyParagraphs.size() > 0 && d.bodyParagraphs.size() <= 20
+        && d.bodyParagraphs.join(' ').size() <= 12000
+        && d.letterhead.keys().hasOnly(['heading','subheading','footer','color'])
+        && d.letterhead.heading is string && d.letterhead.subheading is string
+        && d.letterhead.heading.size() <= 160 && d.letterhead.subheading.size() <= 250
+        && d.letterhead.footer is string && d.letterhead.color.matches('^#[0-9a-fA-F]{6}$');
+    }
+
+    function letterCounterPath(sessionId) {
+      return /databases/$(database)/documents/certificate_counters/$(sessionId + '__letter');
+    }
+
+    function validLetterIssue(old, next) {
+      let counter = letterCounterPath(old.sessionId);
+      return old.status == 'approved' && next.status == 'issued'
+        && old.approvalMode == 'joint' && certificateQuorum(old)
+        && old.approvedContentRevision == old.contentRevision
+        && old.recipientUid != request.auth.uid
+        && next.issuedByUid == request.auth.uid && next.issuedAt == next.updatedAt
+        && next.sequenceNumber is int && next.sequenceNumber == (exists(counter) ? get(counter).data.nextSeq : 1)
+        && next.referenceNumber == old.sessionId + '/LTR/' + string(next.sequenceNumber)
+        && getAfter(counter).data.nextSeq == next.sequenceNumber + 1
+        && getAfter(counter).data.lastLetterId == old.id
+        && (old.get('supersedesId', null) == null
+          || (getAfter(letterPath(old.supersedesId)).data.status == 'superseded'
+            && getAfter(letterPath(old.supersedesId)).data.supersededById == old.id))
+        && !exists(letterSnapshotPath(old.id)) && existsAfter(letterSnapshotPath(old.id))
+        && next.snapshotHashSha256 is string && next.snapshotHashSha256.matches('^[a-f0-9]{64}$')
+        && next.diff(old).affectedKeys().hasOnly(['status','referenceNumber','sequenceNumber','issuedByUid',
+          'issuedByName','issuedAt','snapshotHashSha256','history','updatedAt'])
+        && validPhaseHistory(old, next, 'issued') && sessionNotArchived(old.sessionId);
+    }
+
+    function validLetterCounter(id, d) {
+      let old = get(letterPath(d.lastLetterId)).data;
+      let next = getAfter(letterPath(d.lastLetterId)).data;
+      return hasPermission('letters.issue') && d.kind == 'letter' && d.prefix == 'LTR'
+        && id == d.sessionId + '__letter' && d.sessionId == old.sessionId
+        && old.status == 'approved' && next.status == 'issued'
+        && next.sequenceNumber + 1 == d.nextSeq && next.issuedByUid == request.auth.uid;
+    }
+
+    function validLetterReplacement(d) {
+      let priorId = d.get('supersedesId', null);
+      return priorId == null || (
+        priorId is string && priorId != d.id && letterAccess(get(letterPath(priorId)).data)
+        && get(letterPath(priorId)).data.status in ['issued','revoked']
+        && get(letterPath(priorId)).data.recipientUid == d.recipientUid
+        && get(letterPath(priorId)).data.confidentialityLevel == d.confidentialityLevel
+      );
+    }
+
+    function letterHistoryTransition(old, next) {
+      return hasPermission('letters.issue') && old.recipientUid != request.auth.uid && (
+        (old.status == 'issued' && next.status == 'revoked'
+          && next.revokedByUid == request.auth.uid && next.revokedAt == next.updatedAt
+          && next.revocationReason is string && next.revocationReason.size() >= 5
+          && next.diff(old).affectedKeys().hasOnly(['status','revokedByUid','revokedAt','revocationReason','history','updatedAt'])
+          && validPhaseHistory(old, next, 'revoked'))
+        || (old.status in ['issued','revoked'] && next.status == 'superseded'
+          && next.supersededById is string && next.supersededById != old.id
+          && getAfter(letterPath(next.supersededById)).data.status == 'issued'
+          && getAfter(letterPath(next.supersededById)).data.supersedesId == old.id
+          && getAfter(letterPath(next.supersededById)).data.recipientUid == old.recipientUid
+          && getAfter(letterPath(next.supersededById)).data.confidentialityLevel == old.confidentialityLevel
+          && next.diff(old).affectedKeys().hasOnly(['status','supersededById','history','updatedAt'])
+          && validPhaseHistory(old, next, 'superseded'))
+      );
+    }
+
+    function letterWorkflow(old, next) {
+      let changed = next.diff(old).affectedKeys();
+      return letterAccess(old) && (
+        (hasPermission('letters.prepare') && old.preparedByUid == request.auth.uid
+          && old.status in ['draft','revision_requested','pending_approval','approved']
+          && next.status in ['draft','pending_approval'] && changed.hasOnly(letterContentChanges())
+          && next.contentRevision == old.contentRevision + 1 && !('approvedContentRevision' in next)
+          && certificateSlotsReset(next) && validLetterContent(next) && sessionNotArchived(old.sessionId)
+          && validPhaseHistory(old, next, next.status == 'draft' ? 'updated' : 'submitted_for_approval'))
+        || (hasPermission('letters.approve') && old.preparedByUid != request.auth.uid
+          && old.recipientUid != request.auth.uid && old.status == 'pending_approval'
+          && next.status in ['pending_approval','revision_requested','approved']
+          && changed.hasOnly(['status','approvalSlots','approvedContentRevision','history','updatedAt'])
+          && validCertificateDecision(old, next) && sessionNotArchived(old.sessionId)
+          && validPhaseHistory(old, next, next.status == 'approved' ? 'fully_approved'
+            : (next.status == 'revision_requested' ? 'revision_requested' : 'approved_slot')))
+        || (hasPermission('letters.issue') && validLetterIssue(old, next))
+        || letterHistoryTransition(old, next)
+      );
     }
 
     match /official_letters/{letterId} {
-      allow read: if isActiveMember()
-        && (
-          (
-            resource.data.confidentialityLevel == 'executive_only'
-            && isSuperAdmin()
-          )
-          || (
-            resource.data.confidentialityLevel == 'recipient_and_officers'
-            && ('recipientUid' in resource.data)
-            && resource.data.recipientUid == request.auth.uid
-            && resource.data.status in ['issued', 'revoked', 'superseded', 'archived']
-          )
-          || (
-            resource.data.confidentialityLevel != 'executive_only'
-            && (
-              hasAnyPerm2('letters.prepare', 'letters.approve')
-              || hasPermission('letters.issue')
-              || isSuperAdmin()
-            )
-          )
-        );
-
-      allow create: if isActiveMember()
-        && request.resource.data.id == letterId
+      allow read: if isActiveMember() && letterAccess(resource.data);
+      allow get: if isActiveMember() && letterRecipient(resource.data)
+        && resource.data.status in ['issued','revoked','superseded','archived']
+        && !resource.data.keys().hasAny(['reviewerInternalNote','recipientEmailLower']);
+      allow create: if hasPermission('letters.prepare') && letterAccess(request.resource.data)
+        && request.resource.data.keys().hasOnly(['id','kind','letterType','confidentialityLevel','sessionId',
+          'sessionLabel','templateId','templateVersionId','recipientUid','recipientName','subject','bodyParagraphs',
+          'referenceNumber','verificationId','status','contentRevision','approvalMode','committeeQuorum',
+          'approvalSlots','signatoriesSnapshot','preparedByUid','preparedByName','history','createdAt','updatedAt',
+          'letterhead','templateLabel','supersedesId'])
+        && request.resource.data.id == letterId && request.resource.data.kind == 'letter'
+        && request.resource.data.letterType in ['appreciation','recommendation','appointment','relieving',
+          'participation_confirmation','custom_correspondence']
         && request.resource.data.preparedByUid == request.auth.uid
-        && request.resource.data.status == 'draft'
-        && request.resource.data.referenceNumber == null
-        && (!('sessionId' in request.resource.data) || sessionNotArchived(request.resource.data.sessionId))
-        && (hasPermission('letters.prepare') || isSuperAdmin());
-
-      allow update: if isActiveMember()
-        && request.resource.data.id == letterId
-        && request.resource.data.preparedByUid == resource.data.preparedByUid
-        && request.resource.data.recipientUid == resource.data.recipientUid
-        && (
-          (
-            (hasPermission('letters.prepare') || isSuperAdmin())
-            && resource.data.status in ['draft', 'revision_requested', 'approved', 'pending_approval']
-            && request.resource.data.status in ['draft', 'pending_approval', 'archived']
-            && request.resource.data.referenceNumber == resource.data.referenceNumber
-            && (!('sessionId' in resource.data) || sessionNotArchived(resource.data.sessionId))
-          )
-          || (
-            (hasPermission('letters.approve') || isSuperAdmin())
-            && resource.data.preparedByUid != request.auth.uid
-            && resource.data.recipientUid != request.auth.uid
-            && resource.data.status in ['pending_approval', 'revision_requested']
-            && request.resource.data.status in ['pending_approval', 'revision_requested', 'approved']
-            && request.resource.data.contentRevision == resource.data.contentRevision
-            && (!('sessionId' in resource.data) || sessionNotArchived(resource.data.sessionId))
-          )
-          || (
-            (hasPermission('letters.issue') || isSuperAdmin())
-            && resource.data.status == 'approved'
-            && request.resource.data.status == 'issued'
-            && request.resource.data.referenceNumber is string
-            && request.resource.data.snapshotHashSha256 is string
-            && (!('sessionId' in resource.data) || sessionNotArchived(resource.data.sessionId))
-          )
-          || (
-            (hasPermission('certificates.revoke') || isSuperAdmin())
-            && (
-              (
-                resource.data.status == 'issued'
-                && request.resource.data.status == 'revoked'
-                && request.resource.data.revocationReason is string
-                && request.resource.data.revocationReason.size() >= 5
-              )
-              || (
-                resource.data.status == 'issued'
-                && request.resource.data.status == 'superseded'
-                && request.resource.data.supersededById is string
-              )
-              || (
-                resource.data.status in ['revoked', 'superseded']
-                && request.resource.data.status == 'archived'
-              )
-            )
-            && request.resource.data.referenceNumber == resource.data.referenceNumber
-          )
-        );
-
+        && request.resource.data.status == 'draft' && request.resource.data.contentRevision == 1
+        && request.resource.data.approvalMode == 'joint' && certificateSlotsReset(request.resource.data)
+        && request.resource.data.referenceNumber == null && request.resource.data.verificationId == null
+        && request.resource.data.sessionId.matches('^[A-Za-z0-9_-]{1,80}$')
+        && request.resource.data.recipientUid is string && activeRoleFromData(memberDocData(request.resource.data.recipientUid)) != null
+        && request.resource.data.recipientName is string && request.resource.data.recipientName.size() > 0
+        && validPhaseCreation(request.resource.data) && validLetterContent(request.resource.data)
+        && sessionNotArchived(request.resource.data.sessionId) && validLetterReplacement(request.resource.data);
+      allow update: if isActiveMember() && letterWorkflow(resource.data, request.resource.data);
       allow delete: if false;
     }
 
+    function validLetterSnapshot(d) {
+      let next = getAfter(letterPath(d.letterId)).data;
+      return d == {
+        'id': d.letterId + '__issued', 'letterId': d.letterId, 'kind': 'letter', 'eventType': 'issued',
+        'letterType': next.letterType, 'confidentialityLevel': next.confidentialityLevel,
+        'referenceNumber': next.referenceNumber, 'verificationId': null, 'sessionId': next.sessionId,
+        'sessionLabel': next.sessionLabel, 'recipientUid': next.recipientUid, 'recipientName': next.recipientName,
+        'subject': next.subject, 'bodyParagraphs': next.bodyParagraphs, 'letterhead': next.letterhead,
+        'templateLabel': next.templateLabel, 'templateVersionId': next.templateVersionId,
+        'signatories': next.signatoriesSnapshot, 'approvalHistory': next.approvalSlots,
+        'issuedByUid': next.issuedByUid, 'issuedByName': next.issuedByName, 'issuedAt': next.issuedAt,
+        'snapshotHashSha256': next.snapshotHashSha256
+      } && next.status == 'issued' && next.issuedByUid == request.auth.uid
+        && get(letterPath(d.letterId)).data.status == 'approved' && letterAccess(next);
+    }
+
     match /official_letter_versions/{versionId} {
-      allow read: if isActiveMember()
-        && (
-          (resource.data.confidentialityLevel == 'executive_only' && isSuperAdmin())
-          || (
-            resource.data.confidentialityLevel == 'recipient_and_officers'
-            && ('recipientUid' in resource.data)
-            && resource.data.recipientUid == request.auth.uid
-          )
-          || (
-            resource.data.confidentialityLevel != 'executive_only'
-            && (
-              hasAnyPerm2('letters.prepare', 'letters.approve')
-              || hasPermission('letters.issue')
-              || isSuperAdmin()
-            )
-          )
-        );
-      allow create: if isActiveMember()
-        && request.resource.data.id == versionId
-        && (hasAnyPerm2('letters.issue', 'certificates.revoke') || isSuperAdmin());
+      allow read: if isActiveMember() && (letterAccess(resource.data) || letterRecipient(resource.data));
+      allow create: if hasPermission('letters.issue') && request.resource.data.id == versionId
+        && validLetterSnapshot(request.resource.data);
       allow update, delete: if false;
     }
 

@@ -120,6 +120,41 @@ describe('Stage 2.6 Institutional Continuity, Backup, Recovery, Assets & Handboo
     ]);
   });
 
+  it('omits confidential correspondence and rejects browser restoration of protected letters and snapshots', async () => {
+    const records = [
+      { id: 'recipient', data: { confidentialityLevel: 'recipient_and_officers', subject: 'Shareable with recipient' } },
+      { id: 'officer', data: { confidentialityLevel: 'officers_only', subject: 'Officer-only content' } },
+      { id: 'executive', data: { confidentialityLevel: 'executive_only', subject: 'Executive-only content' } },
+      { id: 'legacy_notice', data: { confidentialityLevel: 'recipient_and_officers', letterType: 'clarification_notice' } },
+    ];
+    mockContinuityState.collections.set('official_letters', records);
+    mockContinuityState.collections.set('official_letter_versions', records);
+    const request = { categories: ['credentials_recognition' as const], format: 'json' as const };
+    const { bundle } = await stage26Api.exportSocietyBackup(request);
+    expect(bundle.data.official_letters.map((record) => record.id)).toEqual(['recipient']);
+    expect(bundle.data.official_letter_versions.map((record) => record.id)).toEqual(['recipient']);
+    mockContinuityState.user!.emailVerified = false;
+    await expect(stage26Api.exportSocietyBackup(request)).rejects.toThrow(/email-verified Super Admin/);
+    mockContinuityState.user!.emailVerified = true;
+
+    const data = {
+      official_letters: records.slice(1, 3).map(({ id, data }) => ({ id, ...data })),
+      official_letter_versions: records.slice(1, 3).map(({ id, data }) => ({ id, ...data })),
+    };
+    const rawJson = JSON.stringify({ data, manifest: {
+      ...bundle.manifest, recordCounts: { official_letters: 2, official_letter_versions: 2 },
+      checksumSha256: await computePayloadChecksumSha256(data),
+    } });
+    const { preview } = await parseAndValidateBackupBundle(rawJson);
+    expect(preview.checksumVerified).toBe(true);
+    expect(preview.restorableItems).toEqual([]);
+    expect(preview.protectedSkippedItems.map((item) => item.collection)).toEqual(Object.keys(data));
+    await expect(stage26Api.executeNonDestructiveRecovery({ rawJson, liveState: {} }))
+      .rejects.toThrow(/no safe non-destructive draft targets/);
+    expect(mockContinuityState.docs.has('official_letters/executive')).toBe(false);
+    expect(mockContinuityState.docs.has('official_letter_versions/officer')).toBe(false);
+  });
+
   it('covers all 15 export categories, 21 handbook topics, and blocks continuity defaults for regular secretaries', () => {
     expect(BACKUP_CATEGORY_CATALOG).toHaveLength(15);
     expect(BACKUP_CATEGORY_CATALOG.map((c) => c.id)).toEqual(

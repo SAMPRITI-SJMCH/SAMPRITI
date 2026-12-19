@@ -5285,3 +5285,220 @@ describe('26. Phase 5D.3C-A — Certification, Recognition & Official Letters Se
     await assertFails(deleteDoc(doc(adminDb, 'certificate_batches', 'batch_1')));
   });
 });
+
+describe('Phase 5D.3C-E governance', () => {
+  const now = '2026-12-19T10:00:00.000Z';
+  const history = (actorUid: string, action: string, note?: string) => ({
+    at: now, actorUid, actorName: actorUid, action, ...(note ? { note } : {}),
+  });
+  const slots = (length: number) => Array.from({ length }, (_, i) => ({
+    slotId: `slot_${i + 1}`, label: 'Reviewer', designationLabel: 'Officer', status: 'pending',
+  }));
+  const sign = (slot: ReturnType<typeof slots>[number], actorUid: string) =>
+    ({ ...slot, status: 'approved', actorUid, actorName: actorUid, actedAt: now });
+  const dbAs = (uid: string) => testEnv.authenticatedContext(uid, { email_verified: true }).firestore();
+
+  it('protects team nominations, requires distinct votes, and removes the public projection on withdrawal of consent', async () => {
+    const admin = dbAs('admin1');
+    const secretary = dbAs('sec1');
+    const owner = dbAs('mem1');
+    const teammate = dbAs('mem2');
+    const reviewer = dbAs('r2');
+    const recused = dbAs('r3');
+    await testEnv.withSecurityRulesDisabled(async (ctx) => {
+      const db = ctx.firestore();
+      await setDoc(doc(db, 'members', 'r2'), { ...makeMember('r2', 'member', 'r2@example.org'), customRoleId: 'committee' });
+      await setDoc(doc(db, 'members', 'r3'), { ...makeMember('r3', 'member', 'r3@example.org'), customRoleId: 'committee' });
+      await setDoc(doc(db, 'role_definitions', 'committee'), { status: 'active', permissions: { 'recognition.approve': true } });
+      await setDoc(doc(db, 'contribution_claims', 'claim-1'), { status: 'approved', sessionId: 'phase-e', memberUid: 'mem1' });
+      await setDoc(doc(db, 'config_published', 'sampriti'), { credentialsConfig: { recognitionShowcaseEnabled: true } });
+    });
+    const path = (db: typeof admin) => doc(db, 'recognition_records', 'team');
+    const draft = {
+      id: 'team', sessionId: 'phase-e', sessionLabel: 'Phase E', categoryKey: 'research_merit', categoryLabel: 'Research Merit',
+      recipientUid: 'mem1', recipientUids: ['mem1', 'mem2'], recipientName: 'Research Team', title: 'Study Recognition',
+      citation: 'Completed approved research work.', evidenceRefs: [{ module: 'claim', id: 'claim-1', label: 'Claim' }],
+      nominatedByUid: 'sec1', nominatedByName: 'Secretary', status: 'nominated', contentRevision: 1, approvalMode: 'committee',
+      committeeQuorum: 2, approvalSlots: slots(3), publicShowcaseOptIn: false, consentUids: [], showcasePublished: false,
+      history: [history('sec1', 'created')], createdAt: now, updatedAt: now,
+    };
+    await assertFails(setDoc(path(owner), { ...draft, nominatedByUid: 'mem1' }));
+    await assertFails(setDoc(path(secretary), { ...draft, recipientUids: ['mem1', 'sec1'] }));
+    await assertFails(setDoc(path(secretary), { ...draft, evidenceRefs: [{ module: 'claim', id: 'missing' }] }));
+    await assertSucceeds(setDoc(path(secretary), draft));
+    const certificate = doc(secretary, 'certificates', 'award-certificate');
+    const certificateDraft = {
+      id: certificate.id, preparedByUid: 'sec1', recipientUid: 'mem2', status: 'draft', sessionId: 'phase-e',
+      referenceNumber: null, verificationId: null, dedupeKey: 'recognition__team__mem2',
+      sourceRef: { module: 'recognition', id: 'team', label: draft.title },
+    };
+    await assertFails(setDoc(certificate, certificateDraft));
+    await assertFails(getDoc(path(owner)));
+    await assertFails(updateDoc(path(secretary), { status: 'approved' }));
+    const recusal = { ...draft, recusedUids: ['r3'], history: [...draft.history, history('r3', 'recused')] };
+    await assertSucceeds(setDoc(path(recused), recusal));
+    await assertFails(setDoc(path(recused), {
+      ...recusal, status: 'under_review', approvalSlots: [sign(draft.approvalSlots[0], 'r3'), ...draft.approvalSlots.slice(1)],
+      history: [...recusal.history, history('r3', 'approved_slot')],
+    }));
+    const first = { ...recusal, status: 'under_review', approvalSlots: [sign(draft.approvalSlots[0], 'admin1'), ...draft.approvalSlots.slice(1)],
+      history: [...recusal.history, history('admin1', 'approved_slot')] };
+    await assertSucceeds(setDoc(path(admin), first));
+    const ready = {
+      ...first, status: 'approved', approvedContentRevision: 1,
+      approvalSlots: [first.approvalSlots[0], sign(draft.approvalSlots[1], 'r2'), draft.approvalSlots[2]],
+      history: [...first.history, history('r2', 'fully_approved')],
+    };
+    await assertFails(setDoc(path(admin), { ...ready, approvalSlots: [first.approvalSlots[0], sign(draft.approvalSlots[1], 'admin1'), draft.approvalSlots[2]] }));
+    await assertFails(setDoc(path(reviewer), { ...ready, citation: 'Changed after voting' }));
+    await assertSucceeds(setDoc(path(reviewer), ready));
+    await assertFails(setDoc(certificate, { ...certificateDraft, recipientUid: 'sec1', dedupeKey: 'recognition__team__sec1' }));
+    await assertSucceeds(setDoc(certificate, certificateDraft));
+    await assertSucceeds(getDocs(query(collection(teammate, 'recognition_records'),
+      where('recipientUids', 'array-contains', 'mem2'), where('status', 'in', ['approved', 'revoked']), orderBy('updatedAt', 'desc'))));
+    await assertFails(updateDoc(path(owner), { consentUids: ['mem1', 'mem2'], history: [...ready.history, history('mem1', 'consent_given')] }));
+    const firstConsent = [...ready.history, history('mem1', 'consent_given')];
+    await assertSucceeds(updateDoc(path(owner), { consentUids: ['mem1'], history: firstConsent }));
+    const publish = (audit: ReturnType<typeof history>[]) => {
+      const batch = writeBatch(admin);
+      batch.update(path(admin), { showcasePublished: true, history: [...audit, history('admin1', 'published')] });
+      batch.set(doc(admin, 'public_achievements', 'recognition_team'), {
+        id: 'recognition_team', title: draft.title, recipientLabel: draft.recipientName, category: draft.categoryLabel,
+        description: '', sessionLabel: draft.sessionLabel, featured: false, awardedDate: now.slice(0, 10),
+        createdAt: now, updatedAt: now,
+      });
+      return batch.commit();
+    };
+    await assertFails(publish(firstConsent));
+    const bothConsent = [...firstConsent, history('mem2', 'consent_given')];
+    await assertSucceeds(updateDoc(path(teammate), { consentUids: ['mem1', 'mem2'], history: bothConsent }));
+    await assertSucceeds(publish(bothConsent));
+    const anon = testEnv.unauthenticatedContext().firestore();
+    await assertSucceeds(getDoc(doc(anon, 'public_achievements', 'recognition_team')));
+    const revocation = {
+      consentUids: ['mem1'], showcasePublished: false,
+      history: [...bothConsent, history('admin1', 'published'), history('mem2', 'consent_withdrawn')],
+    };
+    await assertFails(updateDoc(path(teammate), revocation));
+    const batch = writeBatch(teammate);
+    batch.update(path(teammate), revocation);
+    batch.delete(doc(teammate, 'public_achievements', 'recognition_team'));
+    await assertSucceeds(batch.commit());
+    await assertFails(getDoc(doc(anon, 'public_achievements', 'recognition_team')));
+  });
+
+  it('keeps correspondence private, locks the approved content and requires atomic counter and snapshot issuance', async () => {
+    const admin = dbAs('admin1');
+    const secretary = dbAs('sec1');
+    const owner = dbAs('mem1');
+    const peer = dbAs('mem2');
+    const officer = dbAs('r2');
+    await testEnv.withSecurityRulesDisabled(async (ctx) => {
+      const db = ctx.firestore();
+      await setDoc(doc(db, 'members', 'r2'), { ...makeMember('r2', 'member', 'r2@example.org'), customRoleId: 'letters-reviewer' });
+      await setDoc(doc(db, 'role_definitions', 'letters-reviewer'), { status: 'active', permissions: { 'letters.approve': true } });
+    });
+    const letter = (db: typeof admin, id = 'letter') => doc(db, 'official_letters', id);
+    const version = (db: typeof admin, id = 'letter') => doc(db, 'official_letter_versions', `${id}__issued`);
+    const draft = {
+      id: 'letter', kind: 'letter', letterType: 'appointment', confidentialityLevel: 'recipient_and_officers',
+      sessionId: 'phase-e', sessionLabel: 'Phase E', templateId: 'appointment', templateVersionId: 'config_1_appointment',
+      recipientUid: 'mem1', recipientName: 'Member One', subject: 'Appointment', bodyParagraphs: ['Private body'],
+      letterhead: { heading: 'Society', subheading: 'Institution', footer: '', color: '#102542' }, templateLabel: 'Appointment',
+      referenceNumber: null, verificationId: null, status: 'draft', contentRevision: 1, approvalMode: 'joint',
+      committeeQuorum: 2, approvalSlots: slots(2), signatoriesSnapshot: [], preparedByUid: 'sec1', preparedByName: 'Secretary',
+      history: [history('sec1', 'created')], createdAt: now, updatedAt: now,
+    };
+    await assertFails(setDoc(letter(secretary, 'executive'), { ...draft, id: 'executive', confidentialityLevel: 'executive_only' }));
+    await assertSucceeds(setDoc(letter(secretary), draft));
+    await assertFails(getDoc(letter(owner)));
+    await assertFails(getDocs(collection(owner, 'official_letters')));
+    const submitted = { ...draft, status: 'pending_approval', contentRevision: 2, history: [...draft.history, history('sec1', 'submitted_for_approval')] };
+    await assertSucceeds(setDoc(letter(secretary), submitted));
+    const voted = {
+      ...submitted, approvalSlots: [sign(draft.approvalSlots[0], 'admin1'), draft.approvalSlots[1]],
+      history: [...submitted.history, history('admin1', 'approved_slot')],
+    };
+    await assertFails(setDoc(letter(secretary), { ...voted, approvalSlots: [sign(draft.approvalSlots[0], 'sec1'), draft.approvalSlots[1]] }));
+    await assertFails(setDoc(letter(admin), { ...voted, status: 'approved', approvedContentRevision: 2 }));
+    await assertSucceeds(setDoc(letter(admin), voted));
+    const approved = {
+      ...voted, status: 'approved', approvedContentRevision: 2,
+      approvalSlots: [voted.approvalSlots[0], sign(draft.approvalSlots[1], 'r2')],
+      history: [...voted.history, history('r2', 'fully_approved')],
+    };
+    await assertFails(setDoc(letter(officer), { ...approved, confidentialityLevel: 'officers_only' }));
+    await assertSucceeds(setDoc(letter(officer), approved));
+    const issued = {
+      ...approved, status: 'issued', issuedAt: now, issuedByName: 'Admin', issuedByUid: 'admin1', referenceNumber: 'phase-e/LTR/1',
+      sequenceNumber: 1, snapshotHashSha256: 'a'.repeat(64), history: [...approved.history, history('admin1', 'issued')],
+    };
+    const snapshot = {
+      id: 'letter__issued', letterId: 'letter', kind: 'letter', eventType: 'issued', letterType: issued.letterType,
+      confidentialityLevel: issued.confidentialityLevel, referenceNumber: issued.referenceNumber, verificationId: null,
+      sessionId: issued.sessionId, sessionLabel: issued.sessionLabel, recipientUid: issued.recipientUid,
+      recipientName: issued.recipientName, subject: issued.subject, bodyParagraphs: issued.bodyParagraphs, letterhead: issued.letterhead,
+      templateLabel: issued.templateLabel, templateVersionId: issued.templateVersionId, signatories: issued.signatoriesSnapshot,
+      approvalHistory: issued.approvalSlots, issuedAt: now, issuedByUid: 'admin1', issuedByName: 'Admin',
+      snapshotHashSha256: issued.snapshotHashSha256,
+    };
+    await assertFails(setDoc(letter(admin), issued));
+    await assertFails(setDoc(version(admin), snapshot));
+    const issue = (body: string[]) => {
+      const batch = writeBatch(admin);
+      batch.set(letter(admin), issued);
+      batch.set(version(admin), { ...snapshot, bodyParagraphs: body });
+      batch.set(doc(admin, 'certificate_counters', 'phase-e__letter'), {
+        id: 'phase-e__letter', kind: 'letter', prefix: 'LTR', sessionId: 'phase-e', nextSeq: 2, lastLetterId: 'letter', updatedAt: now,
+      });
+      return batch.commit();
+    };
+    await assertFails(issue(['Counterfeit snapshot']));
+    await assertSucceeds(issue(snapshot.bodyParagraphs));
+    await assertSucceeds(getDoc(version(owner)));
+    await assertFails(getDoc(version(peer)));
+    await assertFails(getDocs(collection(peer, 'official_letter_versions')));
+    await assertFails(getDoc(version(testEnv.unauthenticatedContext().firestore())));
+    await assertFails(updateDoc(version(admin), { bodyParagraphs: ['Historical tampering'] }));
+    await assertFails(updateDoc(letter(admin), { confidentialityLevel: 'executive_only' }));
+    await assertFails(setDoc(doc(admin, 'certificate_verification_index', 'letter'), { kind: 'letter', title: snapshot.subject }));
+    await testEnv.withSecurityRulesDisabled(async (ctx) => {
+      const db = ctx.firestore();
+      await setDoc(letter(db, 'officer'), { ...issued, id: 'officer', confidentialityLevel: 'officers_only' });
+      await setDoc(version(db, 'officer'), { ...snapshot, id: 'officer__issued', letterId: 'officer', confidentialityLevel: 'officers_only' });
+      await setDoc(letter(db, 'executive'), { ...issued, id: 'executive', confidentialityLevel: 'executive_only' });
+      await setDoc(version(db, 'executive'), { ...snapshot, id: 'executive__issued', letterId: 'executive', confidentialityLevel: 'executive_only' });
+    });
+    await assertFails(getDoc(version(owner, 'officer')));
+    await assertFails(getDoc(version(officer, 'executive')));
+    await assertSucceeds(getDoc(version(admin, 'executive')));
+    const exportQuery = query(collection(admin, 'official_letter_versions'), where('confidentialityLevel', '==', 'recipient_and_officers'), orderBy(documentId()));
+    expect((await assertSucceeds(getDocs(exportQuery))).docs.map((item) => item.id)).toEqual(['letter__issued']);
+
+    const revoked = { status: 'revoked', revokedAt: now, revokedByUid: 'admin1', revocationReason: 'Correct the departure date.',
+      history: [...issued.history, history('admin1', 'revoked')], updatedAt: now };
+    await assertFails(updateDoc(letter(admin), { ...revoked, bodyParagraphs: ['Forbidden edit'] }));
+    await assertSucceeds(updateDoc(letter(admin), revoked));
+    await testEnv.withSecurityRulesDisabled(async (ctx) => {
+      await setDoc(letter(ctx.firestore(), 'replacement'), { ...approved, id: 'replacement', supersedesId: 'letter', subject: 'Corrected appointment' });
+    });
+    const superseded = { status: 'superseded', supersededById: 'replacement', updatedAt: now,
+      history: [...revoked.history, history('admin1', 'superseded')] };
+    await assertFails(updateDoc(letter(admin), superseded));
+    const batch = writeBatch(admin);
+    batch.update(letter(admin), superseded);
+    batch.set(letter(admin, 'replacement'), {
+      ...issued, id: 'replacement', supersedesId: 'letter', subject: 'Corrected appointment',
+      referenceNumber: 'phase-e/LTR/2', sequenceNumber: 2,
+    });
+    batch.set(version(admin, 'replacement'), {
+      ...snapshot, id: 'replacement__issued', letterId: 'replacement', subject: 'Corrected appointment',
+      referenceNumber: 'phase-e/LTR/2',
+    });
+    batch.update(doc(admin, 'certificate_counters', 'phase-e__letter'), { nextSeq: 3, lastLetterId: 'replacement' });
+    await assertSucceeds(batch.commit());
+    const originalSnapshot = await assertSucceeds(getDoc(version(owner)));
+    expect(originalSnapshot.data()?.referenceNumber).toBe('phase-e/LTR/1');
+    expect((await assertSucceeds(getDoc(letter(owner)))).data()?.status).toBe('superseded');
+  });
+});

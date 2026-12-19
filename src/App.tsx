@@ -50,6 +50,12 @@ const LazyMemberDocumentVaultPage = React.lazy(() =>
 const LazyCertificateVerificationPage = React.lazy(() =>
   import('@/pages/CertificateVerificationPage').then((m) => ({ default: m.CertificateVerificationPage })),
 );
+const LazyRecognitionPage = React.lazy(() =>
+  import('@/pages/RecognitionPage').then((m) => ({ default: m.RecognitionPage })),
+);
+const LazyCorrespondencePage = React.lazy(() =>
+  import('@/pages/CorrespondencePage').then((m) => ({ default: m.CorrespondencePage })),
+);
 
 const CertificatesRouteGuard: React.FC = () => {
   const { effectiveRole } = useAuth();
@@ -226,6 +232,8 @@ const ProtectedPortalRoutes: React.FC = () => {
                 <Route path="/reports" element={<ReportsPage />} />
                 <Route path="/certificates" element={<CertificatesRouteGuard />} />
                 <Route path="/documents" element={<React.Suspense fallback={<LoadingPortalScreen />}><LazyMemberDocumentVaultPage key={identity?.uid} /></React.Suspense>} />
+                <Route path="/recognition" element={<React.Suspense fallback={<LoadingPortalScreen />}><LazyRecognitionPage key={identity?.uid} /></React.Suspense>} />
+                <Route path="/letters" element={<React.Suspense fallback={<LoadingPortalScreen />}><LazyCorrespondencePage key={identity?.uid} /></React.Suspense>} />
                 <Route path="/verify/:verificationId?" element={<React.Suspense fallback={<LoadingPortalScreen />}><LazyCertificateVerificationPage /></React.Suspense>} />
                 <Route path="/members" element={<MembersDirectoryPage />} />
                 <Route path="/members/:uid" element={<MemberProfilePage />} />

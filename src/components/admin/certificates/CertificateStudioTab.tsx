@@ -35,6 +35,7 @@ import {
 import { downloadSampleCertificatePdf } from '@/utils/certificatePdfRenderer';
 import { CertificateTemplateCanvas } from '@/components/admin/certificates/CertificateTemplateCanvas';
 import { CertificateBrandingKitTab } from '@/components/admin/certificates/CertificateBrandingKitTab';
+import { CorrespondenceConfigEditor } from '@/components/admin/certificates/CorrespondenceConfigEditor';
 import { diffTemplateVersions } from '@/utils/certificateDesignerEngine';
 import type { CertificateTemplateRecord, CertificateTemplateVersion, DraftPortalConfiguration } from '@/types/domain';
 
@@ -512,7 +513,10 @@ export const CertificateStudioTab: React.FC<CertificateStudioTabProps> = ({
 
       {/* Branding Kit Section */}
       {section === 'branding_kit' && configDraft && onChangeConfigDraft && (
-        <CertificateBrandingKitTab draft={configDraft} onChangeDraft={onChangeConfigDraft} />
+        <div className="space-y-4">
+          <CertificateBrandingKitTab draft={configDraft} onChangeDraft={onChangeConfigDraft} />
+          <CorrespondenceConfigEditor draft={configDraft} onChangeDraft={onChangeConfigDraft} />
+        </div>
       )}
 
       {/* Society Templates Section */}

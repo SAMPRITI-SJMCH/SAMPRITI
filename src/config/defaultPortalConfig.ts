@@ -317,6 +317,8 @@ export const DEFAULT_PUBLISHED_CONFIG: PublishedPortalConfiguration = {
       { moduleKey: 'announcements', label: 'Announcements', route: '/announcements', visible: true, minTier: 'member', sortOrder: 16 },
       { moduleKey: 'notifications', label: 'Notifications', route: '/notifications', visible: true, minTier: 'member', sortOrder: 17 },
       { moduleKey: 'documents', label: 'My Documents', route: '/documents', visible: true, minTier: 'member', sortOrder: 17 },
+      { moduleKey: 'recognition', label: 'Recognition', route: '/recognition', visible: true, minTier: 'member', sortOrder: 17 },
+      { moduleKey: 'letters', label: 'Correspondence', route: '/letters', visible: true, minTier: 'member', sortOrder: 17 },
       { moduleKey: 'admin', label: 'Admin Studio', route: '/admin', visible: true, minTier: 'secretary', sortOrder: 18 },
     ],
   },
@@ -441,6 +443,20 @@ export const DEFAULT_CREDENTIALS_CONFIG: CredentialsConfigSettings = {
     { key: 'innovation_initiative', label: 'Innovation & Initiative', kind: 'award', enabled: true, defaultApprovalMode: 'committee', defaultQuorum: 2, builtIn: true, sortOrder: 7 },
     { key: 'rising_member', label: 'Rising Member Recognition', kind: 'award', enabled: true, defaultApprovalMode: 'committee', defaultQuorum: 2, builtIn: true, sortOrder: 8 },
     { key: 'special_mention', label: 'Special Mention', kind: 'award', enabled: true, defaultApprovalMode: 'committee', defaultQuorum: 2, builtIn: true, sortOrder: 9 },
+  ],
+  recognitionShowcaseEnabled: false,
+  correspondenceClassificationLabels: {
+    recipient_and_officers: 'Recipient and authorized officers',
+    officers_only: 'Authorized officers only',
+    executive_only: 'Executive officers only',
+  },
+  correspondenceTemplates: [
+    { key: 'appreciation', label: 'Appreciation', subject: 'Letter of appreciation', body: 'We appreciate your contribution to the Society.', enabled: true },
+    { key: 'recommendation', label: 'Recommendation', subject: 'Letter of recommendation', body: 'We are pleased to recommend you for the opportunity described below.', enabled: true },
+    { key: 'appointment', label: 'Appointment', subject: 'Letter of appointment', body: 'We are writing to confirm your appointment to the role described below.', enabled: true },
+    { key: 'relieving', label: 'Relieving', subject: 'Relieving letter', body: 'We confirm that you have been relieved of the duties described below.', enabled: true },
+    { key: 'participation_confirmation', label: 'Participation confirmation', subject: 'Confirmation of participation', body: 'We confirm your participation in the activity described below.', enabled: true },
+    { key: 'custom_correspondence', label: 'Custom correspondence', subject: '', body: '', enabled: true },
   ],
   numberingFormats: {
     certificate: 'SMP/{SESSION}/CERT/{NNNN}',
@@ -593,6 +609,10 @@ export function hydratePublishedConfig(
           Array.isArray(rawPublished.navigation?.items) && rawPublished.navigation.items.length > 0
             ? [...rawPublished.navigation.items]
             : [...base.navigation.items];
+        for (const key of ['recognition', 'letters']) {
+          const item = base.navigation.items.find((entry) => entry.moduleKey === key);
+          if (item && !rawItems.some((entry) => entry.moduleKey === key)) rawItems.push(item);
+        }
         const documentsNav = base.navigation.items.find((item) => item.moduleKey === 'documents');
         if (documentsNav && !rawItems.some((item) => item.moduleKey === 'documents')) rawItems.push(documentsNav);
         if (!rawItems.some((item) => item.moduleKey === 'my_work')) {
@@ -816,6 +836,10 @@ export function hydratePublishedConfig(
           ...DEFAULT_CREDENTIALS_CONFIG.numberingFormats,
           ...(rawCred?.numberingFormats || {}),
         },
+        correspondenceClassificationLabels: {
+          ...DEFAULT_CREDENTIALS_CONFIG.correspondenceClassificationLabels!,
+          ...(rawCred?.correspondenceClassificationLabels || {}),
+        },
         sessionSignatories: {
           ...DEFAULT_CREDENTIALS_CONFIG.sessionSignatories,
           ...(rawCred?.sessionSignatories || {}),
@@ -893,6 +917,20 @@ function isSafeHttpOrRelativeUrl(url?: string): boolean {
 }
 
 export function validateConfigurationForPublish(cfg: PublishedPortalConfiguration): void {
+  const credentials = cfg.credentialsConfig;
+  if (credentials) {
+    const categories = credentials.recognitionCategories ?? [];
+    if (new Set(categories.map((category) => category.key)).size !== categories.length
+      || categories.some((category) => !category.label.trim() || category.label.length > 100)) {
+      throw new Error('Recognition categories require unique keys and labels of up to 100 characters.');
+    }
+    const templates = credentials.correspondenceTemplates ?? [];
+    if (new Set(templates.map((template) => template.key)).size !== templates.length
+      || templates.some((template) => !template.label.trim() || template.label.length > 100
+        || template.subject.length > 240 || template.body.length > 12000)) {
+      throw new Error('Correspondence templates require unique types and valid labels and wording.');
+    }
+  }
   if (!cfg.branding.societyName.trim()) {
     throw new Error('Society name is required.');
   }

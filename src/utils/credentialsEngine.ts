@@ -62,8 +62,9 @@ export const RECOGNITION_TRANSITIONS: Record<
   ReadonlyArray<RecognitionStatus>
 > = {
   draft: ['draft', 'nominated', 'archived'],
-  nominated: ['nominated', 'under_review', 'draft', 'archived'],
-  under_review: ['under_review', 'approved', 'rejected', 'nominated'],
+  nominated: ['nominated', 'under_review', 'draft', 'withdrawn', 'archived'],
+  under_review: ['under_review', 'approved', 'rejected', 'nominated', 'withdrawn'],
+  withdrawn: ['archived'],
   approved: ['approved', 'revoked', 'archived'],
   rejected: ['rejected', 'archived'],
   revoked: ['archived'],
@@ -376,9 +377,7 @@ export function validateCertificateTemplateElements(
 export function isOfficialLetterAllowedInStandardBackup(
   letter: Pick<OfficialLetterRecord, 'confidentialityLevel' | 'letterType'>,
 ): boolean {
-  if (letter.confidentialityLevel === 'executive_only') return false;
-  if (letter.letterType === 'clarification_notice') return false;
-  return true;
+  return letter.confidentialityLevel === 'recipient_and_officers' && letter.letterType !== 'clarification_notice';
 }
 
 export function canMemberReadCertificate(

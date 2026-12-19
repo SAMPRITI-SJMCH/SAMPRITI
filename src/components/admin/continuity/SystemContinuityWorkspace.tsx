@@ -55,7 +55,7 @@ export const SystemContinuityWorkspace: React.FC<SystemContinuityWorkspaceProps>
   onNavigateSection,
   onRollbackConfigVersion,
 }) => {
-  const { identity } = useAuth();
+  const { identity, effectiveRole } = useAuth();
   const { publishedConfig, draftConfig, versions } = useConfiguration();
   const {
     hasPermission,
@@ -203,6 +203,7 @@ export const SystemContinuityWorkspace: React.FC<SystemContinuityWorkspaceProps>
         <BackupCentrePanel
           backupRecords={backupRecords}
           canExportBackup={canBackup}
+          canExportCredentials={effectiveRole === 'super_admin' && identity?.emailVerified === true}
           canIncludePrivateContacts={canIncludePrivateContacts}
           busy={busy}
           runAction={runAction}

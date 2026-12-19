@@ -42,6 +42,7 @@ export type PermissionKey =
   | 'letters.prepare'
   | 'letters.approve'
   | 'letters.issue'
+  | 'letters.executive'
   | 'config.edit_draft'
   | 'cms.content.edit'
   | 'cms.pages.manage'
@@ -804,6 +805,8 @@ export type PortalModuleKey =
   | 'announcements'
   | 'notifications'
   | 'documents'
+  | 'recognition'
+  | 'letters'
   | 'admin';
 
 export type DashboardSectionKey =
@@ -3251,7 +3254,11 @@ export type OfficialLetterType =
   | 'appreciation'
   | 'office_bearer_verification'
   | 'bonafide_membership'
-  | 'clarification_notice';
+  | 'clarification_notice'
+  | 'appointment'
+  | 'relieving'
+  | 'participation_confirmation'
+  | 'custom_correspondence';
 
 export type LetterConfidentialityLevel =
   | 'recipient_and_officers'
@@ -3264,8 +3271,24 @@ export type RecognitionStatus =
   | 'under_review'
   | 'approved'
   | 'rejected'
+  | 'withdrawn'
   | 'revoked'
   | 'archived';
+
+export interface CorrespondenceTemplate {
+  key: OfficialLetterType;
+  label: string;
+  subject: string;
+  body: string;
+  enabled: boolean;
+}
+
+export interface CorrespondenceLetterhead {
+  heading: string;
+  subheading: string;
+  footer: string;
+  color: string;
+}
 
 export type CredentialCorrectionStatus =
   | 'open'
@@ -3304,6 +3327,9 @@ export interface CredentialsConfigSettings {
   institutionSubheader: string;
   certificateCategories: CredentialCategoryConfig[];
   recognitionCategories: CredentialCategoryConfig[];
+  correspondenceTemplates?: CorrespondenceTemplate[];
+  recognitionShowcaseEnabled?: boolean;
+  correspondenceClassificationLabels?: Record<LetterConfidentialityLevel, string>;
   numberingFormats: {
     certificate: string;
     award: string;
@@ -3534,6 +3560,14 @@ export interface CredentialHistoryEntry {
     | 'revision_requested'
     | 'approvals_invalidated'
     | 'fully_approved'
+    | 'under_review'
+    | 'rejected'
+    | 'withdrawn'
+    | 'consent_given'
+    | 'consent_withdrawn'
+    | 'published'
+    | 'unpublished'
+    | 'recused'
     | 'issued'
     | 'revoked'
     | 'superseded'
@@ -3691,6 +3725,10 @@ export interface RecognitionRecord {
   categoryLabel: string;
   recipientUid: string;
   recipientName: string;
+  recipientUids?: string[];
+  consentUids?: string[];
+  recusedUids?: string[];
+  showcasePublished?: boolean;
   recipientDesignation?: string;
   title: string;
   citation: string;
@@ -3718,6 +3756,9 @@ export interface RecognitionRecord {
 export interface OfficialLetterRecord {
   id: string;
   kind: 'letter';
+  letterhead?: CorrespondenceLetterhead;
+  templateLabel?: string;
+  sequenceNumber?: number;
   letterType: OfficialLetterType;
   confidentialityLevel: LetterConfidentialityLevel;
   sessionId: string;
@@ -3765,6 +3806,8 @@ export interface OfficialLetterSnapshotVersion {
   id: string;
   letterId: string;
   kind: 'letter';
+  letterhead?: CorrespondenceLetterhead;
+  templateLabel?: string;
   eventType: 'issued' | 'revoked' | 'superseded';
   letterType: OfficialLetterType;
   confidentialityLevel: LetterConfidentialityLevel;
@@ -3784,8 +3827,8 @@ export interface OfficialLetterSnapshotVersion {
     displayName: string;
   }>;
   templateVersionId: string;
-  layoutSnapshot: CertificateTemplateLayout;
-  footerDisclaimer: string;
+  layoutSnapshot?: CertificateTemplateLayout;
+  footerDisclaimer?: string;
   approvalHistory: CredentialApprovalSlot[];
   issuedByUid: string;
   issuedByName: string;

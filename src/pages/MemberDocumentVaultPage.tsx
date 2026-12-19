@@ -11,6 +11,7 @@ import {
 import type { CertificateRecord, CertificateSnapshotVersion } from '@/types/domain';
 import { certificateVerificationUrl, groupVaultCertificates, type VaultCertificate } from '@/utils/documentVault';
 import { CertificateCorrectionForm, CertificateCorrectionRequests } from './CertificateCorrections';
+import { MemberCorrespondence } from './CorrespondencePage';
 
 const control = 'rounded-lg border border-slate-300 bg-white px-3 py-2 text-sm';
 const button = 'rounded-lg bg-navy-800 px-3 py-2 text-sm font-semibold text-white disabled:opacity-50';
@@ -66,6 +67,9 @@ function CertificateDetail({ entry, uid }: { entry: VaultCertificate; uid: strin
   return (
     <div className="mt-3 space-y-4 border-t border-slate-100 pt-3">
       <p className="whitespace-pre-wrap break-words text-sm">{snapshot.citation}</p>
+      {snapshot.sourceRef?.module === 'recognition' && <p className="break-words text-sm">
+        Recognition · {snapshot.sourceRef.label}
+      </p>}
       <div className="flex flex-wrap items-start gap-5">
         <div className="min-w-0 flex-1">
           <h4 className="font-semibold text-navy-900">Issuance history</h4>
@@ -111,7 +115,7 @@ export function MemberDocumentVaultPage() {
   const { identity, effectiveRole } = useAuth();
   const { hasPermission } = usePortalData();
   const uid = identity?.uid || '';
-  const [tab, setTab] = useState<'certificates' | 'requests' | 'review'>('certificates');
+  const [tab, setTab] = useState<'certificates' | 'letters' | 'requests' | 'review'>('certificates');
   const [entries, setEntries] = useState<VaultCertificate[]>([]);
   const [page, setPage] = useState<PaginatedResult<CertificateSnapshotVersion>>();
   const [cursor, setCursor] = useState<PaginatedResult<CertificateSnapshotVersion>['lastCursor']>(null);
@@ -139,6 +143,7 @@ export function MemberDocumentVaultPage() {
   const grouped = groupVaultCertificates(entries, filters);
   const items = [
     { key: 'certificates', label: 'Certificates' },
+    { key: 'letters', label: 'Official letters' },
     { key: 'requests', label: 'My correction requests' },
     ...(canReview ? [{ key: 'review', label: 'Review requests' } as const] : []),
   ] as const;
@@ -153,7 +158,8 @@ export function MemberDocumentVaultPage() {
         ))}
         <Link to="/verify" className={control}>Verify a certificate</Link>
       </div>
-      {tab !== 'certificates' && (tab !== 'review' || canReview) && (
+      {tab === 'letters' && <MemberCorrespondence />}
+      {(tab === 'requests' || (tab === 'review' && canReview)) && (
         <CertificateCorrectionRequests key={tab} uid={uid} name={identity?.displayName || 'Member'}
           review={tab === 'review'} canPrepare={canPrepare} canReplace={canReplace} />
       )}

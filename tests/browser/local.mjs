@@ -1,12 +1,13 @@
 import { randomBytes } from 'node:crypto';
 import { spawnSync } from 'node:child_process';
-import { mkdirSync } from 'node:fs';
+import { mkdirSync, writeFileSync } from 'node:fs';
 import { resolve } from 'node:path';
 import { createServer } from 'vite';
 import { createRequire } from 'node:module';
 
 import { project, endpoints } from './preflight.mjs';
 const localTmpDir = resolve('.browser-tmp', 'tmp');
+const preview = process.argv[2] === '--preview';
 mkdirSync(localTmpDir, { recursive: true });
 for (const key of Object.keys(process.env)) if (key.startsWith('VITE_')) delete process.env[key];
 Object.assign(process.env, {
@@ -28,8 +29,24 @@ run('scripts/seed-emulator-demo.mjs');
 const server = await createServer({ envDir: false, base: '/', server: { watch: null, host: '127.0.0.1', port: 5198, strictPort: true } });
 await server.listen();
 try {
-  const { spawn } = await import('node:child_process');
-  const child = spawn(process.execPath, [createRequire(import.meta.url).resolve('@playwright/test/cli'), 'test', ...process.argv.slice(2)],
-    { stdio: 'inherit' });
-  process.exitCode = await new Promise(resolve => child.on('exit', code => resolve(code ?? 1)));
+  if (preview) {
+    const loginPath = resolve('.browser-tmp', 'preview-login.txt');
+    writeFileSync(loginPath, [
+      'Isolated SAMPRITI demo accounts only',
+      'http://127.0.0.1:5198',
+      'superadmin.demo@sampriti.local, secretary.demo@sampriti.local, ordinary.demo@sampriti.local',
+      `Shared demo password ${process.env.SAMPRITI_TEST_PASSWORD}`,
+      '',
+    ].join('\n'));
+    console.log('Isolated preview ready at http://127.0.0.1:5198. Demo login is in .browser-tmp/preview-login.txt.');
+    await new Promise((done) => {
+      process.once('SIGINT', done);
+      process.once('SIGTERM', done);
+    });
+  } else {
+    const { spawn } = await import('node:child_process');
+    const child = spawn(process.execPath, [createRequire(import.meta.url).resolve('@playwright/test/cli'), 'test', ...process.argv.slice(2)],
+      { stdio: 'inherit' });
+    process.exitCode = await new Promise(resolve => child.on('exit', code => resolve(code ?? 1)));
+  }
 } finally { await server.close(); }

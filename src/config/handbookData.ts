@@ -219,6 +219,7 @@ export const ADMINISTRATOR_HANDBOOK_ARTICLES: HandbookArticle[] = [
     ],
     cautions: [
       'Browser backups export metadata/documents only (not binary Storage files). Browser recovery never touches custody locks, roles, credit ledgers, or archived terms.',
+      'The credentials category requires an active, email-verified Super Admin. Officers-only and executive-only correspondence stays out of browser backups. Recovery cannot replay correspondence or recognition history.',
     ],
   },
   {
@@ -231,6 +232,7 @@ export const ADMINISTRATOR_HANDBOOK_ARTICLES: HandbookArticle[] = [
       'Open System & Recovery -> Annual Handover Centre and work through the outgoing, incoming, technical, and governance checklists.',
       'Run Academic Session Rollover (for the new year) and Two-Step Super Admin Succession (nominating any eligible, verified, active successor regardless of designation) independently.',
       'Complete and save the Handover Record after verifying a recent backup and reviewing the Institutional Asset Register.',
+      'Review pending recognition and letter approvals before rollover and confirm the incoming officers hold the required correspondence permissions.',
     ],
     cautions: [
       'App Super Admin transfer does NOT transfer Google Cloud / Firebase Console IAM, domain registrar, or GitHub repository ownership — update those externally per INSTITUTIONAL_HANDOVER_GUIDE.md.',

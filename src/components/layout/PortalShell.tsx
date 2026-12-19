@@ -56,6 +56,8 @@ const MODULE_ICONS: Record<PortalModuleKey, React.ReactNode> = {
   announcements: <Megaphone className="h-4 w-4" />,
   notifications: <Bell className="h-4 w-4" />,
   documents: <FileText className="h-4 w-4" />,
+  recognition: <Trophy className="h-4 w-4" />,
+  letters: <FileText className="h-4 w-4" />,
   admin: <Settings className="h-4 w-4" />,
 };
 

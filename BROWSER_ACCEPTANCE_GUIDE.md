@@ -5,6 +5,7 @@ Run from the portal root. Use the locked development dependencies (`npm ci`, `np
 ## Commands
 
 - `npm run test:browser` starts a fresh Auth, Firestore and Storage emulator group, seeds synthetic data, serves Vite on 127.0.0.1:5198, runs Playwright, and stops the group. Keep ports 9099, 8080, 9199 and 5198 free. Do not attach to a running development database. The rules suite uses the same ports; run sequentially.
+- For interactive demo preview, run `node tests/browser/preflight.mjs`, then `firebase emulators:exec --only auth,firestore,storage --project demo-sampriti-local-test "node tests/browser/local.mjs --preview"`. Open http://127.0.0.1:5198 and use the synthetic credentials in `.browser-tmp/preview-login.txt`. Stop the preview before running emulator tests.
 - `npm run test:unit` runs the Node unit tests.
 - `firebase emulators:exec --only firestore,storage --project demo-sampriti-rules-test "npm run test:rules"` runs the database suites with separate demo identities.
 - `npx playwright show-report` opens the most recent local HTML report. For a failure, inspect the test's screenshot, trace and error context under `test-results/`. The trace viewer can open an individual trace ZIP locally. Do not upload or commit results, traces, browser profiles, authentication state or emulator logs. They can contain synthetic logins, session tokens or private test data.

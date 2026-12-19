@@ -7,6 +7,7 @@ import type { BackupBundle, BackupCategoryId, BackupRecord } from '@/types/domai
 interface BackupCentrePanelProps {
   backupRecords: BackupRecord[];
   canExportBackup: boolean;
+  canExportCredentials: boolean;
   canIncludePrivateContacts: boolean;
   busy: boolean;
   runAction: (fn: () => Promise<string>) => Promise<void>;
@@ -27,13 +28,13 @@ function triggerDownload(filename: string, content: string, mimeType: string) {
 export const BackupCentrePanel: React.FC<BackupCentrePanelProps> = ({
   backupRecords,
   canExportBackup,
+  canExportCredentials,
   canIncludePrivateContacts,
   busy,
   runAction,
 }) => {
-  const [selectedCategories, setSelectedCategories] = useState<BackupCategoryId[]>(
-    BACKUP_CATEGORY_CATALOG.map((c) => c.id),
-  );
+  const allowedCategories = BACKUP_CATEGORY_CATALOG.filter((item) => item.id !== 'credentials_recognition' || canExportCredentials);
+  const [selectedCategories, setSelectedCategories] = useState<BackupCategoryId[]>(() => allowedCategories.map((item) => item.id));
   const [includePrivateContacts, setIncludePrivateContacts] = useState(false);
   const [notes, setNotes] = useState('');
   const [lastExportBundle, setLastExportBundle] = useState<BackupBundle | null>(null);
@@ -47,7 +48,7 @@ export const BackupCentrePanel: React.FC<BackupCentrePanelProps> = ({
   const handleExport = (format: 'json' | 'csv') => {
     void runAction(async () => {
       const { bundle, record } = await backendApi.exportSocietyBackup({
-        categories: selectedCategories,
+        categories: selectedCategories.filter((id) => id !== 'credentials_recognition' || canExportCredentials),
         format,
         includePrivateContacts: canIncludePrivateContacts && includePrivateContacts,
         notes,
@@ -121,10 +122,10 @@ export const BackupCentrePanel: React.FC<BackupCentrePanelProps> = ({
             <div className="flex gap-2 text-xs">
               <button
                 type="button"
-                onClick={() => setSelectedCategories(BACKUP_CATEGORY_CATALOG.map((c) => c.id))}
+                onClick={() => setSelectedCategories(allowedCategories.map((c) => c.id))}
                 className="btn-secondary py-1 px-2.5 text-[11px]"
               >
-                Select All ({BACKUP_CATEGORY_CATALOG.length})
+                Select All ({allowedCategories.length})
               </button>
               <button
                 type="button"
@@ -138,7 +139,8 @@ export const BackupCentrePanel: React.FC<BackupCentrePanelProps> = ({
 
           <div className="grid grid-cols-1 md:grid-cols-2 gap-2.5 text-xs">
             {BACKUP_CATEGORY_CATALOG.map((cat) => {
-              const checked = selectedCategories.includes(cat.id);
+              const allowed = cat.id !== 'credentials_recognition' || canExportCredentials;
+              const checked = allowed && selectedCategories.includes(cat.id);
               return (
                 <label
                   key={cat.id}
@@ -149,6 +151,7 @@ export const BackupCentrePanel: React.FC<BackupCentrePanelProps> = ({
                   <input
                     type="checkbox"
                     checked={checked}
+                    disabled={!allowed}
                     onChange={() => toggleCategory(cat.id)}
                     className="mt-1"
                   />
