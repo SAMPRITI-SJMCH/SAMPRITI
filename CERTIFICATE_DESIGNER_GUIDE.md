@@ -1,37 +1,32 @@
-# SAMPRITI Certificate Designer Guide (For Future Secretaries)
+# SAMPRITI Certificate Designer Guide (Updated — Phase 5D.3C-B.2)
 
-Welcome to the **SAMPRITI Certificate Design Studio**. You can design, customize, preview, and publish reusable society certificates directly in your browser—no coding or redeployment required.
+Welcome to the refined **SAMPRITI Certificate Design Studio**. Design, customize, preview, and publish professional society certificates directly in your browser without editing code.
 
-## 1. Opening the Studio
-1. Sign in with an account holding **Super Admin** authority or the explicit **Manage Certificate & Letter Templates** (`certificates.templates.manage`) permission.
-2. Open **Admin Studio → Certificate Designer** (`/admin/certificates`).
+## 1. Three Ways to Start (`/admin/certificates`)
+1. **Choose a Template:** Clone one of 7 protected built-in presets (*SAMPRITI Heritage*, *Academic Excellence*, *Contemporary Minimal*, *Distinguished Honour*, *Research and Publication*, *Creative Achievement*, *Blank Canvas*).
+2. **Import Your Design:** Jump straight into the Background importer to upload a Canva/Photoshop PNG, JPEG, or WebP background.
+3. **Start from Scratch:** Open a clean A4 canvas with only the essential recipient and reference slots.
 
-## 2. Starting From a Built-In Template
-- The 7 built-in **System Templates** (*SAMPRITI Heritage*, *Academic Excellence*, *Contemporary Minimal*, *Distinguished Honour*, *Research and Publication*, *Creative Achievement*, and *Blank Canvas*) are protected originals.
-- Click **Use Editable Copy** on any preset to clone it into your own editable draft in the full-width designer.
+## 2. Smart External Background Import (Canva / Photoshop)
+When importing a background image into an existing template, choose one of three modes:
+1. **Replace existing decorative border & background** *(Recommended for Canva designs — prevents overlapping borders).*
+2. **Keep all existing elements & place background behind.**
+3. **Start a clean design with this background.**
 
-## 3. Using the Visual Designer
-- **Left Panel:** Insert dynamic fields (`{{recipientName}}`, `{{eventName}}`, `{{academicSession}}`, etc.), static headings/body text, QR verification placeholder, shapes/borders, logos, signatory blocks, or manage layers (hide/show/lock).
-- **Canvas:** Drag elements to move them, drag the bottom-right blue corner handle to resize, toggle **Grid**, **Margins**, and **Snap**, and use **Zoom** / **Fit**.
-- **Right Panel:** Fine-tune exact position (mm), width/height (mm), rotation, opacity, font family/size/weight, alignment, colors, and **Auto-fit long text inside box**.
-- **Shortcuts:** `Ctrl+S` (Save Draft), `Ctrl+Z` (Undo), `Ctrl+Shift+Z` (Redo), `Delete` (remove selected unlocked element).
+The designer displays pixel dimensions, estimated **effective print DPI**, opacity, scale, and fit mode (with a distortion warning if **Stretch** is chosen).
 
-## 4. Importing a Canva / Photoshop Background
-1. Export your background design from Canva or Photoshop as **PNG, JPEG, or WebP** (leave blank space for recipient names, dates, reference numbers, signatories, and QR code).
-2. In the designer, open **Left Panel → BG → Import Background**.
-3. The portal automatically compresses the image to fit within Firebase Spark's document size limit and locks it behind your editable dynamic fields.
-4. Keep the **Size meter** (top bar) below **700 KB**.
+## 3. Complete Element Manipulation & Shortcuts
+- **Multi-Select & Grouping:** `Shift+Click` to select multiple elements, `Ctrl+G` to group, `Ctrl+Shift+G` to ungroup.
+- **Align & Distribute:** Use the right-hand **Align & Arrange** toolbar (Left, Center, Right, Top, Middle, Bottom, Center-on-Page, Match W/H, Distribute H/V).
+- **Rotation & Layer Order:** Drag the top amber handle or enter exact degrees; reorder layers using Bring Forward / Send Backward / Front / Back.
+- **Keyboard Shortcuts (click `?` in toolbar):** `Ctrl+S` Save, `Ctrl+Z`/`Ctrl+Y` Undo/Redo, `Ctrl+C`/`Ctrl+V` Copy/Paste, `Ctrl+D` Duplicate, `Ctrl+A` Select All, `Arrow`/`Shift+Arrow` Nudge 1mm/5mm, `Delete`, `Escape`.
 
-## 5. Testing Long Names & Sample PDFs
-- Toggle **Sample: Short Name / Long Name** to verify long names wrap or auto-fit cleanly.
-- Click **Preview** to inspect the full-size certificate, or **Test PDF** to download a sample PDF.
-- Every test PDF displays **`SAMPLE — NOT VALID FOR OFFICIAL USE`** and never consumes an official reference number.
+## 4. Friendly Dynamic Fields & 12 Wording Presets
+- Open **Fields** to search and insert human-friendly visual tokens like `[Recipient Full Name]` and `[Academic Session]`.
+- Open **Wording** to insert any of 12 grammatically polished presets (Participation, Achievement, 1st/2nd/3rd Position, Editorial, Research, Publication, Membership, Volunteer, Leadership, Appreciation, Distinguished Service, Project Completion).
+- Punctuation is automatically cleaned up so duplicated periods or `". during"` fragments never appear.
 
-## 6. Validation & Publishing
-- Click the validation badge (top bar, e.g., `0E / 1W`) to review blocking **Errors** and advisory **Warnings**.
-- Once all blocking errors are cleared, click **Publish** to save an immutable published version (`v1`, `v2`, …).
-- If two administrators edit the same template simultaneously, a conflict banner prevents silent overwrites—choose **Load Server Version** or **Keep Mine & Retry Save**.
-
-## 7. Portable Export & Import
-- Click the **Download** icon on any saved template in `/admin/certificates` to export a `.sampriti-template.json` file with a SHA-256 integrity checksum. Private signature images are never included.
-- Click **Import Package** to load a portable template as a new draft for review.
+## 5. Signatories & Validation
+- Open **Signatories** to auto-space **1, 2, 3, or 4** balanced signatory blocks with officer name, institutional designation, and optional department.
+- Click the status button in the top toolbar (**Ready to Publish** / **Blocking Errors** / **Advisory Warnings**) to jump straight to any flagged element before publishing.
+- Test PDFs always carry **`SAMPLE — NOT VALID FOR OFFICIAL USE`**.

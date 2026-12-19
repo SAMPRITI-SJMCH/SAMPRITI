@@ -15,13 +15,17 @@ interface CertificateTemplateCanvasProps {
   sampleMode?: 'short' | 'long';
   selectedIds?: string[];
   showGrid?: boolean;
+  showRulers?: boolean;
   showSafeMargins?: boolean;
   showSampleWatermark?: boolean;
   interactive?: boolean;
+  printPreview?: boolean;
   guides?: { xMm?: number | null; yMm?: number | null };
   onSelectElement?: (id: string, shiftKey: boolean) => void;
   onStartDrag?: (e: React.PointerEvent, el: CertificateTemplateElement) => void;
   onStartResize?: (e: React.PointerEvent, el: CertificateTemplateElement) => void;
+  onStartRotate?: (e: React.PointerEvent, el: CertificateTemplateElement) => void;
+  onDoubleClickElement?: (el: CertificateTemplateElement) => void;
   onCanvasBackgroundClick?: () => void;
 }
 
@@ -31,13 +35,17 @@ export const CertificateTemplateCanvas: React.FC<CertificateTemplateCanvasProps>
   sampleMode = 'short',
   selectedIds = [],
   showGrid = false,
+  showRulers = false,
   showSafeMargins = false,
   showSampleWatermark = false,
   interactive = false,
+  printPreview = false,
   guides,
   onSelectElement,
   onStartDrag,
   onStartResize,
+  onStartRotate,
+  onDoubleClickElement,
   onCanvasBackgroundClick,
 }) => {
   const { widthMm, heightMm } = getPageDimensionsMm(template.layout);
@@ -65,7 +73,7 @@ export const CertificateTemplateCanvas: React.FC<CertificateTemplateCanvasProps>
 
   return (
     <div
-      className="relative select-none overflow-hidden shadow-lg"
+      className={`relative select-none overflow-hidden ${printPreview ? '' : 'shadow-lg'}`}
       style={{
         width: `${pageW}px`,
         height: `${pageH}px`,
@@ -93,15 +101,37 @@ export const CertificateTemplateCanvas: React.FC<CertificateTemplateCanvasProps>
             objectFit:
               template.layout.backgroundImageFit === 'contain'
                 ? 'contain'
-                : template.layout.backgroundImageFit === 'original'
-                  ? 'none'
-                  : 'cover',
+                : template.layout.backgroundImageFit === 'stretch'
+                  ? 'fill'
+                  : template.layout.backgroundImageFit === 'original'
+                    ? 'none'
+                    : 'cover',
           }}
         />
       )}
 
+      {/* Optional Rulers */}
+      {showRulers && !printPreview && (
+        <>
+          <div className="pointer-events-none absolute inset-x-0 top-0 h-4 border-b border-slate-300 bg-white/85 font-mono text-[8px] text-slate-500">
+            {Array.from({ length: Math.floor(widthMm / 20) }).map((_, i) => (
+              <span key={i} className="absolute top-0.5" style={{ left: `${mmToPx(i * 20, scale)}px` }}>
+                {i * 20}
+              </span>
+            ))}
+          </div>
+          <div className="pointer-events-none absolute inset-y-0 left-0 w-4 border-r border-slate-300 bg-white/85 font-mono text-[7px] text-slate-500">
+            {Array.from({ length: Math.floor(heightMm / 20) }).map((_, i) => (
+              <span key={i} className="absolute left-0.5" style={{ top: `${mmToPx(i * 20, scale)}px` }}>
+                {i * 20}
+              </span>
+            ))}
+          </div>
+        </>
+      )}
+
       {/* Optional Grid Overlay */}
-      {showGrid && gridMm > 0 && (
+      {showGrid && !printPreview && gridMm > 0 && (
         <div
           className="pointer-events-none absolute inset-0"
           style={{
@@ -262,10 +292,21 @@ export const CertificateTemplateCanvas: React.FC<CertificateTemplateCanvasProps>
           }
 
           if (el.type === 'signatory_block') {
-            const slot = template.signatorySlots.find((s) => s.slotId === el.signatorySlotId) || {
+            const slot: {
+              label: string;
+              officerName?: string;
+              defaultDesignation: string;
+              department?: string;
+              fontSize?: number;
+              lineWidthMm?: number;
+            } = template.signatorySlots.find((s) => s.slotId === el.signatorySlotId) || {
               label: el.label || 'Authorized Officer',
+              officerName: el.label || 'Authorized Officer',
               defaultDesignation: 'SAMPRITI Journal Society',
+              fontSize: 11.5,
+              lineWidthMm: 0.45,
             };
+            const namePt = slot.fontSize || 11.5;
             return (
               <div
                 className="flex h-full w-full flex-col justify-end"
@@ -277,20 +318,25 @@ export const CertificateTemplateCanvas: React.FC<CertificateTemplateCanvasProps>
               >
                 <div
                   className="mb-1 w-full"
-                  style={{ borderTop: `${Math.max(1, 0.4 * mmToPx(1, scale))}px solid ${el.colorHex || template.layout.primaryColorHex}` }}
+                  style={{ borderTop: `${Math.max(1, (slot.lineWidthMm || 0.45) * mmToPx(1, scale))}px solid ${el.colorHex || template.layout.primaryColorHex}` }}
                 />
-                <div style={{ fontSize: `${9.5 * scale * 1.25}px`, fontWeight: 700, lineHeight: 1.15 }}>
-                  {slot.label}
+                <div style={{ fontSize: `${namePt * scale * 1.25}px`, fontWeight: 700, lineHeight: 1.15 }}>
+                  {slot.officerName || slot.label}
                 </div>
-                <div style={{ fontSize: `${7.5 * scale * 1.25}px`, color: '#475569', lineHeight: 1.15 }}>
+                <div style={{ fontSize: `${Math.max(8.5, namePt - 2) * scale * 1.25}px`, color: '#475569', lineHeight: 1.15 }}>
                   {slot.defaultDesignation}
                 </div>
+                {slot.department && (
+                  <div style={{ fontSize: `${8 * scale * 1.25}px`, color: '#64748B', lineHeight: 1.15 }}>
+                    {slot.department}
+                  </div>
+                )}
               </div>
             );
           }
 
           const rawText = interpolateTemplateText(el.text || '', values);
-          const basePt = el.fontSize || (el.type === 'heading' ? 22 : 11);
+          const basePt = el.maxFontSize || el.fontSize || (el.type === 'heading' ? 28 : 13);
           const effectivePt = el.autoFit
             ? computeAutoFittedFontSize({
                 text: rawText,
@@ -298,16 +344,27 @@ export const CertificateTemplateCanvas: React.FC<CertificateTemplateCanvasProps>
                 heightMm: hMm,
                 baseFontSize: basePt,
                 lineHeight: el.lineHeight || 1.25,
+                minFontSize: el.minFontSize || 8,
               })
             : basePt;
 
           return (
             <div
-              className="h-full w-full overflow-hidden whitespace-pre-wrap break-words"
+              className="flex h-full w-full overflow-hidden whitespace-pre-wrap break-words"
               style={{
+                flexDirection: 'column',
+                justifyContent:
+                  el.verticalAlign === 'middle'
+                    ? 'center'
+                    : el.verticalAlign === 'bottom'
+                      ? 'flex-end'
+                      : 'flex-start',
                 fontFamily: fontCss(el.fontFamily),
                 fontSize: `${effectivePt * scale * 1.333}px`,
                 fontWeight: el.fontWeight === 'bold' ? 700 : 400,
+                fontStyle: el.fontStyle === 'italic' ? 'italic' : 'normal',
+                textDecoration: el.textDecoration === 'underline' ? 'underline' : 'none',
+                textTransform: el.textTransform || 'none',
                 lineHeight: el.lineHeight || 1.25,
                 letterSpacing: el.letterSpacing ? `${el.letterSpacing * scale}px` : undefined,
                 textAlign: el.align || 'left',
@@ -330,6 +387,11 @@ export const CertificateTemplateCanvas: React.FC<CertificateTemplateCanvasProps>
               e.stopPropagation();
               onSelectElement?.(el.id, e.shiftKey);
             }}
+            onDoubleClick={(e) => {
+              if (!interactive || el.locked) return;
+              e.stopPropagation();
+              onDoubleClickElement?.(el);
+            }}
             onPointerDown={(e) => {
               if (!interactive || el.locked) return;
               e.stopPropagation();
@@ -338,28 +400,41 @@ export const CertificateTemplateCanvas: React.FC<CertificateTemplateCanvasProps>
             }}
           >
             {renderBody()}
-            {interactive && isSelected && !el.locked && (
-              <div
-                data-resize-handle={el.id}
-                onPointerDown={(e) => {
-                  e.stopPropagation();
-                  onStartResize?.(e, el);
-                }}
-                className="absolute -bottom-1.5 -right-1.5 h-3.5 w-3.5 cursor-nwse-resize rounded-sm border border-white bg-sky-600 shadow"
-                title="Resize element"
-              />
+            {interactive && !printPreview && isSelected && !el.locked && (
+              <>
+                <div
+                  data-rotate-handle={el.id}
+                  onPointerDown={(e) => {
+                    e.stopPropagation();
+                    onStartRotate?.(e, el);
+                  }}
+                  className="absolute -top-5 left-1/2 -translate-x-1/2 h-3.5 w-3.5 cursor-grab rounded-full border border-white bg-amber-500 shadow"
+                  title="Drag to rotate element"
+                />
+                <div
+                  data-resize-handle={el.id}
+                  onPointerDown={(e) => {
+                    e.stopPropagation();
+                    onStartResize?.(e, el);
+                  }}
+                  className="absolute -bottom-1.5 -right-1.5 h-3.5 w-3.5 cursor-nwse-resize rounded-sm border border-white bg-sky-600 shadow"
+                  title="Resize element"
+                />
+              </>
             )}
           </div>
         );
       })}
 
-      {/* Footer Governance Disclaimer */}
-      <div
-        className="pointer-events-none absolute inset-x-4 bottom-1 text-center leading-tight text-slate-500"
-        style={{ fontSize: `${Math.max(4, 5.2 * scale * 1.2)}px` }}
-      >
-        {template.footerDisclaimer}
-      </div>
+      {/* Readable Footer Governance Note */}
+      {template.layout.showDisclaimer !== false && template.footerDisclaimer.trim() && (
+        <div
+          className="pointer-events-none absolute inset-x-6 bottom-1.5 text-center leading-tight text-slate-500"
+          style={{ fontSize: `${Math.max(5.5, 6.8 * scale * 1.2)}px` }}
+        >
+          {template.footerDisclaimer}
+        </div>
+      )}
 
       {/* Sample Watermark */}
       {showSampleWatermark && (

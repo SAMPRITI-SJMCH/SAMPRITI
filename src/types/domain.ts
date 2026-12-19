@@ -3315,6 +3315,23 @@ export interface CredentialsConfigSettings {
   verificationDisclaimer: string;
   /** MUST remain false on Firebase Spark without a rate-limited trusted backend. */
   publicVerificationEnabled: boolean;
+  /** Reusable institutional branding kit for certificate designer (never alters published versions). */
+  brandingKit?: CertificateBrandingKit;
+}
+
+export interface CertificateBrandingKit {
+  societyName: string;
+  institutionName: string;
+  institutionSubtitle: string;
+  primaryColorHex: string;
+  accentColorHex: string;
+  backgroundColorHex: string;
+  defaultFontFamily: 'helvetica' | 'times' | 'courier';
+  societyLogoDataUrl?: string;
+  institutionLogoDataUrl?: string;
+  defaultFooterWording: string;
+  updatedAt?: string;
+  updatedByUid?: string;
 }
 
 export type CertificateTemplateElementType =
@@ -3346,6 +3363,10 @@ export interface CertificateTemplateElement {
   fontFamily?: 'helvetica' | 'times' | 'courier';
   fontSize?: number;
   fontWeight?: 'normal' | 'bold';
+  fontStyle?: 'normal' | 'italic';
+  textDecoration?: 'none' | 'underline';
+  textTransform?: 'none' | 'uppercase' | 'lowercase' | 'capitalize';
+  verticalAlign?: 'top' | 'middle' | 'bottom';
   lineHeight?: number;
   letterSpacing?: number;
   colorHex?: string;
@@ -3356,11 +3377,14 @@ export interface CertificateTemplateElement {
   /** Optional embedded optimized PNG/JPEG/WebP data URI (never private handwritten signatures). */
   imageDataUrl?: string;
   imageFit?: 'contain' | 'cover' | 'fill';
+  aspectRatioLocked?: boolean;
   signatorySlotId?: string;
   locked?: boolean;
   hidden?: boolean;
   groupId?: string;
   autoFit?: boolean;
+  minFontSize?: number;
+  maxFontSize?: number;
   maxLines?: number;
   zIndex?: number;
 }
@@ -3368,7 +3392,11 @@ export interface CertificateTemplateElement {
 export interface CertificateTemplateSignatorySlot {
   slotId: string;
   label: string;
+  officerName?: string;
   defaultDesignation: string;
+  department?: string;
+  lineWidthMm?: number;
+  fontSize?: number;
   xMm: number;
   yMm: number;
   widthMm: number;
@@ -3391,13 +3419,16 @@ export interface CertificateTemplateLayout {
   /** Optional externally imported flattened background (Canva/Photoshop PNG/JPEG/WebP). */
   backgroundImageDataUrl?: string;
   backgroundImageName?: string;
-  backgroundImageFit?: 'contain' | 'cover' | 'original';
+  backgroundImageFit?: 'contain' | 'cover' | 'original' | 'stretch';
+  backgroundImageNaturalWidth?: number;
+  backgroundImageNaturalHeight?: number;
   backgroundImageOpacity?: number;
   backgroundImageXMm?: number;
   backgroundImageYMm?: number;
   backgroundImageScale?: number;
   backgroundImageLocked?: boolean;
   isFlattenedBackground?: boolean;
+  showDisclaimer?: boolean;
 }
 
 export interface CertificateTemplateRecord {

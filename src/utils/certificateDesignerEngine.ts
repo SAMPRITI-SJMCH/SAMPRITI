@@ -16,54 +16,339 @@ export const SAMPLE_WATERMARK_TEXT = 'SAMPLE — NOT VALID FOR OFFICIAL USE';
 export interface PlaceholderMeta {
   key: string;
   label: string;
+  description?: string;
   group: 'Recipient' | 'Achievement' | 'Institution' | 'Signatories' | 'Verification';
   sampleShort: string;
   sampleLong: string;
 }
 
-export const PLACEHOLDER_CATALOG: PlaceholderMeta[] = [
-  { key: 'recipientName', label: 'Recipient Full Name', group: 'Recipient', sampleShort: 'A. Mohanty', sampleLong: 'Dr.Subham Priyadarshan Pattanayak-Mohanty' },
-  { key: 'preferredDisplayName', label: 'Preferred Display Name', group: 'Recipient', sampleShort: 'A. Mohanty', sampleLong: 'Subham P. Pattanayak' },
-  { key: 'membershipReference', label: 'Membership Reference', group: 'Recipient', sampleShort: 'SMP-M-2026-014', sampleLong: 'SMP-M-2026-0148-SJMC' },
-  { key: 'recipientDesignation', label: 'Institutional Designation', group: 'Recipient', sampleShort: 'Editorial Member', sampleLong: 'Senior Editorial Coordinator & Peer Reviewer' },
-  { key: 'academicSession', label: 'Academic Session', group: 'Achievement', sampleShort: '2026-27', sampleLong: 'Academic Session 2026–2027' },
-  { key: 'sessionLabel', label: 'Session Label', group: 'Achievement', sampleShort: '2026-27', sampleLong: '2026–27 Annual Term' },
-  { key: 'categoryLabel', label: 'Certificate Category', group: 'Achievement', sampleShort: 'Participation', sampleLong: 'Editorial & Research Contribution' },
-  { key: 'title', label: 'Certificate Title', group: 'Achievement', sampleShort: 'Certificate of Merit', sampleLong: 'Certificate of Distinguished Institutional Recognition' },
-  { key: 'eventName', label: 'Event Name', group: 'Achievement', sampleShort: 'Annual Symposium', sampleLong: 'Annual Medical Writing & Research Methodology Symposium 2026' },
-  { key: 'competitionName', label: 'Competition Name', group: 'Achievement', sampleShort: 'Essay Competition', sampleLong: 'Inter-Batch Clinical Reflection & Essay Competition' },
-  { key: 'positionRank', label: 'Position or Rank', group: 'Achievement', sampleShort: 'First Prize', sampleLong: 'First Runner-Up (Special Jury Commendation)' },
-  { key: 'projectName', label: 'Project Name', group: 'Achievement', sampleShort: 'Winter Newsletter', sampleLong: 'SAMPRITI Winter Edition Newsletter & Journal Archive' },
-  { key: 'contributionDescription', label: 'Contribution Description', group: 'Achievement', sampleShort: 'Editorial proofreading and layout coordination.', sampleLong: 'For exemplary dedication across manuscript screening, peer proofreading, visual layout coordination, and timely editorial compilation throughout the academic term.' },
-  { key: 'publicationTitle', label: 'Publication Title', group: 'Achievement', sampleShort: 'SAMPRITI Vol. 4', sampleLong: 'SAMPRITI Annual Journal Volume IV, Issue 2 (Winter Edition)' },
-  { key: 'servicePeriod', label: 'Service Period', group: 'Achievement', sampleShort: '2026-27', sampleLong: 'July 2026 – June 2027' },
-  { key: 'citation', label: 'Citation Body', group: 'Achievement', sampleShort: 'In recognition of dedicated service to SAMPRITI.', sampleLong: 'In sincere recognition of outstanding intellectual contribution, editorial integrity, and collaborative leadership rendered to SAMPRITI Journal Society during the academic session.' },
-  { key: 'societyName', label: 'Society Name', group: 'Institution', sampleShort: 'SAMPRITI Journal Society', sampleLong: 'SAMPRITI — The Journal Society' },
-  { key: 'institutionName', label: 'Institution Name', group: 'Institution', sampleShort: 'SJMC&H, Puri', sampleLong: 'Shri Jagannath Medical College & Hospital, Puri' },
-  { key: 'institutionHeader', label: 'Header Line', group: 'Institution', sampleShort: 'SAMPRITI — JOURNAL SOCIETY', sampleLong: 'SAMPRITI — JOURNAL SOCIETY' },
-  { key: 'institutionSubheader', label: 'Subheader Line', group: 'Institution', sampleShort: 'SHRI JAGANNATH MEDICAL COLLEGE & HOSPITAL, PURI', sampleLong: 'SHRI JAGANNATH MEDICAL COLLEGE & HOSPITAL, PURI' },
-  { key: 'signatoryName1', label: 'Signatory 1 Name', group: 'Signatories', sampleShort: 'Serving Secretary', sampleLong: 'Name of Serving Secretary' },
-  { key: 'signatoryDesignation1', label: 'Signatory 1 Designation', group: 'Signatories', sampleShort: 'Secretary', sampleLong: 'Secretary, SAMPRITI' },
-  { key: 'signatoryName2', label: 'Signatory 2 Name', group: 'Signatories', sampleShort: 'Assistant Secretary', sampleLong: 'Name of Assistant Secretary' },
-  { key: 'signatoryDesignation2', label: 'Signatory 2 Designation', group: 'Signatories', sampleShort: 'Assistant Secretary', sampleLong: 'Assistant Secretary, SAMPRITI' },
-  { key: 'issueDate', label: 'Issue Date', group: 'Verification', sampleShort: '19 Dec 2026', sampleLong: '19 December 2026' },
-  { key: 'referenceNumber', label: 'Reference Number', group: 'Verification', sampleShort: 'SAMPLE-REF-0000', sampleLong: 'SMP/2026-27/CERT/SAMPLE' },
-  { key: 'verificationId', label: 'Verification ID', group: 'Verification', sampleShort: 'SAMPLE-NOT-ACTIVE', sampleLong: 'SAMPLE-PREVIEW-ID-NOT-ACTIVE' },
+export type PreviewScenarioId =
+  | 'short'
+  | 'long'
+  | 'long_indian'
+  | 'exceptionally_long'
+  | 'long_competition'
+  | 'long_contribution'
+  | 'missing_optional';
+
+export const PREVIEW_SCENARIOS: ReadonlyArray<{ id: PreviewScenarioId; label: string }> = [
+  { id: 'short', label: 'Short Name' },
+  { id: 'long_indian', label: 'Long Indian Name' },
+  { id: 'exceptionally_long', label: 'Exceptionally Long Name' },
+  { id: 'long_competition', label: 'Long Competition Title' },
+  { id: 'long_contribution', label: 'Long Contribution' },
+  { id: 'missing_optional', label: 'Missing Optional Data' },
 ];
 
-export function buildSamplePlaceholderData(mode: 'short' | 'long' = 'short'): Record<string, string> {
+export const PLACEHOLDER_CATALOG: PlaceholderMeta[] = [
+  { key: 'recipientName', label: 'Recipient Full Name', description: 'Full printed name of the recipient.', group: 'Recipient', sampleShort: 'Ananya Mohanty', sampleLong: 'Dr. Subham Priyadarshan Pattanayak-Mohanty' },
+  { key: 'preferredDisplayName', label: 'Preferred Display Name', description: 'Preferred name for informal certificates.', group: 'Recipient', sampleShort: 'A. Mohanty', sampleLong: 'Subham P. Pattanayak' },
+  { key: 'membershipReference', label: 'Membership Reference', description: 'Society member identifier (non-private).', group: 'Recipient', sampleShort: 'SMP-M-2026-014', sampleLong: 'SMP-M-2026-0148-SJMCH' },
+  { key: 'recipientDesignation', label: 'Institutional Designation', description: 'Role or title held during the session.', group: 'Recipient', sampleShort: 'Editorial Member', sampleLong: 'Senior Editorial Coordinator & Peer Reviewer' },
+  { key: 'academicSession', label: 'Academic Session', description: 'Academic year / session cycle.', group: 'Achievement', sampleShort: '2026-27', sampleLong: '2026–2027' },
+  { key: 'sessionLabel', label: 'Session Label', description: 'Formatted session display label.', group: 'Achievement', sampleShort: '2026-27', sampleLong: '2026–27 Annual Term' },
+  { key: 'categoryLabel', label: 'Certificate Category', description: 'Category such as Participation or Achievement.', group: 'Achievement', sampleShort: 'Participation', sampleLong: 'Editorial & Research Contribution' },
+  { key: 'title', label: 'Certificate Title', description: 'Main heading printed on the certificate.', group: 'Achievement', sampleShort: 'Certificate of Participation', sampleLong: 'Certificate of Distinguished Institutional Recognition' },
+  { key: 'eventName', label: 'Event Name', description: 'Workshop, seminar, or society event title.', group: 'Achievement', sampleShort: 'Annual Symposium', sampleLong: 'Annual Medical Writing & Research Methodology Symposium 2026' },
+  { key: 'competitionName', label: 'Competition Name', description: 'Name of the judged competition.', group: 'Achievement', sampleShort: 'Essay Competition', sampleLong: 'Inter-Batch Clinical Reflection & Medical Essay Competition 2026' },
+  { key: 'positionRank', label: 'Position or Rank', description: 'Finalized prize or placement.', group: 'Achievement', sampleShort: 'First Position', sampleLong: 'First Runner-Up (Special Jury Commendation)' },
+  { key: 'projectName', label: 'Project Name', description: 'Society project or publication edition.', group: 'Achievement', sampleShort: 'Winter Newsletter', sampleLong: 'SAMPRITI Winter Edition Newsletter & Digital Archive' },
+  { key: 'contributionDescription', label: 'Contribution Description', description: 'Short summary of verified contribution.', group: 'Achievement', sampleShort: 'editorial proofreading and layout coordination', sampleLong: 'exemplary dedication across manuscript screening, peer proofreading, visual layout coordination, and timely editorial compilation throughout the academic term' },
+  { key: 'publicationTitle', label: 'Publication Title', description: 'Journal issue, magazine, or article title.', group: 'Achievement', sampleShort: 'SAMPRITI Vol. IV', sampleLong: 'SAMPRITI Annual Journal Volume IV, Issue 2 (Winter Edition)' },
+  { key: 'servicePeriod', label: 'Service Period', description: 'Duration of society service.', group: 'Achievement', sampleShort: '2026-27', sampleLong: 'July 2026 – June 2027' },
+  { key: 'citation', label: 'Citation Body', description: 'Core recognition sentence (without trailing period).', group: 'Achievement', sampleShort: 'for active participation and valuable contribution to the society', sampleLong: 'in sincere recognition of outstanding intellectual contribution, editorial integrity, and collaborative leadership rendered to SAMPRITI Journal Society' },
+  { key: 'societyName', label: 'Society Name', description: 'Official society title.', group: 'Institution', sampleShort: 'SAMPRITI Journal Society', sampleLong: 'SAMPRITI — The Journal Society' },
+  { key: 'institutionName', label: 'Institution Name', description: 'College / hospital name.', group: 'Institution', sampleShort: 'SJMC&H, Puri', sampleLong: 'Shri Jagannath Medical College & Hospital, Puri' },
+  { key: 'institutionHeader', label: 'Header Line', description: 'Top heading line.', group: 'Institution', sampleShort: 'SAMPRITI — JOURNAL SOCIETY', sampleLong: 'SAMPRITI — JOURNAL SOCIETY' },
+  { key: 'institutionSubheader', label: 'Subheader Line', description: 'Institution subtitle line.', group: 'Institution', sampleShort: 'SHRI JAGANNATH MEDICAL COLLEGE & HOSPITAL, PURI', sampleLong: 'SHRI JAGANNATH MEDICAL COLLEGE & HOSPITAL, PURI' },
+  { key: 'signatoryName1', label: 'Signatory 1 Name', description: 'Name of first session signatory.', group: 'Signatories', sampleShort: 'Serving Secretary', sampleLong: 'Name of Serving Secretary' },
+  { key: 'signatoryDesignation1', label: 'Signatory 1 Designation', description: 'Designation of first signatory.', group: 'Signatories', sampleShort: 'Secretary, SAMPRITI', sampleLong: 'Secretary, SAMPRITI' },
+  { key: 'signatoryName2', label: 'Signatory 2 Name', description: 'Name of second session signatory.', group: 'Signatories', sampleShort: 'Assistant Secretary', sampleLong: 'Name of Assistant Secretary' },
+  { key: 'signatoryDesignation2', label: 'Signatory 2 Designation', description: 'Designation of second signatory.', group: 'Signatories', sampleShort: 'Assistant Secretary, SAMPRITI', sampleLong: 'Assistant Secretary, SAMPRITI' },
+  { key: 'issueDate', label: 'Issue Date', description: 'Date printed on the issued certificate.', group: 'Verification', sampleShort: '19 Dec 2026', sampleLong: '19 December 2026' },
+  { key: 'referenceNumber', label: 'Reference Number', description: 'Unique sequential reference code.', group: 'Verification', sampleShort: 'SAMPLE-REF-0000', sampleLong: 'SMP/2026-27/CERT/SAMPLE' },
+  { key: 'verificationId', label: 'Verification ID', description: 'Internal verification identifier.', group: 'Verification', sampleShort: 'SAMPLE-NOT-ACTIVE', sampleLong: 'SAMPLE-PREVIEW-ID-NOT-ACTIVE' },
+];
+
+export interface CertificateWordingPreset {
+  id: string;
+  label: string;
+  categoryKey: string;
+  text: string;
+}
+
+export const CERTIFICATE_WORDING_PRESETS: ReadonlyArray<CertificateWordingPreset> = [
+  { id: 'participation', label: 'Participation', categoryKey: 'participation', text: 'For active participation in {{eventName}} held during the academic session {{academicSession}}.' },
+  { id: 'achievement', label: 'Achievement', categoryKey: 'achievement', text: 'In recognition of outstanding achievement in {{eventName}} during the academic session {{academicSession}}.' },
+  { id: 'position', label: '1st / 2nd / 3rd Position', categoryKey: 'competition_winner', text: 'For securing {{positionRank}} in {{competitionName}} held during the academic session {{academicSession}}.' },
+  { id: 'editorial', label: 'Editorial Contribution', categoryKey: 'editorial_contribution', text: 'In appreciation of dedicated editorial contribution towards {{publicationTitle}} during the academic session {{academicSession}}.' },
+  { id: 'research', label: 'Research Contribution', categoryKey: 'research_contribution', text: 'In recognition of valuable research contribution on {{publicationTitle}} during the academic session {{academicSession}}.' },
+  { id: 'publication', label: 'Publication Contribution', categoryKey: 'publication_contribution', text: 'For contributing as author/editor to {{publicationTitle}}, published during {{academicSession}}.' },
+  { id: 'membership', label: 'Membership', categoryKey: 'membership', text: 'Is an active member of {{societyName}}, {{institutionName}}, for the academic session {{academicSession}}.' },
+  { id: 'volunteer', label: 'Volunteer Service', categoryKey: 'volunteer_service', text: 'In recognition of commendable volunteer service for {{eventName}} during the academic session {{academicSession}}.' },
+  { id: 'leadership', label: 'Leadership', categoryKey: 'leadership_office_bearer', text: 'In recognition of dedicated leadership as {{recipientDesignation}} during the service period {{servicePeriod}}.' },
+  { id: 'appreciation', label: 'Appreciation', categoryKey: 'appreciation', text: 'With sincere appreciation for {{contributionDescription}} during the academic session {{academicSession}}.' },
+  { id: 'distinguished', label: 'Distinguished Service', categoryKey: 'active_service', text: 'For distinguished and sustained service to {{societyName}} during the academic session {{academicSession}}.' },
+  { id: 'project', label: 'Project Completion', categoryKey: 'project_completion', text: 'For successfully completing {{projectName}} during the academic session {{academicSession}}.' },
+];
+
+export function formatFriendlyFieldToken(key: string): string {
+  const found = PLACEHOLDER_CATALOG.find((p) => p.key === key);
+  return found ? `[${found.label}]` : `[${key}]`;
+}
+
+export function buildSamplePlaceholderData(mode: PreviewScenarioId = 'short'): Record<string, string> {
+  const isLong = mode === 'long' || mode === 'long_indian' || mode === 'long_competition' || mode === 'long_contribution' || mode === 'exceptionally_long';
   const map: Record<string, string> = {};
   for (const item of PLACEHOLDER_CATALOG) {
-    map[item.key] = mode === 'long' ? item.sampleLong : item.sampleShort;
+    map[item.key] = isLong ? item.sampleLong : item.sampleShort;
+  }
+  if (mode === 'exceptionally_long') {
+    map.recipientName = 'Dr. Subham Priyadarshan Pattanayak-Mohanty Bhattacharyya';
+  }
+  if (mode === 'missing_optional') {
+    map.recipientDesignation = '';
+    map.membershipReference = '';
+    map.eventName = '';
+    map.positionRank = '';
+    map.publicationTitle = '';
+    map.citation = '';
   }
   return map;
 }
 
+/**
+ * Cleans up duplicated punctuation (e.g., ". during", "..", " ,") and dangling whitespace
+ * caused by combining optional dynamic fields with static sentence templates.
+ */
+export function sanitizeInterpolatedSentence(raw: string): string {
+  return raw
+    .replace(/\.\s+(during|for|in|towards|held|of|at|on|with|by)\b/gi, ' $1')
+    .replace(/\.{2,}/g, '.')
+    .replace(/,{2,}/g, ',')
+    .replace(/\s+([,.;:!?])/g, '$1')
+    .replace(/[ \t]{2,}/g, ' ')
+    .replace(/\s+(during|for|towards|held|in|of)\s*\.$/i, '.')
+    .trim();
+}
+
 export function interpolateTemplateText(raw: string, values: Record<string, string>): string {
-  return raw.replace(/\{\{\s*([a-zA-Z0-9_]+)\s*\}\}/g, (match, key: string) => {
+  const replaced = raw.replace(/\{\{\s*([a-zA-Z0-9_]+)\s*\}\}/g, (match, key: string) => {
     if (!ALLOWED_CREDENTIAL_PLACEHOLDERS.has(key)) return match;
     return values[key] ?? '';
   });
+  return sanitizeInterpolatedSentence(replaced);
+}
+
+/**
+ * Detects characters outside standard Latin-1/WinAnsi (such as Odia or Devanagari/Hindi)
+ * so administrators get an honest warning before PDF export.
+ */
+export function detectUnsupportedPdfCharacters(text: string): { hasUnsupported: boolean; scripts: string[] } {
+  const scripts: string[] = [];
+  if (/[\u0B00-\u0B7F]/.test(text)) scripts.push('Odia');
+  if (/[\u0900-\u097F]/.test(text)) scripts.push('Hindi/Devanagari');
+  if (/[^\x00-\xFF\u2010-\u2027\u2030-\u205E\u20AC]/.test(text) && scripts.length === 0) {
+    scripts.push('Non-Latin Unicode');
+  }
+  return { hasUnsupported: scripts.length > 0, scripts };
+}
+
+export function estimateEffectiveDpi(params: {
+  pixelWidth?: number;
+  pixelHeight?: number;
+  pageWidthMm: number;
+  pageHeightMm: number;
+}): number | null {
+  if (!params.pixelWidth || !params.pixelHeight || params.pageWidthMm <= 0 || params.pageHeightMm <= 0) {
+    return null;
+  }
+  const dpiX = params.pixelWidth / (params.pageWidthMm / 25.4);
+  const dpiY = params.pixelHeight / (params.pageHeightMm / 25.4);
+  return Math.round(Math.min(dpiX, dpiY));
+}
+
+export type AlignmentMode =
+  | 'left'
+  | 'center'
+  | 'right'
+  | 'top'
+  | 'middle'
+  | 'bottom'
+  | 'center_page';
+
+export function alignElements(params: {
+  elements: CertificateTemplateElement[];
+  selectedIds: string[];
+  mode: AlignmentMode;
+  pageWidthMm: number;
+  pageHeightMm: number;
+  relativeToPage?: boolean;
+}): CertificateTemplateElement[] {
+  const targets = params.elements.filter((el) => params.selectedIds.includes(el.id) && !el.locked);
+  if (targets.length === 0) return params.elements;
+
+  const usePage = params.relativeToPage || targets.length === 1 || params.mode === 'center_page';
+  const minX = usePage ? 0 : Math.min(...targets.map((e) => e.xMm));
+  const maxX = usePage ? params.pageWidthMm : Math.max(...targets.map((e) => e.xMm + e.widthMm));
+  const minY = usePage ? 0 : Math.min(...targets.map((e) => e.yMm));
+  const maxY = usePage ? params.pageHeightMm : Math.max(...targets.map((e) => e.yMm + (e.heightMm ?? 12)));
+
+  return params.elements.map((el) => {
+    if (!params.selectedIds.includes(el.id) || el.locked) return el;
+    const h = el.heightMm ?? 12;
+    switch (params.mode) {
+      case 'left':
+        return { ...el, xMm: Number(minX.toFixed(1)) };
+      case 'center':
+        return { ...el, xMm: Number(((minX + maxX) / 2 - el.widthMm / 2).toFixed(1)) };
+      case 'right':
+        return { ...el, xMm: Number((maxX - el.widthMm).toFixed(1)) };
+      case 'top':
+        return { ...el, yMm: Number(minY.toFixed(1)) };
+      case 'middle':
+        return { ...el, yMm: Number(((minY + maxY) / 2 - h / 2).toFixed(1)) };
+      case 'bottom':
+        return { ...el, yMm: Number((maxY - h).toFixed(1)) };
+      case 'center_page':
+        return {
+          ...el,
+          xMm: Number((params.pageWidthMm / 2 - el.widthMm / 2).toFixed(1)),
+          yMm: Number((params.pageHeightMm / 2 - h / 2).toFixed(1)),
+        };
+      default:
+        return el;
+    }
+  });
+}
+
+export function distributeElements(params: {
+  elements: CertificateTemplateElement[];
+  selectedIds: string[];
+  axis: 'horizontal' | 'vertical';
+}): CertificateTemplateElement[] {
+  const targets = params.elements
+    .filter((el) => params.selectedIds.includes(el.id) && !el.locked)
+    .sort((a, b) => (params.axis === 'horizontal' ? a.xMm - b.xMm : a.yMm - b.yMm));
+  if (targets.length < 3) return params.elements;
+
+  const first = targets[0];
+  const last = targets[targets.length - 1];
+  const updates = new Map<string, { xMm?: number; yMm?: number }>();
+
+  if (params.axis === 'horizontal') {
+    const start = first.xMm;
+    const end = last.xMm;
+    const step = (end - start) / (targets.length - 1);
+    targets.forEach((t, idx) => updates.set(t.id, { xMm: Number((start + idx * step).toFixed(1)) }));
+  } else {
+    const start = first.yMm;
+    const end = last.yMm;
+    const step = (end - start) / (targets.length - 1);
+    targets.forEach((t, idx) => updates.set(t.id, { yMm: Number((start + idx * step).toFixed(1)) }));
+  }
+
+  return params.elements.map((el) => {
+    const u = updates.get(el.id);
+    return u ? { ...el, ...u } : el;
+  });
+}
+
+export function matchElementsSize(params: {
+  elements: CertificateTemplateElement[];
+  selectedIds: string[];
+  dimension: 'width' | 'height';
+}): CertificateTemplateElement[] {
+  const targets = params.elements.filter((el) => params.selectedIds.includes(el.id) && !el.locked);
+  if (targets.length < 2) return params.elements;
+  const ref = targets[0];
+  return params.elements.map((el) => {
+    if (!params.selectedIds.includes(el.id) || el.locked) return el;
+    return params.dimension === 'width'
+      ? { ...el, widthMm: ref.widthMm }
+      : { ...el, heightMm: ref.heightMm ?? 12 };
+  });
+}
+
+export function groupElements(
+  elements: CertificateTemplateElement[],
+  selectedIds: string[],
+): { elements: CertificateTemplateElement[]; groupId: string | null } {
+  const eligible = elements.filter((el) => selectedIds.includes(el.id) && !el.locked);
+  if (eligible.length < 2) return { elements, groupId: null };
+  const groupId = `grp_${Date.now()}_${Math.random().toString(36).slice(2, 6)}`;
+  return {
+    groupId,
+    elements: elements.map((el) =>
+      selectedIds.includes(el.id) && !el.locked ? { ...el, groupId } : el,
+    ),
+  };
+}
+
+export function ungroupElements(
+  elements: CertificateTemplateElement[],
+  selectedIds: string[],
+): CertificateTemplateElement[] {
+  const groupIds = new Set(
+    elements
+      .filter((el) => selectedIds.includes(el.id) && el.groupId)
+      .map((el) => el.groupId!),
+  );
+  if (groupIds.size === 0) return elements;
+  return elements.map((el) =>
+    el.groupId && groupIds.has(el.groupId) ? { ...el, groupId: undefined } : el,
+  );
+}
+
+export function reorderElementZ(
+  elements: CertificateTemplateElement[],
+  elementId: string,
+  action: 'forward' | 'backward' | 'front' | 'back',
+): CertificateTemplateElement[] {
+  const idx = elements.findIndex((e) => e.id === elementId);
+  if (idx < 0) return elements;
+  const copy = [...elements];
+  const [item] = copy.splice(idx, 1);
+  if (action === 'front') copy.push(item);
+  else if (action === 'back') copy.unshift(item);
+  else if (action === 'forward') copy.splice(Math.min(copy.length, idx + 1), 0, item);
+  else copy.splice(Math.max(0, idx - 1), 0, item);
+  return copy.map((el, i) => ({ ...el, zIndex: i }));
+}
+
+export function cloneElementsWithFreshIds(
+  source: CertificateTemplateElement[],
+  offsetMm = 6,
+): CertificateTemplateElement[] {
+  const groupMap = new Map<string, string>();
+  const stamp = Date.now().toString(36);
+  return source.map((el, idx) => {
+    let nextGroupId = el.groupId;
+    if (el.groupId) {
+      if (!groupMap.has(el.groupId)) {
+        groupMap.set(el.groupId, `grp_${stamp}_${idx}`);
+      }
+      nextGroupId = groupMap.get(el.groupId);
+    }
+    return {
+      ...el,
+      id: `${el.type}_${stamp}_${idx}_${Math.random().toString(36).slice(2, 5)}`,
+      xMm: Number((el.xMm + offsetMm).toFixed(1)),
+      yMm: Number((el.yMm + offsetMm).toFixed(1)),
+      locked: false,
+      ...(nextGroupId ? { groupId: nextGroupId } : {}),
+    };
+  });
+}
+
+export function stripDecorativeBackgroundElements(
+  elements: CertificateTemplateElement[],
+): CertificateTemplateElement[] {
+  return elements.filter(
+    (el) =>
+      el.type !== 'border_frame' &&
+      !(el.type === 'rect' && (el.widthMm >= 180 || (el.heightMm ?? 0) >= 180)),
+  );
 }
 
 export function getPageDimensionsMm(layout: Pick<CertificateTemplateLayout, 'pageSize' | 'orientation' | 'customWidthMm' | 'customHeightMm'>): {
@@ -142,6 +427,7 @@ export interface TemplateValidationFinding {
   code: string;
   message: string;
   elementId?: string;
+  suggestedFix?: string;
 }
 
 export interface TemplateValidationReport {
@@ -191,6 +477,31 @@ export function validateTemplateForPublish(
         severity: 'warning',
         code: 'LARGE_BACKGROUND_ASSET',
         message: 'Embedded background image is large. Compress further to stay well within Firestore document size limits.',
+        suggestedFix: 'Re-import with tighter compression.',
+      });
+    }
+    const dpi = estimateEffectiveDpi({
+      pixelWidth: template.layout.backgroundImageNaturalWidth,
+      pixelHeight: template.layout.backgroundImageNaturalHeight,
+      pageWidthMm: widthMm,
+      pageHeightMm: heightMm,
+    });
+    if (dpi !== null && dpi < 140) {
+      findings.push({
+        id: 'bg_low_dpi',
+        severity: 'warning',
+        code: 'LOW_PRINT_RESOLUTION',
+        message: `Background image effective print resolution is ~${dpi} DPI (below 140 DPI). Prints may look soft.`,
+        suggestedFix: 'Upload a higher-resolution PNG/JPEG background.',
+      });
+    }
+    if (template.layout.backgroundImageFit === 'stretch') {
+      findings.push({
+        id: 'bg_stretch',
+        severity: 'warning',
+        code: 'BACKGROUND_STRETCHED',
+        message: 'Background image uses Stretch mode, which may distort aspect ratio.',
+        suggestedFix: 'Switch Fit Mode to Cover or Contain.',
       });
     }
   }
@@ -292,6 +603,17 @@ export function validateTemplateForPublish(
       }
       if (/\{\{\s*(recipientName|referenceNumber)\s*\}\}/.test(el.text || '')) {
         importantBoxes.push({ id: el.id, x1: el.xMm, y1: el.yMm, x2: el.xMm + el.widthMm, y2: el.yMm + h });
+      }
+      const scriptCheck = detectUnsupportedPdfCharacters(el.text || '');
+      if (scriptCheck.hasUnsupported) {
+        findings.push({
+          id: `unicode_${el.id}`,
+          severity: 'warning',
+          code: 'UNSUPPORTED_PDF_SCRIPT',
+          elementId: el.id,
+          message: `Element "${el.label || el.id}" contains ${scriptCheck.scripts.join(', ')} characters. Standard PDF fonts may not shape these scripts correctly.`,
+          suggestedFix: 'Use Latin script text until Indic font embedding is enabled.',
+        });
       }
     }
 

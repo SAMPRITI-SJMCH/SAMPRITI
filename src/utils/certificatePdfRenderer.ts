@@ -23,6 +23,22 @@ function mapFontFamily(family?: 'helvetica' | 'times' | 'courier'): 'helvetica' 
   return 'helvetica';
 }
 
+function mapFontStyle(weight?: 'normal' | 'bold', style?: 'normal' | 'italic'): 'normal' | 'bold' | 'italic' | 'bolditalic' {
+  if (weight === 'bold' && style === 'italic') return 'bolditalic';
+  if (weight === 'bold') return 'bold';
+  if (style === 'italic') return 'italic';
+  return 'normal';
+}
+
+function applyTextTransform(text: string, transform?: 'none' | 'uppercase' | 'lowercase' | 'capitalize'): string {
+  if (transform === 'uppercase') return text.toUpperCase();
+  if (transform === 'lowercase') return text.toLowerCase();
+  if (transform === 'capitalize') {
+    return text.replace(/\b\w/g, (ch) => ch.toUpperCase());
+  }
+  return text;
+}
+
 export async function renderCertificateTemplateToPdfBlob(params: {
   template: CertificateTemplateRecord;
   values?: Record<string, string>;
@@ -161,29 +177,41 @@ export async function renderCertificateTemplateToPdfBlob(params: {
     }
 
     if (el.type === 'signatory_block') {
-      const slot = template.signatorySlots.find((s) => s.slotId === el.signatorySlotId) || {
+      const slot: {
+        label: string;
+        officerName?: string;
+        defaultDesignation: string;
+        department?: string;
+        lineWidthMm?: number;
+        fontSize?: number;
+      } = template.signatorySlots.find((s) => s.slotId === el.signatorySlotId) || {
         label: el.label || 'Authorized Officer',
+        officerName: el.label || 'Authorized Officer',
         defaultDesignation: 'SAMPRITI Journal Society',
       };
       const [r, g, b] = hexToRgb(el.colorHex || template.layout.primaryColorHex);
       pdf.setDrawColor(r, g, b);
-      pdf.setLineWidth(0.4);
+      pdf.setLineWidth(Math.max(0.3, slot.lineWidthMm || 0.45));
       pdf.line(el.xMm, el.yMm + 8, el.xMm + el.widthMm, el.yMm + 8);
       pdf.setTextColor(r, g, b);
-      pdf.setFont(mapFontFamily(template.layout.fontFamily), 'bold');
-      pdf.setFontSize(9.5);
+      pdf.setFont(template.layout.fontFamily === 'times' || template.layout.fontFamily === 'courier' ? template.layout.fontFamily : 'helvetica', 'bold');
+      pdf.setFontSize(slot.fontSize || 11.5);
       const anchorX = el.align === 'left' ? el.xMm : el.align === 'right' ? el.xMm + el.widthMm : el.xMm + el.widthMm / 2;
-      pdf.text(slot.label, anchorX, el.yMm + 12.5, { align: el.align || 'center' });
-      pdf.setFont(mapFontFamily(template.layout.fontFamily), 'normal');
-      pdf.setFontSize(7.5);
+      pdf.text(slot.officerName || slot.label, anchorX, el.yMm + 13, { align: el.align || 'center' });
+      pdf.setFont(template.layout.fontFamily === 'times' || template.layout.fontFamily === 'courier' ? template.layout.fontFamily : 'helvetica', 'normal');
+      pdf.setFontSize(Math.max(9, (slot.fontSize || 11.5) - 2));
       pdf.setTextColor(71, 85, 105);
-      pdf.text(slot.defaultDesignation, anchorX, el.yMm + 16.2, { align: el.align || 'center' });
+      pdf.text(slot.defaultDesignation, anchorX, el.yMm + 17.5, { align: el.align || 'center' });
+      if (slot.department) {
+        pdf.setFontSize(8.5);
+        pdf.text(slot.department, anchorX, el.yMm + 21.2, { align: el.align || 'center' });
+      }
       continue;
     }
 
     // text | heading | reference_slot | date_slot
-    const rawText = interpolateTemplateText(el.text || '', values);
-    const baseFontSize = el.fontSize || (el.type === 'heading' ? 22 : 11);
+    const rawText = applyTextTransform(interpolateTemplateText(el.text || '', values), el.textTransform);
+    const baseFontSize = el.maxFontSize || el.fontSize || (el.type === 'heading' ? 28 : 13);
     const fontSize = el.autoFit
       ? computeAutoFittedFontSize({
           text: rawText,
@@ -191,31 +219,53 @@ export async function renderCertificateTemplateToPdfBlob(params: {
           heightMm: h,
           baseFontSize,
           lineHeight: el.lineHeight || 1.25,
-          minFontSize: 8,
+          minFontSize: el.minFontSize || 8,
         })
       : baseFontSize;
     const [r, g, b] = hexToRgb(el.colorHex || template.layout.primaryColorHex);
     pdf.setTextColor(r, g, b);
-    pdf.setFont(mapFontFamily(el.fontFamily || template.layout.fontFamily), el.fontWeight === 'bold' ? 'bold' : 'normal');
+    const resolvedFamily = el.fontFamily === 'times' || el.fontFamily === 'courier'
+      ? el.fontFamily
+      : template.layout.fontFamily === 'times' || template.layout.fontFamily === 'courier'
+        ? template.layout.fontFamily
+        : 'helvetica';
+    pdf.setFont(resolvedFamily, mapFontStyle(el.fontWeight, el.fontStyle));
     pdf.setFontSize(fontSize);
 
     const anchorX = el.align === 'left' ? el.xMm : el.align === 'right' ? el.xMm + el.widthMm : el.xMm + el.widthMm / 2;
     const lines = pdf.splitTextToSize(rawText, el.widthMm) as string[];
     const stepMm = fontSize * 0.3528 * (el.lineHeight || 1.25);
-    const baselineY = el.yMm + fontSize * 0.3528;
+    const totalTextH = lines.length * stepMm;
+    const startOffset =
+      el.verticalAlign === 'middle'
+        ? Math.max(0, (h - totalTextH) / 2)
+        : el.verticalAlign === 'bottom'
+          ? Math.max(0, h - totalTextH)
+          : 0;
+    const baselineY = el.yMm + startOffset + fontSize * 0.3528;
     lines.forEach((line, idx) => {
-      pdf.text(line, anchorX, baselineY + idx * stepMm, { align: el.align || 'left' });
+      const ly = baselineY + idx * stepMm;
+      pdf.text(line, anchorX, ly, { align: el.align || 'left' });
+      if (el.textDecoration === 'underline') {
+        const lw = pdf.getTextWidth(line);
+        const ux = el.align === 'center' ? anchorX - lw / 2 : el.align === 'right' ? anchorX - lw : anchorX;
+        pdf.setDrawColor(r, g, b);
+        pdf.setLineWidth(0.35);
+        pdf.line(ux, ly + 0.8, ux + lw, ly + 0.8);
+      }
     });
   }
 
-  // Footer governance disclaimer
-  pdf.setFont('helvetica', 'normal');
-  pdf.setFontSize(5.5);
-  pdf.setTextColor(100, 116, 139);
-  pdf.text(template.footerDisclaimer, widthMm / 2, heightMm - 3.5, {
-    align: 'center',
-    maxWidth: widthMm - 20,
-  });
+  // Readable footer governance note (optional toggle)
+  if (template.layout.showDisclaimer !== false && template.footerDisclaimer.trim()) {
+    pdf.setFont('helvetica', 'normal');
+    pdf.setFontSize(7);
+    pdf.setTextColor(100, 116, 139);
+    pdf.text(template.footerDisclaimer, widthMm / 2, heightMm - 3.8, {
+      align: 'center',
+      maxWidth: widthMm - 24,
+    });
+  }
 
   // Mandatory SAMPLE watermark for every designer test PDF
   if (isSample) {

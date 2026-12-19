@@ -1,13 +1,26 @@
 import { describe, expect, it } from 'vitest';
 import {
+  alignElements,
   buildSamplePlaceholderData,
+  CERTIFICATE_WORDING_PRESETS,
+  cloneElementsWithFreshIds,
   computeAutoFittedFontSize,
+  detectUnsupportedPdfCharacters,
+  distributeElements,
+  estimateEffectiveDpi,
   exportPortableTemplatePackage,
+  formatFriendlyFieldToken,
   getPageDimensionsMm,
+  groupElements,
   interpolateTemplateText,
+  matchElementsSize,
   mmToPx,
   pxToMm,
+  reorderElementZ,
+  sanitizeInterpolatedSentence,
   snapValueMm,
+  stripDecorativeBackgroundElements,
+  ungroupElements,
   validateAndImportPortableTemplatePackage,
   validateTemplateForPublish,
 } from '@/utils/certificateDesignerEngine';
@@ -129,5 +142,60 @@ describe('Phase 5D.3C-B — Certificate Design Studio Engine & PDF Model', () =>
     });
     expect(blob).toBeInstanceOf(Blob);
     expect(blob.size).toBeGreaterThan(2000);
+  });
+
+  it('sanitizes duplicated punctuation, exposes 12 wording presets, and warns on unsupported Odia/Hindi text', () => {
+    expect(CERTIFICATE_WORDING_PRESETS).toHaveLength(12);
+    expect(sanitizeInterpolatedSentence('In recognition of dedicated service to SAMPRITI. during 2026-27..')).toBe(
+      'In recognition of dedicated service to SAMPRITI during 2026-27.',
+    );
+    expect(formatFriendlyFieldToken('recipientName')).toBe('[Recipient Full Name]');
+
+    const odia = detectUnsupportedPdfCharacters('ସମ୍ପ୍ରୀତି');
+    expect(odia.hasUnsupported).toBe(true);
+    expect(odia.scripts).toContain('Odia');
+
+    const hindi = detectUnsupportedPdfCharacters('सम्मान पत्र');
+    expect(hindi.hasUnsupported).toBe(true);
+    expect(hindi.scripts).toContain('Hindi/Devanagari');
+
+    expect(detectUnsupportedPdfCharacters('Ananya Mohanty').hasUnsupported).toBe(false);
+  });
+
+  it('supports alignment, distribution, size matching, grouping/ungrouping, z-reorder, cloning, DPI check, and frame stripping', () => {
+    const els = [
+      { id: 'a', type: 'text' as const, xMm: 10, yMm: 20, widthMm: 40, heightMm: 10 },
+      { id: 'b', type: 'text' as const, xMm: 50, yMm: 30, widthMm: 60, heightMm: 12 },
+      { id: 'c', type: 'text' as const, xMm: 130, yMm: 40, widthMm: 30, heightMm: 8 },
+      { id: 'frame', type: 'border_frame' as const, xMm: 8, yMm: 8, widthMm: 281, heightMm: 194, locked: true },
+    ];
+
+    const aligned = alignElements({ elements: els, selectedIds: ['a', 'b', 'frame'], mode: 'left', pageWidthMm: 297, pageHeightMm: 210 });
+    expect(aligned[0].xMm).toBe(10);
+    expect(aligned[1].xMm).toBe(10);
+    expect(aligned[3].xMm).toBe(8); // locked frame untouched
+
+    const dist = distributeElements({ elements: els, selectedIds: ['a', 'b', 'c'], axis: 'horizontal' });
+    expect(dist[1].xMm).toBe(70);
+
+    const matched = matchElementsSize({ elements: els, selectedIds: ['a', 'b'], dimension: 'width' });
+    expect(matched[1].widthMm).toBe(40);
+
+    const grouped = groupElements(els, ['a', 'b']);
+    expect(grouped.groupId).toBeTruthy();
+    expect(grouped.elements[0].groupId).toBe(grouped.groupId);
+    const ungrouped = ungroupElements(grouped.elements, ['a']);
+    expect(ungrouped[0].groupId).toBeUndefined();
+    expect(ungrouped[1].groupId).toBeUndefined();
+
+    const moved = reorderElementZ(els, 'a', 'front');
+    expect(moved[moved.length - 1].id).toBe('a');
+
+    const cloned = cloneElementsWithFreshIds(grouped.elements.slice(0, 2), 6);
+    expect(cloned[0].id).not.toBe('a');
+    expect(cloned[0].xMm).toBe(16);
+
+    expect(estimateEffectiveDpi({ pixelWidth: 1600, pixelHeight: 1130, pageWidthMm: 297, pageHeightMm: 210 })).toBeGreaterThanOrEqual(135);
+    expect(stripDecorativeBackgroundElements(els).some((e) => e.id === 'frame')).toBe(false);
   });
 });

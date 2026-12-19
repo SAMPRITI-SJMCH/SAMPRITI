@@ -7,7 +7,11 @@ import {
   Edit3,
   Eye,
   FilePlus2,
+  Grid,
   History,
+  ImagePlus,
+  LayoutTemplate,
+  List,
   RotateCcw,
   Search,
   Sparkles,
@@ -24,25 +28,34 @@ import {
 } from '@/services/db/credentials.repo';
 import {
   exportPortableTemplatePackage,
+  PREVIEW_SCENARIOS,
   validateAndImportPortableTemplatePackage,
+  type PreviewScenarioId,
 } from '@/utils/certificateDesignerEngine';
 import { downloadSampleCertificatePdf } from '@/utils/certificatePdfRenderer';
 import { CertificateTemplateCanvas } from '@/components/admin/certificates/CertificateTemplateCanvas';
 import type { CertificateTemplateRecord, CertificateTemplateVersion } from '@/types/domain';
+
+type LibrarySection = 'society' | 'builtin' | 'drafts' | 'published' | 'archived';
 
 export const CertificateStudioTab: React.FC = () => {
   const navigate = useNavigate();
   const { identity } = useAuth();
   const [templates, setTemplates] = useState<CertificateTemplateRecord[]>([]);
   const [loading, setLoading] = useState(true);
+  const [section, setSection] = useState<LibrarySection>('society');
+  const [viewMode, setViewMode] = useState<'grid' | 'list'>('grid');
   const [search, setSearch] = useState('');
-  const [statusFilter, setStatusFilter] = useState<'all' | 'active' | 'draft' | 'archived'>('all');
+  const [orientationFilter, setOrientationFilter] = useState<'all' | 'landscape' | 'portrait'>('all');
+  const [categoryFilter, setCategoryFilter] = useState<string>('all');
+  const [sortBy, setSortBy] = useState<'recent' | 'name'>('recent');
   const [feedback, setFeedback] = useState<{ kind: 'ok' | 'err'; text: string } | null>(null);
   const [previewTemplate, setPreviewTemplate] = useState<CertificateTemplateRecord | null>(null);
-  const [previewLong, setPreviewLong] = useState(false);
+  const [previewScenario, setPreviewScenario] = useState<PreviewScenarioId>('short');
   const [historyTemplate, setHistoryTemplate] = useState<CertificateTemplateRecord | null>(null);
   const [versions, setVersions] = useState<CertificateTemplateVersion[]>([]);
   const fileInputRef = useRef<HTMLInputElement>(null);
+  const presetSectionRef = useRef<HTMLDivElement>(null);
 
   const actorUid = identity?.uid || '';
   const actorName = identity?.displayName || 'Authorized Admin';
@@ -63,30 +76,43 @@ export const CertificateStudioTab: React.FC = () => {
     void loadTemplates();
   }, [loadTemplates]);
 
-  const filteredSaved = useMemo(() => {
-    const q = search.trim().toLowerCase();
-    return templates.filter((t) => {
-      if (statusFilter !== 'all' && t.status !== statusFilter) return false;
-      if (!q) return true;
-      return (
-        t.name.toLowerCase().includes(q) ||
-        t.description.toLowerCase().includes(q) ||
-        t.categoryKey.toLowerCase().includes(q)
-      );
-    });
-  }, [templates, search, statusFilter]);
+  const categories = useMemo(() => {
+    const set = new Set<string>();
+    SYSTEM_CERTIFICATE_TEMPLATES.forEach((t) => set.add(t.categoryKey));
+    templates.forEach((t) => set.add(t.categoryKey));
+    return Array.from(set).sort();
+  }, [templates]);
 
-  const filteredSystem = useMemo(() => {
-    const q = search.trim().toLowerCase();
-    return SYSTEM_CERTIFICATE_TEMPLATES.filter((t) => {
-      if (!q) return true;
-      return (
-        t.name.toLowerCase().includes(q) ||
-        t.description.toLowerCase().includes(q) ||
-        t.categoryKey.toLowerCase().includes(q)
+  const applyFilters = useCallback(
+    (list: CertificateTemplateRecord[]) => {
+      const q = search.trim().toLowerCase();
+      const filtered = list.filter((t) => {
+        if (orientationFilter !== 'all' && t.orientation !== orientationFilter) return false;
+        if (categoryFilter !== 'all' && t.categoryKey !== categoryFilter) return false;
+        if (!q) return true;
+        return (
+          t.name.toLowerCase().includes(q) ||
+          t.description.toLowerCase().includes(q) ||
+          t.categoryKey.toLowerCase().includes(q)
+        );
+      });
+      return [...filtered].sort((a, b) =>
+        sortBy === 'name' ? a.name.localeCompare(b.name) : b.updatedAt.localeCompare(a.updatedAt),
       );
-    });
-  }, [search]);
+    },
+    [search, orientationFilter, categoryFilter, sortBy],
+  );
+
+  const filteredSaved = useMemo(() => {
+    let base = templates;
+    if (section === 'drafts') base = templates.filter((t) => t.status === 'draft');
+    else if (section === 'published') base = templates.filter((t) => t.status === 'active');
+    else if (section === 'archived') base = templates.filter((t) => t.status === 'archived');
+    else base = templates.filter((t) => t.status !== 'archived');
+    return applyFilters(base);
+  }, [templates, section, applyFilters]);
+
+  const filteredSystem = useMemo(() => applyFilters(SYSTEM_CERTIFICATE_TEMPLATES), [applyFilters]);
 
   const handleDuplicate = async (source: CertificateTemplateRecord, openDesigner = false) => {
     const newId = `tpl_${Date.now()}_${Math.random().toString(36).slice(2, 6)}`;
@@ -200,47 +226,168 @@ export const CertificateStudioTab: React.FC = () => {
     }
   };
 
-  return (
-    <div className="space-y-6">
-      {/* Header */}
-      <div className="flex flex-wrap items-center justify-between gap-4 rounded-2xl border border-beige-200 bg-white p-5 shadow-sm">
-        <div>
-          <h2 className="font-serif text-xl font-bold text-navy-900">Certificate Design Studio</h2>
-          <p className="mt-1 text-xs text-slate-600">
-            Create, customize, preview, and version reusable A4/custom certificate templates without code.
-            Test exports carry a mandatory <strong>SAMPLE</strong> watermark and never issue official credentials.
-          </p>
+  const renderCard = (tpl: CertificateTemplateRecord, isSystem: boolean) => (
+    <div
+      key={tpl.id}
+      className={`flex rounded-2xl border border-beige-200 bg-white p-3.5 shadow-sm ${
+        viewMode === 'list' ? 'flex-row items-center gap-4' : 'flex-col'
+      }`}
+    >
+      <div
+        className={`flex items-center justify-center overflow-hidden rounded-lg border border-slate-200 bg-slate-100 p-2 ${
+          viewMode === 'list' ? 'h-24 w-36 shrink-0' : 'h-48 w-full'
+        }`}
+      >
+        <CertificateTemplateCanvas
+          template={tpl}
+          scale={
+            viewMode === 'list'
+              ? tpl.orientation === 'portrait' ? 0.08 : 0.11
+              : tpl.orientation === 'portrait' ? 0.15 : 0.22
+          }
+        />
+      </div>
+      <div className="flex min-w-0 flex-1 flex-col">
+        <div className="mt-2.5 flex items-start justify-between gap-2">
+          <div className="min-w-0">
+            <h4 className="truncate text-sm font-bold text-navy-900">{tpl.name}</h4>
+            <p className="text-[11px] text-slate-500">
+              {tpl.orientation.toUpperCase()} • {tpl.categoryKey.replace(/_/g, ' ')} • {isSystem ? 'System Preset' : `v${tpl.currentVersion}`}
+            </p>
+          </div>
+          <span
+            className={`shrink-0 rounded-full px-2 py-0.5 text-[10px] font-bold uppercase ${
+              isSystem
+                ? 'bg-navy-100 text-navy-800'
+                : tpl.status === 'active'
+                  ? 'bg-emerald-100 text-emerald-800'
+                  : tpl.status === 'archived'
+                    ? 'bg-slate-200 text-slate-700'
+                    : 'bg-amber-100 text-amber-800'
+            }`}
+          >
+            {isSystem ? 'Built-in' : tpl.status}
+          </span>
         </div>
-        <div className="flex flex-wrap items-center gap-2">
-          <input
-            ref={fileInputRef}
-            type="file"
-            accept=".json,application/json"
-            className="hidden"
-            onChange={(e) => void handleImportFile(e)}
-          />
+        <p className="mt-1 line-clamp-2 text-xs text-slate-600">{tpl.description || 'Custom society template.'}</p>
+        {!isSystem && (
+          <p className="mt-1 text-[10px] text-slate-400">
+            Updated {tpl.updatedAt.slice(0, 10)} {tpl.lastEditedByName ? `by ${tpl.lastEditedByName}` : ''}
+          </p>
+        )}
+        <div className="mt-3 flex flex-wrap gap-1.5 border-t border-slate-100 pt-2">
+          {isSystem ? (
+            <>
+              <button
+                type="button"
+                onClick={() => void handleDuplicate(tpl, true)}
+                className="inline-flex items-center gap-1 rounded-lg bg-navy-900 px-3 py-1.5 text-[11px] font-semibold text-white hover:bg-navy-800"
+              >
+                <Copy className="h-3 w-3" /> Use Editable Copy
+              </button>
+              <button
+                type="button"
+                onClick={() => setPreviewTemplate(tpl)}
+                className="inline-flex items-center gap-1 rounded-lg border border-slate-300 px-2.5 py-1.5 text-[11px] font-medium text-slate-700 hover:bg-slate-50"
+              >
+                <Eye className="h-3 w-3" /> Preview
+              </button>
+              <button
+                type="button"
+                onClick={() => void downloadSampleCertificatePdf({ template: tpl, sampleMode: 'short' })}
+                className="inline-flex items-center gap-1 rounded-lg border border-slate-300 px-2.5 py-1.5 text-[11px] font-medium text-slate-700 hover:bg-slate-50"
+              >
+                <Download className="h-3 w-3" /> Sample PDF
+              </button>
+            </>
+          ) : (
+            <>
+              <button
+                type="button"
+                onClick={() => navigate(`/admin/certificates/designer/${tpl.id}`)}
+                className="inline-flex items-center gap-1 rounded-lg bg-navy-900 px-2.5 py-1.5 text-[11px] font-semibold text-white hover:bg-navy-800"
+              >
+                <Edit3 className="h-3 w-3" /> Edit
+              </button>
+              <button
+                type="button"
+                onClick={() => setPreviewTemplate(tpl)}
+                className="inline-flex items-center gap-1 rounded-lg border border-slate-300 px-2 py-1.5 text-[11px] font-medium text-slate-700 hover:bg-slate-50"
+              >
+                <Eye className="h-3 w-3" /> Preview
+              </button>
+              <button type="button" onClick={() => void handleDuplicate(tpl)} className="rounded-lg border border-slate-300 p-1.5 text-slate-700 hover:bg-slate-50" title="Duplicate"><Copy className="h-3 w-3" /></button>
+              <button type="button" onClick={() => void handleOpenHistory(tpl)} className="rounded-lg border border-slate-300 p-1.5 text-slate-700 hover:bg-slate-50" title="Version history"><History className="h-3 w-3" /></button>
+              <button type="button" onClick={() => void handleExportPackage(tpl)} className="rounded-lg border border-slate-300 p-1.5 text-slate-700 hover:bg-slate-50" title="Export portable package"><Download className="h-3 w-3" /></button>
+              <button type="button" onClick={() => void handleArchiveToggle(tpl)} className="rounded-lg border border-slate-300 p-1.5 text-slate-700 hover:bg-slate-50" title={tpl.status === 'archived' ? 'Restore template' : 'Archive template'}>
+                {tpl.status === 'archived' ? <RotateCcw className="h-3 w-3" /> : <Archive className="h-3 w-3" />}
+              </button>
+            </>
+          )}
+        </div>
+      </div>
+    </div>
+  );
+
+  return (
+    <div className="space-y-5">
+      {/* Header & Three Prominent Creation Options */}
+      <div className="rounded-2xl border border-beige-200 bg-white p-5 shadow-sm">
+        <div className="flex flex-wrap items-center justify-between gap-3">
+          <div>
+            <h2 className="font-serif text-xl font-bold text-navy-900">Certificate Design Studio</h2>
+            <p className="mt-1 text-xs text-slate-600">
+              Design reusable SAMPRITI certificates with dynamic fields, clean typography, and sample PDF previews.
+            </p>
+          </div>
+          <input ref={fileInputRef} type="file" accept=".json,application/json" className="hidden" onChange={(e) => void handleImportFile(e)} />
           <button
             type="button"
             onClick={() => fileInputRef.current?.click()}
             className="inline-flex items-center gap-1.5 rounded-xl border border-slate-300 bg-white px-3 py-2 text-xs font-semibold text-navy-800 hover:bg-beige-50"
           >
-            <Upload className="h-3.5 w-3.5" /> Import Package
+            <Upload className="h-3.5 w-3.5" /> Import Portable Package
+          </button>
+        </div>
+
+        <div className="mt-4 grid grid-cols-1 gap-3 sm:grid-cols-3">
+          <button
+            type="button"
+            onClick={() => {
+              setSection('builtin');
+              presetSectionRef.current?.scrollIntoView({ behavior: 'smooth', block: 'start' });
+            }}
+            className="flex items-start gap-3 rounded-xl border border-navy-200 bg-navy-50/60 p-3.5 text-left hover:border-navy-400 hover:bg-navy-50"
+          >
+            <LayoutTemplate className="mt-0.5 h-5 w-5 shrink-0 text-navy-800" />
+            <div>
+              <p className="text-sm font-bold text-navy-900">Choose a Template</p>
+              <p className="text-[11px] text-slate-600">Start from one of 7 editable society presets.</p>
+            </div>
+          </button>
+          <button
+            type="button"
+            onClick={() => navigate('/admin/certificates/designer?start=import')}
+            className="flex items-start gap-3 rounded-xl border border-amber-200 bg-amber-50/60 p-3.5 text-left hover:border-amber-400 hover:bg-amber-50"
+          >
+            <ImagePlus className="mt-0.5 h-5 w-5 shrink-0 text-amber-700" />
+            <div>
+              <p className="text-sm font-bold text-navy-900">Import Your Design</p>
+              <p className="text-[11px] text-slate-600">Upload a Canva or Photoshop PNG/JPEG background.</p>
+            </div>
           </button>
           <button
             type="button"
             onClick={() => navigate('/admin/certificates/designer')}
-            className="inline-flex items-center gap-1.5 rounded-xl bg-navy-900 px-3.5 py-2 text-xs font-semibold text-white hover:bg-navy-800"
+            className="flex items-start gap-3 rounded-xl border border-slate-200 bg-beige-50/70 p-3.5 text-left hover:border-navy-400 hover:bg-beige-50"
           >
-            <FilePlus2 className="h-3.5 w-3.5" /> New Template
+            <FilePlus2 className="mt-0.5 h-5 w-5 shrink-0 text-navy-800" />
+            <div>
+              <p className="text-sm font-bold text-navy-900">Start from Scratch</p>
+              <p className="text-[11px] text-slate-600">Open a clean A4 canvas and build your own layout.</p>
+            </div>
           </button>
         </div>
-      </div>
-
-      {/* Spark Notice */}
-      <div className="rounded-xl border border-sky-200 bg-sky-50 px-4 py-3 text-xs text-sky-900">
-        <strong>Firebase Spark Asset Model:</strong> Production Cloud Storage uploads are disabled.
-        Templates use declarative vector shapes/text plus optional compressed PNG/JPEG/WebP backgrounds kept under Firestore document size limits.
-        Private handwritten signatures are never bundled in portable template exports or backups.
       </div>
 
       {feedback && (
@@ -252,187 +399,123 @@ export const CertificateStudioTab: React.FC = () => {
           }`}
         >
           <span>{feedback.text}</span>
-          <button type="button" onClick={() => setFeedback(null)} className="ml-4 font-bold">
-            ×
-          </button>
+          <button type="button" onClick={() => setFeedback(null)} className="ml-4 font-bold">×</button>
         </div>
       )}
 
-      {/* Search & Filters */}
-      <div className="flex flex-wrap items-center gap-3">
-        <div className="relative min-w-[220px] flex-1">
+      {/* Section Tabs (Accessible Mobile Selector + Desktop Pills) */}
+      <div className="flex flex-wrap items-center justify-between gap-3">
+        <div className="hidden flex-wrap gap-1.5 sm:flex">
+          {([
+            ['society', `Society Templates (${templates.filter((t) => t.status !== 'archived').length})`],
+            ['builtin', `Built-in Templates (${SYSTEM_CERTIFICATE_TEMPLATES.length})`],
+            ['drafts', `Drafts (${templates.filter((t) => t.status === 'draft').length})`],
+            ['published', `Published (${templates.filter((t) => t.status === 'active').length})`],
+            ['archived', `Archived (${templates.filter((t) => t.status === 'archived').length})`],
+          ] as Array<[LibrarySection, string]>).map(([id, label]) => (
+            <button
+              key={id}
+              type="button"
+              onClick={() => setSection(id)}
+              className={`rounded-xl px-3 py-1.5 text-xs font-semibold transition ${
+                section === id ? 'bg-navy-900 text-white' : 'border border-slate-300 bg-white text-slate-700 hover:bg-beige-50'
+              }`}
+            >
+              {label}
+            </button>
+          ))}
+        </div>
+        <select
+          aria-label="Template library section"
+          value={section}
+          onChange={(e) => setSection(e.target.value as LibrarySection)}
+          className="w-full rounded-xl border border-slate-300 bg-white px-3 py-2 text-xs font-semibold text-navy-900 sm:hidden"
+        >
+          <option value="society">Society Templates</option>
+          <option value="builtin">Built-in Templates</option>
+          <option value="drafts">Drafts</option>
+          <option value="published">Published</option>
+          <option value="archived">Archived</option>
+        </select>
+
+        <div className="flex items-center gap-1.5">
+          <button
+            type="button"
+            onClick={() => setViewMode('grid')}
+            className={`rounded-lg p-1.5 ${viewMode === 'grid' ? 'bg-navy-900 text-white' : 'border border-slate-300 bg-white text-slate-600'}`}
+            title="Grid view"
+          >
+            <Grid className="h-3.5 w-3.5" />
+          </button>
+          <button
+            type="button"
+            onClick={() => setViewMode('list')}
+            className={`rounded-lg p-1.5 ${viewMode === 'list' ? 'bg-navy-900 text-white' : 'border border-slate-300 bg-white text-slate-600'}`}
+            title="List view"
+          >
+            <List className="h-3.5 w-3.5" />
+          </button>
+        </div>
+      </div>
+
+      {/* Filters */}
+      <div className="flex flex-wrap items-center gap-2.5">
+        <div className="relative min-w-[200px] flex-1">
           <Search className="pointer-events-none absolute left-3 top-2.5 h-4 w-4 text-slate-400" />
           <input
             type="text"
             value={search}
             onChange={(e) => setSearch(e.target.value)}
-            placeholder="Search templates by name or category..."
+            placeholder="Search templates by name or category…"
             className="w-full rounded-xl border border-slate-300 bg-white py-2 pl-9 pr-3 text-xs text-slate-800 focus:border-navy-700 focus:outline-none"
           />
         </div>
-        <select
-          value={statusFilter}
-          onChange={(e) => setStatusFilter(e.target.value as typeof statusFilter)}
-          className="rounded-xl border border-slate-300 bg-white px-3 py-2 text-xs font-medium text-slate-800"
-        >
-          <option value="all">All Statuses</option>
-          <option value="active">Published / Active</option>
-          <option value="draft">Drafts</option>
-          <option value="archived">Archived</option>
+        <select value={categoryFilter} onChange={(e) => setCategoryFilter(e.target.value)} className="rounded-xl border border-slate-300 bg-white px-3 py-2 text-xs text-slate-800">
+          <option value="all">All Categories</option>
+          {categories.map((c) => <option key={c} value={c}>{c.replace(/_/g, ' ')}</option>)}
+        </select>
+        <select value={orientationFilter} onChange={(e) => setOrientationFilter(e.target.value as typeof orientationFilter)} className="rounded-xl border border-slate-300 bg-white px-3 py-2 text-xs text-slate-800">
+          <option value="all">All Orientations</option>
+          <option value="landscape">Landscape</option>
+          <option value="portrait">Portrait</option>
+        </select>
+        <select value={sortBy} onChange={(e) => setSortBy(e.target.value as typeof sortBy)} className="rounded-xl border border-slate-300 bg-white px-3 py-2 text-xs text-slate-800">
+          <option value="recent">Recently Edited</option>
+          <option value="name">Alphabetical</option>
         </select>
       </div>
 
-      {/* Society Saved Templates */}
-      <section className="space-y-3">
-        <h3 className="text-sm font-bold text-navy-900">
-          Saved Society Templates ({filteredSaved.length})
-        </h3>
-        {loading ? (
-          <p className="text-xs text-slate-500">Loading templates…</p>
-        ) : filteredSaved.length === 0 ? (
-          <div className="rounded-xl border border-dashed border-slate-300 bg-beige-50/60 p-6 text-center text-xs text-slate-600">
-            No custom templates saved yet. Clone one of the 7 built-in designs below or click <strong>New Template</strong>.
-          </div>
-        ) : (
-          <div className="grid grid-cols-1 gap-4 md:grid-cols-2 xl:grid-cols-3">
-            {filteredSaved.map((tpl) => (
-              <div key={tpl.id} className="flex flex-col rounded-2xl border border-beige-200 bg-white p-4 shadow-sm">
-                <div className="flex items-center justify-center overflow-hidden rounded-lg border border-slate-200 bg-slate-100 p-2">
-                  <CertificateTemplateCanvas
-                    template={tpl}
-                    scale={tpl.orientation === 'portrait' ? 0.16 : 0.22}
-                  />
-                </div>
-                <div className="mt-3 flex items-start justify-between gap-2">
-                  <div>
-                    <h4 className="text-sm font-bold text-navy-900">{tpl.name}</h4>
-                    <p className="text-[11px] text-slate-500">
-                      {tpl.orientation.toUpperCase()} • {tpl.categoryKey} • v{tpl.currentVersion}
-                    </p>
-                  </div>
-                  <span
-                    className={`rounded-full px-2 py-0.5 text-[10px] font-bold uppercase ${
-                      tpl.status === 'active'
-                        ? 'bg-emerald-100 text-emerald-800'
-                        : tpl.status === 'archived'
-                          ? 'bg-slate-200 text-slate-700'
-                          : 'bg-amber-100 text-amber-800'
-                    }`}
-                  >
-                    {tpl.status}
-                  </span>
-                </div>
-                <p className="mt-1.5 line-clamp-2 text-xs text-slate-600">{tpl.description || 'Custom society template.'}</p>
-                <div className="mt-3 flex flex-wrap gap-1.5 pt-2 border-t border-slate-100">
-                  <button
-                    type="button"
-                    onClick={() => navigate(`/admin/certificates/designer/${tpl.id}`)}
-                    className="inline-flex items-center gap-1 rounded-lg bg-navy-900 px-2.5 py-1.5 text-[11px] font-semibold text-white hover:bg-navy-800"
-                  >
-                    <Edit3 className="h-3 w-3" /> Edit
-                  </button>
-                  <button
-                    type="button"
-                    onClick={() => setPreviewTemplate(tpl)}
-                    className="inline-flex items-center gap-1 rounded-lg border border-slate-300 px-2 py-1.5 text-[11px] font-medium text-slate-700 hover:bg-slate-50"
-                  >
-                    <Eye className="h-3 w-3" /> Preview
-                  </button>
-                  <button
-                    type="button"
-                    onClick={() => void handleDuplicate(tpl)}
-                    className="inline-flex items-center gap-1 rounded-lg border border-slate-300 px-2 py-1.5 text-[11px] font-medium text-slate-700 hover:bg-slate-50"
-                    title="Duplicate"
-                  >
-                    <Copy className="h-3 w-3" />
-                  </button>
-                  <button
-                    type="button"
-                    onClick={() => void handleOpenHistory(tpl)}
-                    className="inline-flex items-center gap-1 rounded-lg border border-slate-300 px-2 py-1.5 text-[11px] font-medium text-slate-700 hover:bg-slate-50"
-                    title="Version history"
-                  >
-                    <History className="h-3 w-3" />
-                  </button>
-                  <button
-                    type="button"
-                    onClick={() => void handleExportPackage(tpl)}
-                    className="inline-flex items-center gap-1 rounded-lg border border-slate-300 px-2 py-1.5 text-[11px] font-medium text-slate-700 hover:bg-slate-50"
-                    title="Export portable JSON package"
-                  >
-                    <Download className="h-3 w-3" />
-                  </button>
-                  <button
-                    type="button"
-                    onClick={() => void handleArchiveToggle(tpl)}
-                    className="inline-flex items-center gap-1 rounded-lg border border-slate-300 px-2 py-1.5 text-[11px] font-medium text-slate-700 hover:bg-slate-50"
-                    title={tpl.status === 'archived' ? 'Restore template' : 'Archive template'}
-                  >
-                    {tpl.status === 'archived' ? <RotateCcw className="h-3 w-3" /> : <Archive className="h-3 w-3" />}
-                  </button>
-                </div>
-              </div>
-            ))}
-          </div>
-        )}
-      </section>
-
-      {/* Built-in Protected System Templates */}
-      <section className="space-y-3">
-        <div className="flex items-center gap-2">
-          <Sparkles className="h-4 w-4 text-amber-600" />
-          <h3 className="text-sm font-bold text-navy-900">
-            Built-In System Templates ({filteredSystem.length}) — Protected Originals
-          </h3>
-        </div>
-        <div className="grid grid-cols-1 gap-4 md:grid-cols-2 xl:grid-cols-3">
-          {filteredSystem.map((tpl) => (
-            <div key={tpl.id} className="flex flex-col rounded-2xl border border-beige-200 bg-white p-4 shadow-sm">
-              <div className="flex items-center justify-center overflow-hidden rounded-lg border border-slate-200 bg-slate-100 p-2">
-                <CertificateTemplateCanvas
-                  template={tpl}
-                  scale={tpl.orientation === 'portrait' ? 0.16 : 0.22}
-                />
-              </div>
-              <div className="mt-3 flex items-start justify-between gap-2">
-                <div>
-                  <h4 className="text-sm font-bold text-navy-900">{tpl.name}</h4>
-                  <p className="text-[11px] text-slate-500">
-                    {tpl.orientation.toUpperCase()} • {tpl.categoryKey} • System Preset
-                  </p>
-                </div>
-                <span className="rounded-full bg-navy-100 px-2 py-0.5 text-[10px] font-bold text-navy-800">
-                  SYSTEM
-                </span>
-              </div>
-              <p className="mt-1.5 text-xs text-slate-600">{tpl.description}</p>
-              <div className="mt-3 flex flex-wrap gap-2 border-t border-slate-100 pt-2">
-                <button
-                  type="button"
-                  onClick={() => void handleDuplicate(tpl, true)}
-                  className="inline-flex items-center gap-1 rounded-lg bg-navy-900 px-3 py-1.5 text-[11px] font-semibold text-white hover:bg-navy-800"
-                >
-                  <Copy className="h-3 w-3" /> Use Editable Copy
-                </button>
-                <button
-                  type="button"
-                  onClick={() => setPreviewTemplate(tpl)}
-                  className="inline-flex items-center gap-1 rounded-lg border border-slate-300 px-2.5 py-1.5 text-[11px] font-medium text-slate-700 hover:bg-slate-50"
-                >
-                  <Eye className="h-3 w-3" /> Preview
-                </button>
-                <button
-                  type="button"
-                  onClick={() => void downloadSampleCertificatePdf({ template: tpl, sampleMode: 'short' })}
-                  className="inline-flex items-center gap-1 rounded-lg border border-slate-300 px-2.5 py-1.5 text-[11px] font-medium text-slate-700 hover:bg-slate-50"
-                >
-                  <Download className="h-3 w-3" /> Sample PDF
-                </button>
-              </div>
+      {/* Society Templates Section */}
+      {section !== 'builtin' && (
+        <section className="space-y-3">
+          {loading ? (
+            <p className="text-xs text-slate-500">Loading templates…</p>
+          ) : filteredSaved.length === 0 ? (
+            <div className="rounded-xl border border-dashed border-slate-300 bg-beige-50/60 p-6 text-center text-xs text-slate-600">
+              No templates in this view yet. Pick a built-in template below or click <strong>Start from Scratch</strong>.
             </div>
-          ))}
-        </div>
-      </section>
+          ) : (
+            <div className={viewMode === 'grid' ? 'grid grid-cols-1 gap-4 md:grid-cols-2 xl:grid-cols-3' : 'space-y-3'}>
+              {filteredSaved.map((tpl) => renderCard(tpl, false))}
+            </div>
+          )}
+        </section>
+      )}
+
+      {/* Built-in System Templates (shown on builtin tab and below society tab for quick browsing) */}
+      {(section === 'builtin' || section === 'society') && (
+        <section ref={presetSectionRef} className="space-y-3 pt-2">
+          <div className="flex items-center gap-2">
+            <Sparkles className="h-4 w-4 text-amber-600" />
+            <h3 className="text-sm font-bold text-navy-900">
+              Built-in Templates ({filteredSystem.length}) — Protected Originals
+            </h3>
+          </div>
+          <div className={viewMode === 'grid' ? 'grid grid-cols-1 gap-4 md:grid-cols-2 xl:grid-cols-3' : 'space-y-3'}>
+            {filteredSystem.map((tpl) => renderCard(tpl, true))}
+          </div>
+        </section>
+      )}
 
       {/* Preview Modal */}
       {previewTemplate && (
@@ -441,28 +524,24 @@ export const CertificateStudioTab: React.FC = () => {
             <div className="mb-4 flex flex-wrap items-center justify-between gap-2">
               <div>
                 <h3 className="font-serif text-lg font-bold text-navy-900">{previewTemplate.name} — Sample Preview</h3>
-                <p className="text-xs text-slate-500">Synthetic data preview. Not an official certificate.</p>
+                <p className="text-xs text-slate-500">Preview using synthetic sample data. Never issues an official certificate.</p>
               </div>
-              <div className="flex items-center gap-2">
-                <button
-                  type="button"
-                  onClick={() => setPreviewLong((v) => !v)}
-                  className="rounded-lg border border-slate-300 px-2.5 py-1.5 text-xs font-medium text-slate-700"
+              <div className="flex flex-wrap items-center gap-2">
+                <select
+                  value={previewScenario}
+                  onChange={(e) => setPreviewScenario(e.target.value as PreviewScenarioId)}
+                  className="rounded-lg border border-slate-300 bg-white px-2.5 py-1.5 text-xs font-medium text-slate-800"
                 >
-                  {previewLong ? 'Switch to Short Name' : 'Test Long Name'}
-                </button>
+                  {PREVIEW_SCENARIOS.map((s) => <option key={s.id} value={s.id}>{s.label}</option>)}
+                </select>
                 <button
                   type="button"
-                  onClick={() => void downloadSampleCertificatePdf({ template: previewTemplate, sampleMode: previewLong ? 'long' : 'short' })}
+                  onClick={() => void downloadSampleCertificatePdf({ template: previewTemplate, sampleMode: previewScenario === 'short' ? 'short' : 'long' })}
                   className="rounded-lg bg-navy-900 px-3 py-1.5 text-xs font-semibold text-white"
                 >
                   Download Sample PDF
                 </button>
-                <button
-                  type="button"
-                  onClick={() => setPreviewTemplate(null)}
-                  className="rounded-lg border border-slate-300 px-2.5 py-1.5 text-xs font-bold text-slate-700"
-                >
+                <button type="button" onClick={() => setPreviewTemplate(null)} className="rounded-lg border border-slate-300 px-2.5 py-1.5 text-xs font-bold text-slate-700">
                   Close
                 </button>
               </div>
@@ -471,8 +550,9 @@ export const CertificateStudioTab: React.FC = () => {
               <CertificateTemplateCanvas
                 template={previewTemplate}
                 scale={previewTemplate.orientation === 'portrait' ? 0.55 : 0.68}
-                sampleMode={previewLong ? 'long' : 'short'}
+                sampleMode={previewScenario === 'short' ? 'short' : 'long'}
                 showSampleWatermark
+                printPreview
               />
             </div>
           </div>
@@ -484,14 +564,8 @@ export const CertificateStudioTab: React.FC = () => {
         <div className="fixed inset-0 z-50 flex items-center justify-center bg-navy-950/60 p-4">
           <div className="w-full max-w-xl rounded-2xl bg-white p-5 shadow-2xl">
             <div className="mb-3 flex items-center justify-between">
-              <h3 className="font-serif text-lg font-bold text-navy-900">
-                Version History — {historyTemplate.name}
-              </h3>
-              <button
-                type="button"
-                onClick={() => setHistoryTemplate(null)}
-                className="rounded-lg border border-slate-300 px-2.5 py-1 text-xs font-bold text-slate-700"
-              >
+              <h3 className="font-serif text-lg font-bold text-navy-900">Version History — {historyTemplate.name}</h3>
+              <button type="button" onClick={() => setHistoryTemplate(null)} className="rounded-lg border border-slate-300 px-2.5 py-1 text-xs font-bold text-slate-700">
                 Close
               </button>
             </div>
@@ -502,12 +576,8 @@ export const CertificateStudioTab: React.FC = () => {
                 {versions.map((ver) => (
                   <li key={ver.id} className="flex items-center justify-between rounded-xl border border-slate-200 p-3 text-xs">
                     <div>
-                      <p className="font-bold text-navy-900">
-                        v{ver.versionNumber} — {ver.changeSummary || 'Published version'}
-                      </p>
-                      <p className="text-[11px] text-slate-500">
-                        By {ver.publishedByName} • {ver.publishedAt.slice(0, 16).replace('T', ' ')}
-                      </p>
+                      <p className="font-bold text-navy-900">v{ver.versionNumber} — {ver.changeSummary || 'Published version'}</p>
+                      <p className="text-[11px] text-slate-500">By {ver.publishedByName} • {ver.publishedAt.slice(0, 16).replace('T', ' ')}</p>
                     </div>
                     <button
                       type="button"
