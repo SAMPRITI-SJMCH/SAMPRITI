@@ -828,3 +828,276 @@ export async function compressImageFileToDataUrl(
   const output = canvas.toDataURL('image/jpeg', quality);
   return { dataUrl: output, width: w, height: h, byteSize: output.length };
 }
+
+// ============================================================================
+// PHASE 5D.3C-B.3 — ASPECT RATIO, MARQUEE, INLINE TOKENS, DIFF & BRANDING KIT
+// ============================================================================
+
+export function applyAspectRatioResize(params: {
+  origWidthMm: number;
+  origHeightMm: number;
+  nextWidthMm: number;
+  nextHeightMm: number;
+  aspectRatioLocked?: boolean;
+  driver?: 'width' | 'height' | 'corner';
+}): { widthMm: number; heightMm: number } {
+  const safeOrigW = Math.max(1, params.origWidthMm);
+  const safeOrigH = Math.max(1, params.origHeightMm);
+  const minW = 8;
+  const minH = 4;
+
+  if (!params.aspectRatioLocked) {
+    return {
+      widthMm: Math.max(minW, Number(params.nextWidthMm.toFixed(1))),
+      heightMm: Math.max(minH, Number(params.nextHeightMm.toFixed(1))),
+    };
+  }
+
+  const ratio = safeOrigW / safeOrigH;
+  if (params.driver === 'height') {
+    const h = Math.max(minH, params.nextHeightMm);
+    return {
+      widthMm: Math.max(minW, Number((h * ratio).toFixed(1))),
+      heightMm: Number(h.toFixed(1)),
+    };
+  }
+
+  const w = Math.max(minW, params.nextWidthMm);
+  return {
+    widthMm: Number(w.toFixed(1)),
+    heightMm: Math.max(minH, Number((w / ratio).toFixed(1))),
+  };
+}
+
+export interface MarqueeRectMm {
+  x1: number;
+  y1: number;
+  x2: number;
+  y2: number;
+}
+
+export function selectElementsInMarquee(
+  elements: CertificateTemplateElement[],
+  rect: MarqueeRectMm,
+): string[] {
+  const left = Math.min(rect.x1, rect.x2);
+  const right = Math.max(rect.x1, rect.x2);
+  const top = Math.min(rect.y1, rect.y2);
+  const bottom = Math.max(rect.y1, rect.y2);
+  if (Math.abs(right - left) < 1 && Math.abs(bottom - top) < 1) return [];
+
+  const directIds = new Set<string>();
+  const groupIds = new Set<string>();
+
+  for (const el of elements) {
+    if (el.locked || el.hidden) continue;
+    const h = el.heightMm ?? 12;
+    const overlaps =
+      el.xMm < right &&
+      el.xMm + el.widthMm > left &&
+      el.yMm < bottom &&
+      el.yMm + h > top;
+    if (overlaps) {
+      directIds.add(el.id);
+      if (el.groupId) groupIds.add(el.groupId);
+    }
+  }
+
+  // Expand selection to include all unlocked, visible siblings of any selected group.
+  if (groupIds.size > 0) {
+    for (const el of elements) {
+      if (!el.locked && !el.hidden && el.groupId && groupIds.has(el.groupId)) {
+        directIds.add(el.id);
+      }
+    }
+  }
+
+  return Array.from(directIds);
+}
+
+export type InlineTokenSegment =
+  | { kind: 'text'; value: string }
+  | { kind: 'field'; key: string };
+
+export function tokenizeTextForInlineEditor(raw: string): InlineTokenSegment[] {
+  const segments: InlineTokenSegment[] = [];
+  const regex = /\{\{\s*([a-zA-Z0-9_]+)\s*\}\}/g;
+  let lastIndex = 0;
+  let match: RegExpExecArray | null;
+  while ((match = regex.exec(raw)) !== null) {
+    if (match.index > lastIndex) {
+      segments.push({ kind: 'text', value: raw.slice(lastIndex, match.index) });
+    }
+    const key = match[1];
+    if (ALLOWED_CREDENTIAL_PLACEHOLDERS.has(key)) {
+      segments.push({ kind: 'field', key });
+    } else {
+      segments.push({ kind: 'text', value: match[0] });
+    }
+    lastIndex = regex.lastIndex;
+  }
+  if (lastIndex < raw.length) {
+    segments.push({ kind: 'text', value: raw.slice(lastIndex) });
+  }
+  return segments;
+}
+
+export function serializeInlineTokens(segments: InlineTokenSegment[]): string {
+  return segments
+    .map((s) => (s.kind === 'field' ? `{{${s.key}}}` : s.value))
+    .join('');
+}
+
+export interface TemplateVersionDiffItem {
+  category:
+    | 'added'
+    | 'removed'
+    | 'text'
+    | 'position'
+    | 'typography'
+    | 'branding'
+    | 'signatory'
+    | 'background';
+  label: string;
+  detail: string;
+}
+
+export function diffTemplateVersions(
+  older: {
+    layout: CertificateTemplateLayout;
+    elements: CertificateTemplateElement[];
+    signatorySlots: Array<{ slotId: string; label: string; officerName?: string; defaultDesignation: string }>;
+    footerDisclaimer: string;
+  },
+  newer: {
+    layout: CertificateTemplateLayout;
+    elements: CertificateTemplateElement[];
+    signatorySlots: Array<{ slotId: string; label: string; officerName?: string; defaultDesignation: string }>;
+    footerDisclaimer: string;
+  },
+): TemplateVersionDiffItem[] {
+  const diffs: TemplateVersionDiffItem[] = [];
+
+  // Branding & layout colors / fonts / disclaimer
+  if (
+    older.layout.primaryColorHex !== newer.layout.primaryColorHex ||
+    older.layout.accentColorHex !== newer.layout.accentColorHex ||
+    older.layout.backgroundColorHex !== newer.layout.backgroundColorHex ||
+    older.layout.fontFamily !== newer.layout.fontFamily ||
+    older.footerDisclaimer !== newer.footerDisclaimer
+  ) {
+    diffs.push({
+      category: 'branding',
+      label: 'Branding & Theme',
+      detail: 'Colors, default font family, or footer wording changed.',
+    });
+  }
+
+  // Background image change
+  if (
+    (older.layout.backgroundImageDataUrl || '') !== (newer.layout.backgroundImageDataUrl || '') ||
+    (older.layout.backgroundImageFit || 'cover') !== (newer.layout.backgroundImageFit || 'cover')
+  ) {
+    diffs.push({
+      category: 'background',
+      label: 'Background Image',
+      detail: newer.layout.backgroundImageDataUrl
+        ? `Updated (${newer.layout.backgroundImageName || 'imported image'}, fit: ${newer.layout.backgroundImageFit || 'cover'}).`
+        : 'Background image removed.',
+    });
+  }
+
+  // Signatories
+  if (JSON.stringify(older.signatorySlots) !== JSON.stringify(newer.signatorySlots)) {
+    diffs.push({
+      category: 'signatory',
+      label: 'Signatory Slots',
+      detail: `Changed from ${older.signatorySlots.length} slot(s) to ${newer.signatorySlots.length} slot(s) or updated officer designations.`,
+    });
+  }
+
+  // Elements diff
+  const oldMap = new Map(older.elements.map((e) => [e.id, e]));
+  const newMap = new Map(newer.elements.map((e) => [e.id, e]));
+
+  for (const [id, el] of newMap) {
+    if (!oldMap.has(id)) {
+      diffs.push({ category: 'added', label: el.label || el.type, detail: `Added ${el.type} element.` });
+    }
+  }
+  for (const [id, oldEl] of oldMap) {
+    const newEl = newMap.get(id);
+    if (!newEl) {
+      diffs.push({ category: 'removed', label: oldEl.label || oldEl.type, detail: `Removed ${oldEl.type} element.` });
+      continue;
+    }
+    const name = newEl.label || oldEl.label || newEl.type;
+    if ((oldEl.text || '') !== (newEl.text || '')) {
+      diffs.push({ category: 'text', label: name, detail: `"${(oldEl.text || '').slice(0, 32)}" → "${(newEl.text || '').slice(0, 32)}"` });
+    }
+    if (
+      oldEl.xMm !== newEl.xMm ||
+      oldEl.yMm !== newEl.yMm ||
+      oldEl.widthMm !== newEl.widthMm ||
+      oldEl.heightMm !== newEl.heightMm ||
+      (oldEl.rotationDeg || 0) !== (newEl.rotationDeg || 0)
+    ) {
+      diffs.push({
+        category: 'position',
+        label: name,
+        detail: `(${oldEl.xMm},${oldEl.yMm} ${oldEl.widthMm}×${oldEl.heightMm ?? 12}mm) → (${newEl.xMm},${newEl.yMm} ${newEl.widthMm}×${newEl.heightMm ?? 12}mm)`,
+      });
+    }
+    if (
+      oldEl.fontSize !== newEl.fontSize ||
+      oldEl.fontFamily !== newEl.fontFamily ||
+      oldEl.fontWeight !== newEl.fontWeight ||
+      oldEl.fontStyle !== newEl.fontStyle ||
+      oldEl.colorHex !== newEl.colorHex
+    ) {
+      diffs.push({ category: 'typography', label: name, detail: 'Font size, family, style, or color updated.' });
+    }
+  }
+
+  return diffs;
+}
+
+export function applyBrandingKitToTemplate(
+  template: CertificateTemplateRecord,
+  kit: import('@/types/domain').CertificateBrandingKit,
+): CertificateTemplateRecord {
+  const updatedElements = template.elements.map((el) => {
+    if (el.locked && el.type !== 'border_frame') return el;
+    if (el.type === 'border_frame') {
+      return { ...el, borderColorHex: kit.primaryColorHex, colorHex: kit.accentColorHex };
+    }
+    if (el.type === 'divider') {
+      return { ...el, colorHex: kit.accentColorHex };
+    }
+    if (el.type === 'heading' && kit.defaultHeadingFont) {
+      const isRecipient = Boolean(el.text && /\{\{\s*recipientName\s*\}\}/.test(el.text));
+      return {
+        ...el,
+        fontFamily: isRecipient && kit.defaultRecipientFont ? kit.defaultRecipientFont : kit.defaultHeadingFont,
+        colorHex: isRecipient ? kit.accentColorHex : kit.primaryColorHex,
+      };
+    }
+    if (el.type === 'text' && kit.defaultBodyFont) {
+      return { ...el, fontFamily: kit.defaultBodyFont };
+    }
+    return el;
+  });
+
+  return {
+    ...template,
+    footerDisclaimer: kit.defaultFooterWording || template.footerDisclaimer,
+    layout: {
+      ...template.layout,
+      primaryColorHex: kit.primaryColorHex,
+      accentColorHex: kit.accentColorHex,
+      backgroundColorHex: kit.backgroundColorHex,
+      fontFamily: kit.defaultFontFamily,
+    },
+    elements: updatedElements,
+  };
+}

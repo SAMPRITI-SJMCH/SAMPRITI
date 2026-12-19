@@ -3327,6 +3327,10 @@ export interface CertificateBrandingKit {
   accentColorHex: string;
   backgroundColorHex: string;
   defaultFontFamily: 'helvetica' | 'times' | 'courier';
+  defaultHeadingFont?: 'helvetica' | 'times' | 'courier';
+  defaultBodyFont?: 'helvetica' | 'times' | 'courier';
+  defaultRecipientFont?: 'helvetica' | 'times' | 'courier';
+  defaultSignatoryCount?: 1 | 2 | 3 | 4;
   societyLogoDataUrl?: string;
   institutionLogoDataUrl?: string;
   defaultFooterWording: string;
@@ -3376,6 +3380,8 @@ export interface CertificateTemplateElement {
   borderRadiusMm?: number;
   /** Optional embedded optimized PNG/JPEG/WebP data URI (never private handwritten signatures). */
   imageDataUrl?: string;
+  imageNaturalWidth?: number;
+  imageNaturalHeight?: number;
   imageFit?: 'contain' | 'cover' | 'fill';
   aspectRatioLocked?: boolean;
   signatorySlotId?: string;

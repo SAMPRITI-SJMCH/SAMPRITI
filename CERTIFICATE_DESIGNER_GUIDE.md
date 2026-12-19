@@ -30,3 +30,13 @@ The designer displays pixel dimensions, estimated **effective print DPI**, opaci
 - Open **Signatories** to auto-space **1, 2, 3, or 4** balanced signatory blocks with officer name, institutional designation, and optional department.
 - Click the status button in the top toolbar (**Ready to Publish** / **Blocking Errors** / **Advisory Warnings**) to jump straight to any flagged element before publishing.
 - Test PDFs always carry **`SAMPLE — NOT VALID FOR OFFICIAL USE`**.
+
+## 6. Institutional Branding Kit & Logo Locking
+- Open **Admin Studio → Certificate Designer → Branding Kit** to configure shared logos, society name, institution subtitle, colors, default heading font, signatory count, and default footer wording.
+- Updating the Branding Kit **never** alters immutable published templates or previously issued certificates.
+- Inside the designer, logos lock aspect ratio by default to prevent distortion during resizing; use **Restore Original Proportions** or **Replace Image (Keep Position)** in the right properties panel.
+
+## 7. Inline Dynamic Fields, Marquee Selection & Version Comparison
+- Select any text element to edit with clickable visual **`[Field Label]`** pills and the **Insert Field** button (toggle the `</>` icon for raw advanced syntax).
+- Drag on empty canvas space to draw a **marquee selection rectangle** (`Shift`-drag adds to selection, `Escape` cancels).
+- Open **Version History** in the library to compare any two published versions side-by-side with a structured diff summary (added/removed elements, text, positions, typography, branding, signatories, and background).

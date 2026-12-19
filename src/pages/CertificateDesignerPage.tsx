@@ -42,7 +42,9 @@ import {
   ZoomOut,
 } from 'lucide-react';
 import { useAuth } from '@/contexts/AuthContext';
+import { useConfiguration } from '@/contexts/ConfigurationContext';
 import { SYSTEM_CERTIFICATE_TEMPLATES } from '@/config/certificateTemplates';
+import { DEFAULT_CREDENTIALS_CONFIG } from '@/config/defaultPortalConfig';
 import {
   duplicateCertificateTemplate,
   getCertificateTemplate,
@@ -52,6 +54,8 @@ import {
 } from '@/services/db/credentials.repo';
 import {
   alignElements,
+  applyAspectRatioResize,
+  applyBrandingKitToTemplate,
   CERTIFICATE_WORDING_PRESETS,
   cloneElementsWithFreshIds,
   compressImageFileToDataUrl,
@@ -67,16 +71,19 @@ import {
   PREVIEW_SCENARIOS,
   pxToMm,
   reorderElementZ,
+  selectElementsInMarquee,
   snapValueMm,
   stripDecorativeBackgroundElements,
   uidScopedRecoveryKey,
   ungroupElements,
   validateTemplateForPublish,
   type AlignmentMode,
+  type MarqueeRectMm,
   type PreviewScenarioId,
 } from '@/utils/certificateDesignerEngine';
 import { downloadSampleCertificatePdf } from '@/utils/certificatePdfRenderer';
 import { CertificateTemplateCanvas } from '@/components/admin/certificates/CertificateTemplateCanvas';
+import { InlineDynamicFieldEditor } from '@/components/admin/certificates/InlineDynamicFieldEditor';
 import type {
   CertificateTemplateElement,
   CertificateTemplateRecord,
@@ -120,8 +127,10 @@ export const CertificateDesignerPage: React.FC = () => {
   const [searchParams] = useSearchParams();
   const navigate = useNavigate();
   const { identity } = useAuth();
+  const { publishedConfig } = useConfiguration();
   const actorUid = identity?.uid || 'anon';
   const actorName = identity?.displayName || 'Authorized Admin';
+  const brandingKit = publishedConfig?.credentialsConfig?.brandingKit || DEFAULT_CREDENTIALS_CONFIG.brandingKit!;
 
   const [template, setTemplate] = useState<CertificateTemplateRecord>(() => createBlankTemplate(actorUid, actorName));
   const [loading, setLoading] = useState(Boolean(templateId));
@@ -131,8 +140,8 @@ export const CertificateDesignerPage: React.FC = () => {
   const [clipboard, setClipboard] = useState<CertificateTemplateElement[]>([]);
   const [leftTab, setLeftTab] = useState<ToolTab>(searchParams.get('start') === 'import' ? 'background' : 'fields');
   const [fieldSearch, setFieldSearch] = useState('');
-  const [showLeftPanel, setShowLeftPanel] = useState(true);
-  const [showRightPanel, setShowRightPanel] = useState(true);
+  const [showLeftPanel, setShowLeftPanel] = useState(() => (typeof window !== 'undefined' ? window.innerWidth >= 1024 : true));
+  const [showRightPanel, setShowRightPanel] = useState(() => (typeof window !== 'undefined' ? window.innerWidth >= 1024 : true));
   const [fullscreen, setFullscreen] = useState(false);
   const [zoom, setZoom] = useState(0.68);
   // Dense grid disabled by default per B.2 acceptance feedback
@@ -162,8 +171,17 @@ export const CertificateDesignerPage: React.FC = () => {
 
   const bgInputRef = useRef<HTMLInputElement>(null);
   const imgInputRef = useRef<HTMLInputElement>(null);
+  const replaceImgInputRef = useRef<HTMLInputElement>(null);
   const autosaveTimerRef = useRef<number | null>(null);
   const justDraggedRef = useRef(false);
+  const [marqueeRect, setMarqueeRect] = useState<MarqueeRectMm | null>(null);
+  const marqueeRef = useRef<{
+    startClientX: number;
+    startClientY: number;
+    startMmX: number;
+    startMmY: number;
+    additive: boolean;
+  } | null>(null);
   const dragStateRef = useRef<{
     mode: 'drag' | 'resize' | 'rotate';
     elementId: string;
@@ -418,6 +436,8 @@ export const CertificateDesignerPage: React.FC = () => {
         setSelectedIds(template.elements.filter((el) => !el.locked && !el.hidden).map((el) => el.id));
       } else if (e.key === 'Escape') {
         setSelectedIds([]);
+        setMarqueeRect(null);
+        marqueeRef.current = null;
       } else if ((e.key === 'Delete' || e.key === 'Backspace') && selectedIds.length > 0) {
         commitChange((prev) => ({
           ...prev,
@@ -476,12 +496,19 @@ export const CertificateDesignerPage: React.FC = () => {
           ),
         }));
       } else {
-        const nextW = Math.max(8, Number((ds.origWMm + dxMm).toFixed(1)));
-        const nextH = Math.max(4, Number((ds.origHMm + dyMm).toFixed(1)));
+        const targetEl = template.elements.find((e) => e.id === ds.elementId);
+        const dims = applyAspectRatioResize({
+          origWidthMm: ds.origWMm,
+          origHeightMm: ds.origHMm,
+          nextWidthMm: ds.origWMm + dxMm,
+          nextHeightMm: ds.origHMm + dyMm,
+          aspectRatioLocked: Boolean(targetEl?.aspectRatioLocked),
+          driver: 'corner',
+        });
         setTemplate((prev) => ({
           ...prev,
           elements: prev.elements.map((el) =>
-            el.id === ds.elementId ? { ...el, widthMm: nextW, heightMm: nextH } : el,
+            el.id === ds.elementId ? { ...el, widthMm: dims.widthMm, heightMm: dims.heightMm } : el,
           ),
         }));
       }
@@ -494,14 +521,44 @@ export const CertificateDesignerPage: React.FC = () => {
         window.setTimeout(() => { justDraggedRef.current = false; }, 120);
         setGuides({});
       }
+      if (marqueeRef.current) {
+        setMarqueeRect((rect) => {
+          if (rect) {
+            const hits = selectElementsInMarquee(template.elements, rect);
+            if (hits.length > 0) {
+              setSelectedIds((prev) =>
+                marqueeRef.current?.additive
+                  ? Array.from(new Set([...prev, ...hits]))
+                  : hits,
+              );
+              justDraggedRef.current = true;
+              window.setTimeout(() => { justDraggedRef.current = false; }, 120);
+            }
+          }
+          return null;
+        });
+        marqueeRef.current = null;
+      }
+    };
+    const onMarqueeMove = (e: PointerEvent) => {
+      const m = marqueeRef.current;
+      if (!m) return;
+      setMarqueeRect({
+        x1: m.startMmX,
+        y1: m.startMmY,
+        x2: m.startMmX + pxToMm(e.clientX - m.startClientX, zoom),
+        y2: m.startMmY + pxToMm(e.clientY - m.startClientY, zoom),
+      });
     };
     window.addEventListener('pointermove', onPointerMove);
+    window.addEventListener('pointermove', onMarqueeMove);
     window.addEventListener('pointerup', onPointerUp);
     return () => {
       window.removeEventListener('pointermove', onPointerMove);
+      window.removeEventListener('pointermove', onMarqueeMove);
       window.removeEventListener('pointerup', onPointerUp);
     };
-  }, [zoom, snapEnabled, template.layout, pageDims]);
+  }, [zoom, snapEnabled, template.layout, template.elements, pageDims]);
 
   const startPointerOp = (mode: 'drag' | 'resize' | 'rotate', e: React.PointerEvent, el: CertificateTemplateElement) => {
     setHistoryPast((p) => [...p.slice(-29), template]);
@@ -673,9 +730,11 @@ export const CertificateDesignerPage: React.FC = () => {
         label: file.name.slice(0, 28),
         xMm: 24,
         yMm: 18,
-        widthMm: 24,
-        heightMm: 24,
+        widthMm: 26,
+        heightMm: Number(((26 * compressed.height) / Math.max(1, compressed.width)).toFixed(1)),
         imageDataUrl: compressed.dataUrl,
+        imageNaturalWidth: compressed.width,
+        imageNaturalHeight: compressed.height,
         imageFit: 'contain',
         aspectRatioLocked: true,
       });
@@ -811,7 +870,34 @@ export const CertificateDesignerPage: React.FC = () => {
           <div className="flex flex-wrap gap-2">
             <button type="button" onClick={() => { setTemplate(conflictServerTpl); setConflictServerTpl(null); setDirty(false); }} className="rounded bg-rose-700 px-2 py-1 font-bold text-white">Load Server Version</button>
             <button type="button" onClick={() => void handleSaveAsSeparateCopy()} className="rounded bg-navy-900 px-2 py-1 font-bold text-white">Save Mine as Copy</button>
-            <button type="button" onClick={() => { setTemplate((p) => ({ ...p, revisionToken: conflictServerTpl.revisionToken })); setConflictServerTpl(null); }} className="rounded border border-rose-400 px-2 py-1 font-semibold">Keep Mine & Retry</button>
+            <button
+              type="button"
+              onClick={async () => {
+                if (!window.confirm('Re-check the latest server revision and overwrite it with your local changes?')) return;
+                try {
+                  const latest = await getCertificateTemplate(template.id);
+                  const expected = latest?.revisionToken ?? conflictServerTpl.revisionToken;
+                  const res = await saveCertificateTemplateDraftWithConflictCheck({
+                    template: { ...template, updatedByUid: actorUid, lastEditedByName: actorName },
+                    expectedRevisionToken: expected,
+                  });
+                  if (res.conflict && res.serverTemplate) {
+                    setConflictServerTpl(res.serverTemplate);
+                    setToast({ kind: 'warn', text: `Another edit arrived (rev ${res.serverTemplate.revisionToken}). Review again before overwriting.` });
+                    return;
+                  }
+                  setTemplate(res.saved);
+                  setConflictServerTpl(null);
+                  setDirty(false);
+                  setToast({ kind: 'ok', text: `Saved local changes as rev ${res.saved.revisionToken}.` });
+                } catch (err) {
+                  setToast({ kind: 'err', text: err instanceof Error ? err.message : 'Retry save failed.' });
+                }
+              }}
+              className="rounded border border-rose-400 px-2 py-1 font-semibold"
+            >
+              Keep Mine & Retry
+            </button>
           </div>
         </div>
       )}
@@ -1031,7 +1117,17 @@ export const CertificateDesignerPage: React.FC = () => {
 
               {leftTab === 'branding' && (
                 <div className="space-y-2.5 text-[11px]">
-                  <p className="text-slate-600">Apply institutional colors & footer settings to this draft.</p>
+                  <p className="text-slate-600">Apply institutional colors, typography, and footer wording from the Branding Kit explicitly (never alters published versions).</p>
+                  <button
+                    type="button"
+                    onClick={() => {
+                      commitChange((p) => applyBrandingKitToTemplate(p, brandingKit));
+                      setToast({ kind: 'ok', text: 'Applied Institutional Branding Kit to this draft.' });
+                    }}
+                    className="w-full rounded-xl bg-navy-900 py-2 text-xs font-semibold text-white hover:bg-navy-800"
+                  >
+                    Apply Institutional Branding
+                  </button>
                   <label className="block font-semibold">Primary Color <input type="color" value={template.layout.primaryColorHex} onChange={(e) => commitChange((p) => ({ ...p, layout: { ...p.layout, primaryColorHex: e.target.value } }))} className="mt-1 h-7 w-full rounded border" /></label>
                   <label className="block font-semibold">Accent Color <input type="color" value={template.layout.accentColorHex} onChange={(e) => commitChange((p) => ({ ...p, layout: { ...p.layout, accentColorHex: e.target.value } }))} className="mt-1 h-7 w-full rounded border" /></label>
                   <label className="flex items-center gap-2 font-medium">
@@ -1111,12 +1207,26 @@ export const CertificateDesignerPage: React.FC = () => {
               showSafeMargins={showSafeMargins}
               interactive
               guides={guides}
+              marqueeRect={marqueeRect}
               onSelectElement={(id, shift) =>
                 setSelectedIds((prev) => (shift ? (prev.includes(id) ? prev.filter((x) => x !== id) : [...prev, id]) : [id]))
               }
               onStartDrag={(e, el) => startPointerOp('drag', e, el)}
               onStartResize={(e, el) => startPointerOp('resize', e, el)}
               onStartRotate={(e, el) => startPointerOp('rotate', e, el)}
+              onCanvasPointerDown={(e) => {
+                const rect = (e.currentTarget as HTMLElement).getBoundingClientRect();
+                const startMmX = pxToMm(e.clientX - rect.left, zoom);
+                const startMmY = pxToMm(e.clientY - rect.top, zoom);
+                marqueeRef.current = {
+                  startClientX: e.clientX,
+                  startClientY: e.clientY,
+                  startMmX,
+                  startMmY,
+                  additive: e.shiftKey,
+                };
+                setMarqueeRect({ x1: startMmX, y1: startMmY, x2: startMmX, y2: startMmY });
+              }}
               onCanvasBackgroundClick={() => {
                 if (justDraggedRef.current) return;
                 setSelectedIds([]);
@@ -1174,18 +1284,69 @@ export const CertificateDesignerPage: React.FC = () => {
                 <div className="grid grid-cols-2 gap-2">
                   <label className="text-[10px] font-semibold text-slate-600">X (mm)<input type="number" step="0.5" value={selectedElement.xMm} onChange={(e) => updateSelected({ xMm: Number(e.target.value) })} className="mt-0.5 w-full rounded border border-slate-300 px-1.5 py-1 text-xs" /></label>
                   <label className="text-[10px] font-semibold text-slate-600">Y (mm)<input type="number" step="0.5" value={selectedElement.yMm} onChange={(e) => updateSelected({ yMm: Number(e.target.value) })} className="mt-0.5 w-full rounded border border-slate-300 px-1.5 py-1 text-xs" /></label>
-                  <label className="text-[10px] font-semibold text-slate-600">Width (mm)<input type="number" step="0.5" value={selectedElement.widthMm} onChange={(e) => updateSelected({ widthMm: Math.max(4, Number(e.target.value)) })} className="mt-0.5 w-full rounded border border-slate-300 px-1.5 py-1 text-xs" /></label>
-                  <label className="text-[10px] font-semibold text-slate-600">Height (mm)<input type="number" step="0.5" value={selectedElement.heightMm ?? 12} onChange={(e) => updateSelected({ heightMm: Math.max(1, Number(e.target.value)) })} className="mt-0.5 w-full rounded border border-slate-300 px-1.5 py-1 text-xs" /></label>
+                  <label className="text-[10px] font-semibold text-slate-600">Width (mm)<input type="number" step="0.5" value={selectedElement.widthMm} onChange={(e) => {
+                    const nextW = Number(e.target.value);
+                    const dims = applyAspectRatioResize({ origWidthMm: selectedElement.widthMm, origHeightMm: selectedElement.heightMm ?? 12, nextWidthMm: nextW, nextHeightMm: selectedElement.heightMm ?? 12, aspectRatioLocked: selectedElement.aspectRatioLocked, driver: 'width' });
+                    updateSelected(dims);
+                  }} className="mt-0.5 w-full rounded border border-slate-300 px-1.5 py-1 text-xs" /></label>
+                  <label className="text-[10px] font-semibold text-slate-600">Height (mm)<input type="number" step="0.5" value={selectedElement.heightMm ?? 12} onChange={(e) => {
+                    const nextH = Number(e.target.value);
+                    const dims = applyAspectRatioResize({ origWidthMm: selectedElement.widthMm, origHeightMm: selectedElement.heightMm ?? 12, nextWidthMm: selectedElement.widthMm, nextHeightMm: nextH, aspectRatioLocked: selectedElement.aspectRatioLocked, driver: 'height' });
+                    updateSelected(dims);
+                  }} className="mt-0.5 w-full rounded border border-slate-300 px-1.5 py-1 text-xs" /></label>
                   <label className="text-[10px] font-semibold text-slate-600">Rotate (°)<input type="number" value={selectedElement.rotationDeg ?? 0} onChange={(e) => updateSelected({ rotationDeg: Number(e.target.value) })} className="mt-0.5 w-full rounded border border-slate-300 px-1.5 py-1 text-xs" /></label>
                   <label className="text-[10px] font-semibold text-slate-600">Opacity<input type="number" min="0.1" max="1" step="0.1" value={selectedElement.opacity ?? 1} onChange={(e) => updateSelected({ opacity: Math.min(1, Math.max(0.1, Number(e.target.value))) })} className="mt-0.5 w-full rounded border border-slate-300 px-1.5 py-1 text-xs" /></label>
                 </div>
 
+                {selectedElement.type === 'image' && (
+                  <div className="space-y-1.5 rounded-xl border border-slate-200 bg-slate-50 p-2 text-[11px]">
+                    <label className="flex items-center gap-2 font-medium text-navy-900">
+                      <input type="checkbox" checked={selectedElement.aspectRatioLocked !== false} onChange={(e) => updateSelected({ aspectRatioLocked: e.target.checked })} />
+                      Lock Aspect Ratio
+                    </label>
+                    {selectedElement.imageNaturalWidth && selectedElement.imageNaturalHeight && (
+                      <button
+                        type="button"
+                        onClick={() => updateSelected({ heightMm: Number(((selectedElement.widthMm * selectedElement.imageNaturalHeight!) / selectedElement.imageNaturalWidth!).toFixed(1)) })}
+                        className="w-full rounded border bg-white py-1 text-[10px] font-semibold hover:bg-navy-50"
+                      >
+                        Restore Original Proportions
+                      </button>
+                    )}
+                    <input
+                      ref={replaceImgInputRef}
+                      type="file"
+                      accept="image/png,image/jpeg,image/webp"
+                      className="hidden"
+                      onChange={async (e) => {
+                        const file = e.target.files?.[0];
+                        e.target.value = '';
+                        if (!file) return;
+                        try {
+                          const c = await compressImageFileToDataUrl(file, { maxWidth: 600, maxHeight: 600, quality: 0.85 });
+                          updateSelected({
+                            imageDataUrl: c.dataUrl,
+                            imageNaturalWidth: c.width,
+                            imageNaturalHeight: c.height,
+                            heightMm: Number(((selectedElement.widthMm * c.height) / Math.max(1, c.width)).toFixed(1)),
+                          });
+                        } catch (err) {
+                          setToast({ kind: 'err', text: err instanceof Error ? err.message : 'Replace image failed.' });
+                        }
+                      }}
+                    />
+                    <button type="button" onClick={() => replaceImgInputRef.current?.click()} className="w-full rounded border bg-white py-1 text-[10px] font-semibold hover:bg-navy-50">
+                      Replace Image (Keep Position)
+                    </button>
+                  </div>
+                )}
+
                 {['text', 'heading', 'badge', 'reference_slot', 'date_slot'].includes(selectedElement.type) && (
                   <>
-                    <label className="block text-[10px] font-semibold text-slate-600">
-                      Text / Dynamic Tokens
-                      <textarea rows={3} value={selectedElement.text || ''} onChange={(e) => updateSelected({ text: e.target.value })} className="mt-0.5 w-full rounded border border-slate-300 px-1.5 py-1 font-mono text-[11px]" />
-                    </label>
+                    <InlineDynamicFieldEditor
+                      value={selectedElement.text || ''}
+                      onChange={(nextText) => updateSelected({ text: nextText })}
+                    />
                     {scriptWarning.hasUnsupported && (
                       <div className="rounded-lg border border-amber-300 bg-amber-50 p-2 text-[10px] text-amber-900">
                         Warning: {scriptWarning.scripts.join(', ')} characters may not render properly in exported PDFs yet.

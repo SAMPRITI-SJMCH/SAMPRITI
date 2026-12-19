@@ -4999,6 +4999,10 @@ describe('26. Phase 5D.3C-A — Certification, Recognition & Official Letters Se
         versionNumber: 1,
       }),
     );
+    // Least privilege (Phase 5D.3C-B.3): ordinary members CANNOT read unpublished drafts or full editable source templates
+    await assertFails(getDoc(doc(mem1Db, 'certificate_templates', 'tpl_cert_1')));
+    await assertFails(getDoc(doc(mem1Db, 'certificate_template_versions', 'tpl_cert_1__v1')));
+    await assertSucceeds(getDoc(doc(secDb, 'certificate_templates', 'tpl_cert_1')));
     await assertFails(
       updateDoc(doc(adminDb, 'certificate_template_versions', 'tpl_cert_1__v1'), { versionNumber: 2 }),
     );

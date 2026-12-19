@@ -21,12 +21,14 @@ interface CertificateTemplateCanvasProps {
   interactive?: boolean;
   printPreview?: boolean;
   guides?: { xMm?: number | null; yMm?: number | null };
+  marqueeRect?: { x1: number; y1: number; x2: number; y2: number } | null;
   onSelectElement?: (id: string, shiftKey: boolean) => void;
   onStartDrag?: (e: React.PointerEvent, el: CertificateTemplateElement) => void;
   onStartResize?: (e: React.PointerEvent, el: CertificateTemplateElement) => void;
   onStartRotate?: (e: React.PointerEvent, el: CertificateTemplateElement) => void;
   onDoubleClickElement?: (el: CertificateTemplateElement) => void;
   onCanvasBackgroundClick?: () => void;
+  onCanvasPointerDown?: (e: React.PointerEvent) => void;
 }
 
 export const CertificateTemplateCanvas: React.FC<CertificateTemplateCanvasProps> = ({
@@ -41,12 +43,14 @@ export const CertificateTemplateCanvas: React.FC<CertificateTemplateCanvasProps>
   interactive = false,
   printPreview = false,
   guides,
+  marqueeRect,
   onSelectElement,
   onStartDrag,
   onStartResize,
   onStartRotate,
   onDoubleClickElement,
   onCanvasBackgroundClick,
+  onCanvasPointerDown,
 }) => {
   const { widthMm, heightMm } = getPageDimensionsMm(template.layout);
   const pageW = mmToPx(widthMm, scale);
@@ -82,6 +86,11 @@ export const CertificateTemplateCanvas: React.FC<CertificateTemplateCanvasProps>
       onClick={(e) => {
         if (e.target === e.currentTarget && onCanvasBackgroundClick) {
           onCanvasBackgroundClick();
+        }
+      }}
+      onPointerDown={(e) => {
+        if (interactive && e.target === e.currentTarget && onCanvasPointerDown) {
+          onCanvasPointerDown(e);
         }
       }}
     >
@@ -435,6 +444,20 @@ export const CertificateTemplateCanvas: React.FC<CertificateTemplateCanvasProps>
         >
           {template.footerDisclaimer}
         </div>
+      )}
+
+      {/* Marquee Selection Rectangle */}
+      {marqueeRect && !printPreview && (
+        <div
+          data-marquee-rect="true"
+          className="pointer-events-none absolute z-50 border border-sky-600 bg-sky-400/20"
+          style={{
+            left: `${mmToPx(Math.min(marqueeRect.x1, marqueeRect.x2), scale)}px`,
+            top: `${mmToPx(Math.min(marqueeRect.y1, marqueeRect.y2), scale)}px`,
+            width: `${mmToPx(Math.abs(marqueeRect.x2 - marqueeRect.x1), scale)}px`,
+            height: `${mmToPx(Math.abs(marqueeRect.y2 - marqueeRect.y1), scale)}px`,
+          }}
+        />
       )}
 
       {/* Sample Watermark */}

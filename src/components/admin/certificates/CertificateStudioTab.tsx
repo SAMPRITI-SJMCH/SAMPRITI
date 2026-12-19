@@ -34,11 +34,21 @@ import {
 } from '@/utils/certificateDesignerEngine';
 import { downloadSampleCertificatePdf } from '@/utils/certificatePdfRenderer';
 import { CertificateTemplateCanvas } from '@/components/admin/certificates/CertificateTemplateCanvas';
-import type { CertificateTemplateRecord, CertificateTemplateVersion } from '@/types/domain';
+import { CertificateBrandingKitTab } from '@/components/admin/certificates/CertificateBrandingKitTab';
+import { diffTemplateVersions } from '@/utils/certificateDesignerEngine';
+import type { CertificateTemplateRecord, CertificateTemplateVersion, DraftPortalConfiguration } from '@/types/domain';
 
-type LibrarySection = 'society' | 'builtin' | 'drafts' | 'published' | 'archived';
+type LibrarySection = 'society' | 'builtin' | 'drafts' | 'published' | 'archived' | 'branding_kit';
 
-export const CertificateStudioTab: React.FC = () => {
+interface CertificateStudioTabProps {
+  configDraft?: DraftPortalConfiguration;
+  onChangeConfigDraft?: (updater: (prev: DraftPortalConfiguration) => DraftPortalConfiguration) => void;
+}
+
+export const CertificateStudioTab: React.FC<CertificateStudioTabProps> = ({
+  configDraft,
+  onChangeConfigDraft,
+}) => {
   const navigate = useNavigate();
   const { identity } = useAuth();
   const [templates, setTemplates] = useState<CertificateTemplateRecord[]>([]);
@@ -54,6 +64,8 @@ export const CertificateStudioTab: React.FC = () => {
   const [previewScenario, setPreviewScenario] = useState<PreviewScenarioId>('short');
   const [historyTemplate, setHistoryTemplate] = useState<CertificateTemplateRecord | null>(null);
   const [versions, setVersions] = useState<CertificateTemplateVersion[]>([]);
+  const [compareA, setCompareA] = useState<string>('');
+  const [compareB, setCompareB] = useState<string>('');
   const fileInputRef = useRef<HTMLInputElement>(null);
   const presetSectionRef = useRef<HTMLDivElement>(null);
 
@@ -156,6 +168,8 @@ export const CertificateStudioTab: React.FC = () => {
     try {
       const list = await listCertificateTemplateVersions(tpl.id);
       setVersions(list);
+      setCompareA(list[1]?.id || list[0]?.id || '');
+      setCompareB(list[0]?.id || '');
     } catch (err) {
       setFeedback({ kind: 'err', text: err instanceof Error ? err.message : 'Could not load version history.' });
     }
@@ -412,6 +426,7 @@ export const CertificateStudioTab: React.FC = () => {
             ['drafts', `Drafts (${templates.filter((t) => t.status === 'draft').length})`],
             ['published', `Published (${templates.filter((t) => t.status === 'active').length})`],
             ['archived', `Archived (${templates.filter((t) => t.status === 'archived').length})`],
+            ...(configDraft && onChangeConfigDraft ? [['branding_kit', 'Branding Kit'] as [LibrarySection, string]] : []),
           ] as Array<[LibrarySection, string]>).map(([id, label]) => (
             <button
               key={id}
@@ -436,6 +451,7 @@ export const CertificateStudioTab: React.FC = () => {
           <option value="drafts">Drafts</option>
           <option value="published">Published</option>
           <option value="archived">Archived</option>
+          {configDraft && onChangeConfigDraft && <option value="branding_kit">Branding Kit</option>}
         </select>
 
         <div className="flex items-center gap-1.5">
@@ -485,8 +501,13 @@ export const CertificateStudioTab: React.FC = () => {
         </select>
       </div>
 
+      {/* Branding Kit Section */}
+      {section === 'branding_kit' && configDraft && onChangeConfigDraft && (
+        <CertificateBrandingKitTab draft={configDraft} onChangeDraft={onChangeConfigDraft} />
+      )}
+
       {/* Society Templates Section */}
-      {section !== 'builtin' && (
+      {section !== 'builtin' && section !== 'branding_kit' && (
         <section className="space-y-3">
           {loading ? (
             <p className="text-xs text-slate-500">Loading templates…</p>
@@ -559,40 +580,100 @@ export const CertificateStudioTab: React.FC = () => {
         </div>
       )}
 
-      {/* Version History Modal */}
-      {historyTemplate && (
-        <div className="fixed inset-0 z-50 flex items-center justify-center bg-navy-950/60 p-4">
-          <div className="w-full max-w-xl rounded-2xl bg-white p-5 shadow-2xl">
-            <div className="mb-3 flex items-center justify-between">
-              <h3 className="font-serif text-lg font-bold text-navy-900">Version History — {historyTemplate.name}</h3>
-              <button type="button" onClick={() => setHistoryTemplate(null)} className="rounded-lg border border-slate-300 px-2.5 py-1 text-xs font-bold text-slate-700">
-                Close
-              </button>
-            </div>
-            {versions.length === 0 ? (
-              <p className="py-6 text-center text-xs text-slate-500">No published versions recorded yet.</p>
-            ) : (
-              <ul className="max-h-80 space-y-2 overflow-auto">
-                {versions.map((ver) => (
-                  <li key={ver.id} className="flex items-center justify-between rounded-xl border border-slate-200 p-3 text-xs">
-                    <div>
-                      <p className="font-bold text-navy-900">v{ver.versionNumber} — {ver.changeSummary || 'Published version'}</p>
-                      <p className="text-[11px] text-slate-500">By {ver.publishedByName} • {ver.publishedAt.slice(0, 16).replace('T', ' ')}</p>
+      {/* Version History & Compare Versions Modal */}
+      {historyTemplate && (() => {
+        const verA = versions.find((v) => v.id === compareA) || null;
+        const verB = versions.find((v) => v.id === compareB) || null;
+        const diffs = verA && verB && verA.id !== verB.id ? diffTemplateVersions(verA, verB) : [];
+        const asTemplate = (v: CertificateTemplateVersion): CertificateTemplateRecord => ({
+          ...historyTemplate,
+          name: v.name,
+          kind: v.kind,
+          categoryKey: v.categoryKey,
+          layout: v.layout,
+          elements: v.elements,
+          signatorySlots: v.signatorySlots,
+          footerDisclaimer: v.footerDisclaimer,
+          currentVersion: v.versionNumber,
+        });
+        return (
+          <div className="fixed inset-0 z-50 flex items-center justify-center bg-navy-950/60 p-4">
+            <div className="max-h-[92vh] w-full max-w-5xl overflow-auto rounded-2xl bg-white p-5 shadow-2xl">
+              <div className="mb-3 flex items-center justify-between">
+                <h3 className="font-serif text-lg font-bold text-navy-900">Version History & Compare — {historyTemplate.name}</h3>
+                <button type="button" onClick={() => setHistoryTemplate(null)} className="rounded-lg border border-slate-300 px-2.5 py-1 text-xs font-bold text-slate-700">
+                  Close
+                </button>
+              </div>
+              {versions.length === 0 ? (
+                <p className="py-6 text-center text-xs text-slate-500">No published versions recorded yet.</p>
+              ) : (
+                <div className="space-y-4">
+                  <ul className="max-h-52 space-y-2 overflow-auto">
+                    {versions.map((ver) => (
+                      <li key={ver.id} className="flex items-center justify-between rounded-xl border border-slate-200 p-2.5 text-xs">
+                        <div>
+                          <p className="font-bold text-navy-900">v{ver.versionNumber} — {ver.changeSummary || 'Published version'}</p>
+                          <p className="text-[11px] text-slate-500">By {ver.publishedByName} • {ver.publishedAt.slice(0, 16).replace('T', ' ')}</p>
+                        </div>
+                        <button
+                          type="button"
+                          onClick={() => void handleRestoreVersion(ver)}
+                          className="inline-flex items-center gap-1 rounded-lg bg-navy-900 px-2.5 py-1.5 text-[11px] font-semibold text-white hover:bg-navy-800"
+                        >
+                          <RotateCcw className="h-3 w-3" /> Restore as New
+                        </button>
+                      </li>
+                    ))}
+                  </ul>
+
+                  {versions.length >= 2 && (
+                    <div className="space-y-3 rounded-xl border border-slate-200 bg-slate-50 p-3">
+                      <div className="flex flex-wrap items-center gap-2 text-xs">
+                        <span className="font-bold text-navy-900">Compare Versions:</span>
+                        <select aria-label="Older version" value={compareA} onChange={(e) => setCompareA(e.target.value)} className="rounded border border-slate-300 bg-white px-2 py-1">
+                          {versions.map((v) => <option key={v.id} value={v.id}>v{v.versionNumber} ({v.publishedAt.slice(0, 10)})</option>)}
+                        </select>
+                        <span>vs</span>
+                        <select aria-label="Newer version" value={compareB} onChange={(e) => setCompareB(e.target.value)} className="rounded border border-slate-300 bg-white px-2 py-1">
+                          {versions.map((v) => <option key={v.id} value={v.id}>v{v.versionNumber} ({v.publishedAt.slice(0, 10)})</option>)}
+                        </select>
+                      </div>
+                      {verA && verB && (
+                        <div className="grid grid-cols-1 gap-3 md:grid-cols-2">
+                          <div className="flex flex-col items-center rounded-lg border bg-white p-2">
+                            <span className="mb-1 text-[11px] font-bold text-slate-600">v{verA.versionNumber}</span>
+                            <CertificateTemplateCanvas template={asTemplate(verA)} scale={verA.layout.orientation === 'portrait' ? 0.24 : 0.34} printPreview />
+                          </div>
+                          <div className="flex flex-col items-center rounded-lg border bg-white p-2">
+                            <span className="mb-1 text-[11px] font-bold text-navy-900">v{verB.versionNumber}</span>
+                            <CertificateTemplateCanvas template={asTemplate(verB)} scale={verB.layout.orientation === 'portrait' ? 0.24 : 0.34} printPreview />
+                          </div>
+                        </div>
+                      )}
+                      <div className="rounded-lg border bg-white p-2.5 text-xs">
+                        <p className="mb-1 font-bold text-navy-900">Detected Differences ({diffs.length})</p>
+                        {diffs.length === 0 ? (
+                          <p className="text-slate-500">No structural differences detected between the selected versions.</p>
+                        ) : (
+                          <ul className="max-h-36 space-y-1 overflow-auto">
+                            {diffs.map((d, i) => (
+                              <li key={i} className="text-[11px]">
+                                <span className="mr-1.5 rounded bg-navy-100 px-1.5 py-0.5 text-[9px] font-bold uppercase text-navy-900">{d.category}</span>
+                                <strong>{d.label}:</strong> {d.detail}
+                              </li>
+                            ))}
+                          </ul>
+                        )}
+                      </div>
                     </div>
-                    <button
-                      type="button"
-                      onClick={() => void handleRestoreVersion(ver)}
-                      className="inline-flex items-center gap-1 rounded-lg bg-navy-900 px-2.5 py-1.5 text-[11px] font-semibold text-white hover:bg-navy-800"
-                    >
-                      <RotateCcw className="h-3 w-3" /> Restore as New
-                    </button>
-                  </li>
-                ))}
-              </ul>
-            )}
+                  )}
+                </div>
+              )}
+            </div>
           </div>
-        </div>
-      )}
+        );
+      })()}
     </div>
   );
 };

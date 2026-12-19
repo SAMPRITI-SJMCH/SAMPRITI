@@ -452,6 +452,17 @@ export const DEFAULT_CREDENTIALS_CONFIG: CredentialsConfigSettings = {
   verificationDisclaimer:
     'Portal approvals, verification IDs, and SHA-256 checksums confirm internal society record integrity only. They do not constitute legally certified cryptographic digital signatures (PKI/DSC).',
   publicVerificationEnabled: false,
+  brandingKit: {
+    societyName: 'SAMPRITI — JOURNAL SOCIETY',
+    institutionName: 'Shri Jagannath Medical College & Hospital, Puri',
+    institutionSubtitle: 'SHRI JAGANNATH MEDICAL COLLEGE & HOSPITAL, PURI',
+    primaryColorHex: '#0F2942',
+    accentColorHex: '#B5903B',
+    backgroundColorHex: '#FBF8F1',
+    defaultFontFamily: 'times',
+    defaultFooterWording:
+      'Official society record verified via SAMPRITI portal. Sample previews carry no official validity.',
+  },
 };
 
 export function hydratePublishedConfig(
@@ -806,8 +817,12 @@ export function hydratePublishedConfig(
           ...DEFAULT_CREDENTIALS_CONFIG.sessionSignatories,
           ...(rawCred?.sessionSignatories || {}),
         },
+        brandingKit: {
+          ...DEFAULT_CREDENTIALS_CONFIG.brandingKit!,
+          ...(rawCred?.brandingKit || {}),
+        },
         // Fail-safe on Spark: never silently enable unauthenticated public verification.
-        publicVerificationEnabled: rawCred?.publicVerificationEnabled === true ? false : false,
+        publicVerificationEnabled: false,
       };
     })(),
     dashboardPreferences: (() => {

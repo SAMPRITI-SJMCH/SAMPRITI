@@ -1,11 +1,14 @@
 import { describe, expect, it } from 'vitest';
 import {
   alignElements,
+  applyAspectRatioResize,
+  applyBrandingKitToTemplate,
   buildSamplePlaceholderData,
   CERTIFICATE_WORDING_PRESETS,
   cloneElementsWithFreshIds,
   computeAutoFittedFontSize,
   detectUnsupportedPdfCharacters,
+  diffTemplateVersions,
   distributeElements,
   estimateEffectiveDpi,
   exportPortableTemplatePackage,
@@ -18,12 +21,16 @@ import {
   pxToMm,
   reorderElementZ,
   sanitizeInterpolatedSentence,
+  selectElementsInMarquee,
+  serializeInlineTokens,
   snapValueMm,
   stripDecorativeBackgroundElements,
+  tokenizeTextForInlineEditor,
   ungroupElements,
   validateAndImportPortableTemplatePackage,
   validateTemplateForPublish,
 } from '@/utils/certificateDesignerEngine';
+import { stripUndefinedDeep } from '@/services/db/credentials.repo';
 import { SYSTEM_CERTIFICATE_TEMPLATES } from '@/config/certificateTemplates';
 import { renderCertificateTemplateToPdfBlob } from '@/utils/certificatePdfRenderer';
 
@@ -197,5 +204,84 @@ describe('Phase 5D.3C-B — Certificate Design Studio Engine & PDF Model', () =>
 
     expect(estimateEffectiveDpi({ pixelWidth: 1600, pixelHeight: 1130, pageWidthMm: 297, pageHeightMm: 210 })).toBeGreaterThanOrEqual(135);
     expect(stripDecorativeBackgroundElements(els).some((e) => e.id === 'frame')).toBe(false);
+  });
+
+  it('enforces aspect-ratio lock, marquee group expansion, inline token round-trip, version diff, branding kit, and stripUndefinedDeep safety', () => {
+    // Aspect-ratio locked resize
+    const resized = applyAspectRatioResize({
+      origWidthMm: 40,
+      origHeightMm: 20,
+      nextWidthMm: 60,
+      nextHeightMm: 99,
+      aspectRatioLocked: true,
+      driver: 'width',
+    });
+    expect(resized).toEqual({ widthMm: 60, heightMm: 30 });
+
+    // Unlocked resize
+    const free = applyAspectRatioResize({
+      origWidthMm: 40,
+      origHeightMm: 20,
+      nextWidthMm: 60,
+      nextHeightMm: 50,
+      aspectRatioLocked: false,
+    });
+    expect(free).toEqual({ widthMm: 60, heightMm: 50 });
+
+    // Marquee selection skips locked/hidden and expands grouped siblings
+    const els = [
+      { id: 'g1', type: 'text' as const, xMm: 10, yMm: 10, widthMm: 20, heightMm: 10, groupId: 'grp1' },
+      { id: 'g2', type: 'text' as const, xMm: 200, yMm: 150, widthMm: 20, heightMm: 10, groupId: 'grp1' },
+      { id: 'lk', type: 'text' as const, xMm: 12, yMm: 12, widthMm: 15, heightMm: 8, locked: true },
+      { id: 'hd', type: 'text' as const, xMm: 12, yMm: 12, widthMm: 15, heightMm: 8, hidden: true },
+    ];
+    const hits = selectElementsInMarquee(els, { x1: 5, y1: 5, x2: 35, y2: 25 });
+    expect(hits).toEqual(expect.arrayContaining(['g1', 'g2']));
+    expect(hits).not.toContain('lk');
+    expect(hits).not.toContain('hd');
+
+    // Inline dynamic field token round-trip
+    const raw = 'Awarded to {{recipientName}} for {{eventName}}.';
+    const tokens = tokenizeTextForInlineEditor(raw);
+    expect(tokens.some((t) => t.kind === 'field' && t.key === 'recipientName')).toBe(true);
+    expect(serializeInlineTokens(tokens)).toBe(raw);
+
+    // Version diff detects text, position, added, removed & branding changes
+    const base = SYSTEM_CERTIFICATE_TEMPLATES[0];
+    const changed = JSON.parse(JSON.stringify(base));
+    changed.layout.primaryColorHex = '#111111';
+    changed.elements[1].text = 'Updated Header';
+    changed.elements[1].xMm += 5;
+    changed.elements.push({ id: 'extra_1', type: 'text', text: 'New Note', xMm: 20, yMm: 20, widthMm: 40, heightMm: 10 });
+    const diffs = diffTemplateVersions(base, changed);
+    expect(diffs.some((d) => d.category === 'branding')).toBe(true);
+    expect(diffs.some((d) => d.category === 'text')).toBe(true);
+    expect(diffs.some((d) => d.category === 'position')).toBe(true);
+    expect(diffs.some((d) => d.category === 'added')).toBe(true);
+
+    // Branding kit application updates layout without mutating original
+    const branded = applyBrandingKitToTemplate(base, {
+      societyName: 'SAMPRITI',
+      institutionName: 'SJMC&H',
+      institutionSubtitle: 'Puri',
+      primaryColorHex: '#123456',
+      accentColorHex: '#ABCDEF',
+      backgroundColorHex: '#FFFFFF',
+      defaultFontFamily: 'helvetica',
+      defaultFooterWording: 'Custom footer',
+    });
+    expect(branded.layout.primaryColorHex).toBe('#123456');
+    expect(base.layout.primaryColorHex).not.toBe('#123456');
+
+    // ungroupElements deletes groupId cleanly (never leaves undefined)
+    const ungrouped = ungroupElements(els, ['g1']);
+    expect('groupId' in ungrouped[0]).toBe(false);
+
+    // stripUndefinedDeep strips undefined in plain objects while preserving Date instances
+    const d = new Date('2026-12-19T00:00:00.000Z');
+    const cleaned = stripUndefinedDeep({ a: 1, b: undefined, c: { d: undefined, e: 'ok' }, dt: d });
+    expect('b' in cleaned).toBe(false);
+    expect('d' in cleaned.c).toBe(false);
+    expect(cleaned.dt).toBe(d);
   });
 });

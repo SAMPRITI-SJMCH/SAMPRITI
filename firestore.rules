@@ -3434,7 +3434,14 @@ service cloud.firestore {
     // =========================================================
 
     match /certificate_templates/{templateId} {
-      allow read: if isActiveMember();
+      // Least privilege (Phase 5D.3C-B.3): ordinary members cannot read unpublished drafts or full source templates.
+      allow read: if isActiveMember()
+        && (
+          hasPermission('certificates.templates.manage')
+          || hasAnyPerm2('certificates.prepare', 'certificates.approve')
+          || hasAnyPerm2('certificates.issue', 'certificates.revoke')
+          || isSuperAdmin()
+        );
       allow create, update: if isActiveMember()
         && request.resource.data.id == templateId
         && (hasPermission('certificates.templates.manage') || isSuperAdmin());
@@ -3442,7 +3449,13 @@ service cloud.firestore {
     }
 
     match /certificate_template_versions/{versionId} {
-      allow read: if isActiveMember();
+      allow read: if isActiveMember()
+        && (
+          hasPermission('certificates.templates.manage')
+          || hasAnyPerm2('certificates.prepare', 'certificates.approve')
+          || hasAnyPerm2('certificates.issue', 'certificates.revoke')
+          || isSuperAdmin()
+        );
       allow create: if isActiveMember()
         && request.resource.data.id == versionId
         && (hasPermission('certificates.templates.manage') || isSuperAdmin());

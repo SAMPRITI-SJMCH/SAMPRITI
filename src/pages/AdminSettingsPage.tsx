@@ -850,7 +850,10 @@ export const AdminSettingsPage: React.FC = () => {
           {currentSection === 'certificates' && (
             effectiveRole === 'super_admin' || hasPermission('certificates.templates.manage') ? (
               <React.Suspense fallback={<div className="p-6 text-xs text-slate-500">Loading Certificate Design Studio…</div>}>
-                <LazyCertificateStudioTab />
+                <LazyCertificateStudioTab
+                  configDraft={localDraft}
+                  onChangeConfigDraft={(updater) => updateLocalDraft(updater, 'credentialsConfig')}
+                />
               </React.Suspense>
             ) : (
               <div className="rounded-2xl border border-amber-200 bg-amber-50 p-6 text-xs text-amber-900">
