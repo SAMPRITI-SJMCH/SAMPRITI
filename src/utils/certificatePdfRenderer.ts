@@ -9,7 +9,8 @@ import {
   interpolateTemplateText,
   SAMPLE_WATERMARK_TEXT,
 } from '@/utils/certificateDesignerEngine';
-import type { CertificateTemplateRecord } from '@/types/domain';
+import type { CertificateSnapshotVersion, CertificateTemplateRecord } from '@/types/domain';
+import { certificateVerificationUrl } from '@/utils/documentVault';
 
 function hexToRgb(hex?: string, fallback: [number, number, number] = [15, 41, 66]): [number, number, number] {
   if (!hex || !/^#[0-9a-fA-F]{6}$/.test(hex)) return fallback;
@@ -42,10 +43,12 @@ function applyTextTransform(text: string, transform?: 'none' | 'uppercase' | 'lo
 }
 
 export async function renderCertificateTemplateToPdfBlob(params: {
-  template: CertificateTemplateRecord;
+  template: Pick<CertificateTemplateRecord, 'layout' | 'elements' | 'signatorySlots' | 'footerDisclaimer'>;
   values?: Record<string, string>;
   sampleMode?: 'short' | 'long';
   isSample?: boolean;
+  verificationUrl?: string;
+  historicalStatus?: 'revoked' | 'superseded' | 'unverified';
 }): Promise<Blob> {
   const { template } = params;
   const isSample = params.isSample !== false;
@@ -163,7 +166,7 @@ export async function renderCertificateTemplateToPdfBlob(params: {
     if (el.type === 'qr_box') {
       const qrContent = isSample
         ? 'SAMPLE-NOT-VALID-FOR-OFFICIAL-USE'
-        : `SAMPRITI-VERIFY:${values.verificationId || 'PENDING'}`;
+        : params.verificationUrl || `SAMPRITI-VERIFY:${values.verificationId || 'PENDING'}`;
       try {
         const qrDataUrl = await QRCode.toDataURL(qrContent, { width: 220, margin: 1 });
         pdf.addImage(qrDataUrl, 'PNG', el.xMm, el.yMm, el.widthMm, el.widthMm);
@@ -269,6 +272,13 @@ export async function renderCertificateTemplateToPdfBlob(params: {
     });
   }
 
+  if (params.historicalStatus) {
+    pdf.setFont('helvetica', 'bold');
+    pdf.setFontSize(14);
+    pdf.setTextColor(160, 36, 36);
+    pdf.text(`${params.historicalStatus.toUpperCase()} - HISTORICAL COPY`, widthMm / 2, heightMm - 6, { align: 'center' });
+  }
+
   // Mandatory watermark: SAMPLE for drafts/previews; unmistakable TEST/DEMO mark on emulator issued PDFs
   if (isSample) {
     pdf.setFont('helvetica', 'bold');
@@ -293,6 +303,41 @@ export async function renderCertificateTemplateToPdfBlob(params: {
   }
 
   return pdf.output('blob');
+}
+
+export function renderIssuedCertificate(
+  snapshot: CertificateSnapshotVersion,
+  options: { institutionHeader: string; institutionSubheader: string; historicalStatus?: 'revoked' | 'superseded' | 'unverified' },
+): Promise<Blob> {
+  return renderCertificateTemplateToPdfBlob({
+    template: {
+      layout: snapshot.layoutSnapshot,
+      elements: snapshot.elementsSnapshot,
+      signatorySlots: snapshot.signatorySlotsSnapshot.map((slot) => {
+        const signed = snapshot.signatories.find((entry) => entry.slotId === slot.slotId);
+        return signed ? { ...slot, officerName: signed.displayName, defaultDesignation: signed.designation } : slot;
+      }),
+      footerDisclaimer: snapshot.footerDisclaimer,
+    },
+    isSample: false,
+    historicalStatus: options.historicalStatus,
+    verificationUrl: certificateVerificationUrl(snapshot.verificationId),
+    values: {
+      recipientName: snapshot.recipientName,
+      recipientDesignation: snapshot.recipientDesignation || '',
+      academicSession: snapshot.sessionLabel,
+      sessionLabel: snapshot.sessionLabel,
+      categoryLabel: snapshot.categoryLabel,
+      title: snapshot.title,
+      citation: snapshot.citation,
+      eventName: snapshot.sourceRef?.label || '',
+      referenceNumber: snapshot.referenceNumber,
+      verificationId: snapshot.verificationId,
+      issueDate: snapshot.issuedAt.slice(0, 10),
+      institutionHeader: snapshot.institutionHeader ?? options.institutionHeader,
+      institutionSubheader: snapshot.institutionSubheader ?? options.institutionSubheader,
+    },
+  });
 }
 
 export async function downloadSampleCertificatePdf(params: {

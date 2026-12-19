@@ -803,6 +803,7 @@ export type PortalModuleKey =
   | 'leaderboard'
   | 'announcements'
   | 'notifications'
+  | 'documents'
   | 'admin';
 
 export type DashboardSectionKey =
@@ -3591,6 +3592,7 @@ export interface CertificateRecord {
   /** Incremented on every material edit so stale approvals are automatically invalidated. */
   contentRevision: number;
   approvedContentRevision?: number;
+  approvalRulesVersion?: 1;
   approvalMode: CredentialApprovalMode;
   committeeQuorum: number;
   approvalSlots: CredentialApprovalSlot[];
@@ -3606,6 +3608,8 @@ export interface CertificateRecord {
   issuedByName?: string;
   issuedAt?: string;
   supersedesId?: string | null;
+  /** Original being corrected; does not change its status until review links the issued replacement. */
+  replacementForId?: string;
   supersededById?: string | null;
   revocationReason?: string;
   revokedByUid?: string;
@@ -3646,6 +3650,8 @@ export interface CertificateSnapshotVersion {
   elementsSnapshot: CertificateTemplateElement[];
   signatorySlotsSnapshot: CertificateTemplateSignatorySlot[];
   footerDisclaimer: string;
+  institutionHeader?: string;
+  institutionSubheader?: string;
   approvalHistory: CredentialApprovalSlot[];
   issuedByUid: string;
   issuedByName: string;
@@ -3657,6 +3663,8 @@ export interface CertificateSnapshotVersion {
 
 export interface CredentialVerificationIndexRecord {
   verificationId: string;
+  /** Opaque record link for Rules validation; the verification page does not display it. */
+  credentialId?: string;
   referenceNumber: string;
   kind: CredentialKind;
   status: 'valid' | 'revoked' | 'superseded';
@@ -3796,6 +3804,8 @@ export interface CredentialCorrectionRequest {
   requestedFields: Array<'spelling' | 'designation' | 'session' | 'category' | 'citation' | 'other'>;
   description: string;
   status: CredentialCorrectionStatus;
+  reviewedByUid?: string;
+  reviewedAt?: string;
   resolvedByUid?: string;
   resolvedAt?: string;
   resolutionNote?: string;

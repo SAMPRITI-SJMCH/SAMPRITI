@@ -497,6 +497,15 @@
       ]
     },
     {
+      "collectionGroup": "certificate_versions",
+      "queryScope": "COLLECTION",
+      "fields": [
+        { "fieldPath": "recipientUid", "order": "ASCENDING" },
+        { "fieldPath": "eventType", "order": "ASCENDING" },
+        { "fieldPath": "issuedAt", "order": "DESCENDING" }
+      ]
+    },
+    {
       "collectionGroup": "certificate_batches",
       "queryScope": "COLLECTION",
       "fields": [

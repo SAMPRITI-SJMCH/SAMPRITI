@@ -1,4 +1,5 @@
 import React, { useCallback, useEffect, useMemo, useRef, useState } from 'react';
+import { useSearchParams } from 'react-router-dom';
 import {
   AlertTriangle,
   Award,
@@ -22,11 +23,12 @@ import {
   createCertificateDraft,
   decideCertificateApprovalSlot,
   getCertificateSnapshotVersion,
+  getCertificateLifecycle,
   issueApprovedCertificate,
   listCertificateBatches,
   listCertificatesAdmin,
   listCertificateTemplates,
-  listCertificateTemplateVersions,
+  getCertificateTemplateVersion,
   lookupCertificateByVerificationId,
   revokeIssuedCertificate,
   saveCertificateBatch,
@@ -42,7 +44,7 @@ import {
   validateImportedRecipientCsv,
   type ParsedCsvRecipientRow,
 } from '@/utils/certificateIssuanceEngine';
-import { renderCertificateTemplateToPdfBlob } from '@/utils/certificatePdfRenderer';
+import { renderCertificateTemplateToPdfBlob, renderIssuedCertificate } from '@/utils/certificatePdfRenderer';
 import type {
   CertificateBatchRecord,
   CertificateRecord,
@@ -84,6 +86,8 @@ export const CertificatesPage: React.FC = () => {
   const { identity, effectiveRole } = useAuth();
   const { publishedConfig } = useConfiguration();
   const { members, hasPermission, activeSession } = usePortalData();
+  const [searchParams] = useSearchParams();
+  const replacementForId = searchParams.get('replace') || '';
 
   const uid = identity?.uid || '';
   const actorName = identity?.displayName || 'Authorized Officer';
@@ -96,7 +100,7 @@ export const CertificatesPage: React.FC = () => {
   const canIssue = effectiveRole === 'super_admin' || hasPermission('certificates.issue');
   const canRevoke = effectiveRole === 'super_admin' || hasPermission('certificates.revoke');
 
-  const [tab, setTab] = useState<HubTab>('overview');
+  const [tab, setTab] = useState<HubTab>(replacementForId ? 'issue' : 'overview');
   const [loading, setLoading] = useState(true);
   const [certificates, setCertificates] = useState<CertificateRecord[]>([]);
   const [hasMoreCerts, setHasMoreCerts] = useState(false);
@@ -211,7 +215,7 @@ export const CertificatesPage: React.FC = () => {
     const cat = credCfg.certificateCategories.find((c) => c.key === categoryKey);
     const now = new Date().toISOString();
     const id = `cert_${Date.now()}_${Math.random().toString(36).slice(2, 6)}`;
-    const dedupeKey = buildCredentialDedupeKey({
+    const dedupeKey = replacementForId ? `certificate_replacement__${replacementForId}` : buildCredentialDedupeKey({
       kind: 'certificate',
       categoryKey,
       sessionId,
@@ -235,6 +239,7 @@ export const CertificatesPage: React.FC = () => {
       citation: rankText ? `${rankText} — ${citationText.trim()}` : citationText.trim(),
       sourceRef: { module: 'manual', id: sanitizeIdSegment(eventName || 'manual'), label: eventName || 'Manual Entry' },
       dedupeKey,
+      ...(replacementForId ? { replacementForId } : {}),
       referenceNumber: null,
       verificationId: null,
       status: 'draft',
@@ -257,6 +262,13 @@ export const CertificatesPage: React.FC = () => {
 
     try {
       setBusyId('create');
+      if (replacementForId) {
+        if (!/^[\w-]+$/.test(replacementForId)) throw new Error('Invalid original record.');
+        const original = await getCertificateLifecycle(replacementForId);
+        if (!original || original.status !== 'issued' || !original.recipientUid || original.recipientUid !== record.recipientUid) {
+          throw new Error('Choose the same active member as the original issued certificate.');
+        }
+      }
       await createCertificateDraft(record);
       if (submitNow) {
         await submitCertificateForApproval({ certificate: record, actorUid: uid, actorName });
@@ -295,8 +307,7 @@ export const CertificatesPage: React.FC = () => {
   const handleIssueCertificate = async (cert: CertificateRecord) => {
     setBusyId(cert.id);
     try {
-      const vers = await listCertificateTemplateVersions(cert.templateId, 10);
-      const pinned = vers.find((v) => v.id === cert.templateVersionId) || vers[0];
+      const pinned = await getCertificateTemplateVersion(cert.templateVersionId);
       if (!pinned) throw new Error('Published template version not found.');
       const res = await issueApprovedCertificate({
         certificateId: cert.id,
@@ -304,6 +315,8 @@ export const CertificatesPage: React.FC = () => {
         format: credCfg.numberingFormats.certificate,
         actorUid: uid,
         actorName,
+        institutionHeader: credCfg.institutionHeader,
+        institutionSubheader: credCfg.institutionSubheader,
       });
       setToast({ kind: 'ok', text: `Issued ${res.certificate.referenceNumber} (${res.certificate.recipientName}).` });
       await loadData();
@@ -317,10 +330,24 @@ export const CertificatesPage: React.FC = () => {
   const handleDownloadPdf = async (cert: CertificateRecord) => {
     setBusyId(cert.id);
     try {
-      const vers = await listCertificateTemplateVersions(cert.templateId, 10);
-      const pinned = vers.find((v) => v.id === cert.templateVersionId) || vers[0];
+      if (cert.referenceNumber) {
+        const snap = await getCertificateSnapshotVersion(`${cert.id}__issued`);
+        if (!snap) throw new Error('The immutable issuance snapshot is unavailable.');
+        const blob = await renderIssuedCertificate(snap, {
+          ...credCfg,
+          historicalStatus: cert.status === 'issued' ? undefined
+            : cert.status === 'revoked' || cert.status === 'superseded' ? cert.status : 'unverified',
+        });
+        const url = URL.createObjectURL(blob);
+        const link = document.createElement('a');
+        link.href = url;
+        link.download = `${snap.referenceNumber.replace(/[^\w-]/g, '-')}.pdf`;
+        link.click();
+        setTimeout(() => URL.revokeObjectURL(url), 4000);
+        return;
+      }
+      const pinned = await getCertificateTemplateVersion(cert.templateVersionId);
       if (!pinned) throw new Error('Template version unavailable for PDF regeneration.');
-      const snap = cert.status === 'issued' ? await getCertificateSnapshotVersion(`${cert.id}__issued`) : null;
       const tplLike: CertificateTemplateRecord = {
         id: pinned.templateId,
         name: pinned.name,
@@ -330,31 +357,29 @@ export const CertificatesPage: React.FC = () => {
         status: 'active',
         currentVersion: pinned.versionNumber,
         orientation: pinned.layout.orientation,
-        layout: snap?.layoutSnapshot || pinned.layout,
-        elements: snap?.elementsSnapshot || pinned.elements,
-        signatorySlots: snap?.signatorySlotsSnapshot || pinned.signatorySlots,
-        footerDisclaimer: snap?.footerDisclaimer || pinned.footerDisclaimer,
+        layout: pinned.layout,
+        elements: pinned.elements,
+        signatorySlots: pinned.signatorySlots,
+        footerDisclaimer: pinned.footerDisclaimer,
         createdByUid: pinned.publishedByUid,
         updatedByUid: pinned.publishedByUid,
         createdAt: pinned.publishedAt,
         updatedAt: pinned.publishedAt,
       };
-      const isOfficial = cert.status === 'issued';
       const blob = await renderCertificateTemplateToPdfBlob({
         template: tplLike,
-        isSample: !isOfficial,
         values: {
-          recipientName: snap?.recipientName || cert.recipientName,
-          recipientDesignation: snap?.recipientDesignation || cert.recipientDesignation || '',
-          academicSession: snap?.sessionLabel || cert.sessionLabel,
-          sessionLabel: snap?.sessionLabel || cert.sessionLabel,
-          categoryLabel: snap?.categoryLabel || cert.categoryLabel,
-          title: snap?.title || cert.title,
-          citation: snap?.citation || cert.citation,
-          eventName: snap?.sourceRef?.label || cert.sourceRef?.label || '',
-          referenceNumber: snap?.referenceNumber || cert.referenceNumber || 'DRAFT-SAMPLE',
-          verificationId: snap?.verificationId || cert.verificationId || 'PENDING',
-          issueDate: (snap?.issuedAt || cert.issuedAt || new Date().toISOString()).slice(0, 10),
+          recipientName: cert.recipientName,
+          recipientDesignation: cert.recipientDesignation || '',
+          academicSession: cert.sessionLabel,
+          sessionLabel: cert.sessionLabel,
+          categoryLabel: cert.categoryLabel,
+          title: cert.title,
+          citation: cert.citation,
+          eventName: cert.sourceRef?.label || '',
+          referenceNumber: 'DRAFT-SAMPLE',
+          verificationId: 'PENDING',
+          issueDate: new Date().toISOString().slice(0, 10),
           institutionHeader: credCfg.institutionHeader,
           institutionSubheader: credCfg.institutionSubheader,
         },
@@ -362,7 +387,7 @@ export const CertificatesPage: React.FC = () => {
       const url = URL.createObjectURL(blob);
       const a = document.createElement('a');
       a.href = url;
-      a.download = `${isOfficial ? (cert.referenceNumber || cert.id).replace(/[/\\]/g, '-') : 'SAMPLE-DRAFT'}.pdf`;
+      a.download = 'SAMPLE-DRAFT.pdf';
       a.click();
       setTimeout(() => URL.revokeObjectURL(url), 4000);
     } catch (err) {
@@ -626,6 +651,7 @@ export const CertificatesPage: React.FC = () => {
             </div>
           ) : (
             <div className="mt-4 grid grid-cols-1 gap-3 text-xs md:grid-cols-2">
+              {replacementForId && <p className="text-sm text-navy-800 md:col-span-2">Preparing a replacement. Select the member on the original certificate.</p>}
               <label className="font-semibold text-navy-900">
                 Recipient Type
                 <select value={recipientType} onChange={(e) => setRecipientType(e.target.value as 'member' | 'external')} className="mt-1 w-full rounded-xl border border-slate-300 px-3 py-2 font-normal">
@@ -869,8 +895,9 @@ export const CertificatesPage: React.FC = () => {
                     <td className="py-2 uppercase text-[10px] font-bold">{c.status}</td>
                     <td className="py-2 flex flex-wrap gap-1.5">
                       <button type="button" onClick={() => void handleDownloadPdf(c)} className="rounded border border-slate-300 px-2 py-1 text-[11px]">PDF</button>
-                      {c.status === 'draft' && canPrepare && (
-                        <button type="button" onClick={() => void submitCertificateForApproval({ certificate: c, actorUid: uid, actorName }).then(loadData)} className="rounded bg-amber-500 px-2 py-1 text-[11px] font-semibold text-navy-950">Submit</button>
+                      {canPrepare && (c.status === 'draft' || c.status === 'revision_requested' ||
+                        (['approved', 'pending_approval'].includes(c.status) && c.approvalRulesVersion !== 1)) && (
+                        <button type="button" onClick={() => void submitCertificateForApproval({ certificate: c, actorUid: uid, actorName }).then(loadData).catch((err) => setToast({ kind: 'err', text: err.message }))} className="rounded bg-amber-500 px-2 py-1 text-[11px] font-semibold text-navy-950">{c.status === 'draft' ? 'Submit' : 'Resubmit for approval'}</button>
                       )}
                       {c.status === 'issued' && canRevoke && (
                         <button type="button" onClick={() => setRevokeTarget(c)} className="rounded border border-rose-300 px-2 py-1 text-[11px] font-semibold text-rose-700">Revoke</button>

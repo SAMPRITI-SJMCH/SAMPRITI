@@ -8,6 +8,7 @@ import {
   CheckCheck,
   CheckSquare,
   ClipboardCheck,
+  FileText,
   FolderKanban,
   Gavel,
   LayoutDashboard,
@@ -54,6 +55,7 @@ const MODULE_ICONS: Record<PortalModuleKey, React.ReactNode> = {
   leaderboard: <Trophy className="h-4 w-4" />,
   announcements: <Megaphone className="h-4 w-4" />,
   notifications: <Bell className="h-4 w-4" />,
+  documents: <FileText className="h-4 w-4" />,
   admin: <Settings className="h-4 w-4" />,
 };
 

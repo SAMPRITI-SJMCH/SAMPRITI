@@ -2,6 +2,7 @@ import {
   collection,
   doc,
   getDoc,
+  getDocFromServer,
   getDocs,
   limit,
   orderBy,
@@ -10,6 +11,7 @@ import {
   startAfter,
   where,
   writeBatch,
+  setDoc,
   type QueryConstraint,
   type QueryDocumentSnapshot,
 } from 'firebase/firestore';
@@ -25,6 +27,7 @@ import {
   isApprovalQuorumSatisfied,
   reserveSequenceRange,
   validateApprovalAction,
+  invalidateApprovalsForMaterialEdit,
   validateCertificateTemplateElements,
 } from '@/utils/credentialsEngine';
 import type {
@@ -213,6 +216,8 @@ export async function issueApprovedCertificate(params: {
   actorUid: string;
   actorName: string;
   issuerLine?: string;
+  institutionHeader?: string;
+  institutionSubheader?: string;
 }): Promise<{ certificate: CertificateRecord; snapshot: CertificateSnapshotVersion; verification: CredentialVerificationIndexRecord }> {
   const { db } = getFirebaseClient();
   const certRef = doc(db, COLLECTIONS.CERTIFICATES, params.certificateId);
@@ -240,8 +245,11 @@ export async function issueApprovedCertificate(params: {
       };
     }
 
-    if (!canTransitionCredentialStatus(cert.status, 'issued')) {
+    if (cert.approvalRulesVersion !== 1 || !canTransitionCredentialStatus(cert.status, 'issued')) {
       throw new Error(`Certificate cannot be issued from status "${cert.status}".`);
+    }
+    if (params.templateVersion.id !== cert.templateVersionId) {
+      throw new Error('The approved template version is unavailable.');
     }
     if (
       !isApprovalQuorumSatisfied({
@@ -301,7 +309,9 @@ export async function issueApprovedCertificate(params: {
       elementsSnapshot: params.templateVersion.elements,
       signatorySlotsSnapshot: params.templateVersion.signatorySlots,
       footerDisclaimer: params.templateVersion.footerDisclaimer,
-      approvalHistory: cert.approvalSlots,
+      ...(params.institutionHeader !== undefined ? { institutionHeader: params.institutionHeader } : {}),
+      ...(params.institutionSubheader !== undefined ? { institutionSubheader: params.institutionSubheader } : {}),
+      approvalHistory: cert.approvalSlots.map(({ note: _note, ...slot }) => slot),
       issuedByUid: params.actorUid,
       issuedByName: params.actorName,
       issuedAt: now,
@@ -309,19 +319,18 @@ export async function issueApprovedCertificate(params: {
 
     const snapshotHashSha256 = await computeCredentialSnapshotHash(snapshotBase);
     const snapshot: CertificateSnapshotVersion = { ...snapshotBase, snapshotHashSha256 };
-    const verification = buildMinimalVerificationIndexRecord({
+    const verification = { ...buildMinimalVerificationIndexRecord({
       snapshot,
       status: 'valid',
       credentialType: cert.categoryLabel,
       issuerLine: params.issuerLine,
       nowIso: now,
-    });
+    }), credentialId: cert.id };
 
     const updatedCert: CertificateRecord = {
       ...cert,
       referenceNumber,
       verificationId: candidateVerificationId,
-      templateVersionId: params.templateVersion.id,
       status: 'issued',
       issuedByUid: params.actorUid,
       issuedByName: params.actorName,
@@ -400,8 +409,33 @@ export async function getVerificationIndexRecord(
   verificationId: string,
 ): Promise<CredentialVerificationIndexRecord | null> {
   const { db } = getFirebaseClient();
-  const snap = await getDoc(doc(db, COLLECTIONS.CERTIFICATE_VERIFICATION_INDEX, verificationId));
+  const snap = await getDocFromServer(doc(db, COLLECTIONS.CERTIFICATE_VERIFICATION_INDEX, verificationId));
   return snap.exists() ? (snap.data() as CredentialVerificationIndexRecord) : null;
+}
+
+export async function listMemberCertificateSnapshots(
+  recipientUid: string, cursor?: QueryDocumentSnapshot | null,
+): Promise<PaginatedResult<CertificateSnapshotVersion>> {
+  const { db } = getFirebaseClient();
+  const constraints: QueryConstraint[] = [
+    where('recipientUid', '==', recipientUid), where('eventType', '==', 'issued'),
+    orderBy('issuedAt', 'desc'),
+  ];
+  if (cursor) constraints.push(startAfter(cursor));
+  const page = await getDocs(query(collection(db, COLLECTIONS.CERTIFICATE_VERSIONS),
+    ...constraints, limit(DEFAULT_PAGE_SIZE + 1)));
+  const docs = page.docs.slice(0, DEFAULT_PAGE_SIZE);
+  return {
+    items: docs.map((entry) => entry.data() as CertificateSnapshotVersion),
+    lastCursor: docs.at(-1) ?? null,
+    hasMore: page.size > DEFAULT_PAGE_SIZE,
+  };
+}
+
+export async function getCertificateLifecycle(id: string): Promise<CertificateRecord | null> {
+  const { db } = getFirebaseClient();
+  const snap = await getDoc(doc(db, COLLECTIONS.CERTIFICATES, id));
+  return snap.exists() ? snap.data() as CertificateRecord : null;
 }
 
 export async function listRecognitionRecords(options: {
@@ -486,12 +520,101 @@ export async function listCorrectionRequests(options: {
   };
 }
 
+export async function submitCertificateCorrection(params: {
+  credentialId: string;
+  uid: string;
+  name: string;
+  field: CredentialCorrectionRequest['requestedFields'][number];
+  description: string;
+}): Promise<void> {
+  const { db } = getFirebaseClient();
+  const description = params.description.trim();
+  if (description.length < 5 || description.length > 2000) throw new Error('Enter 5–2,000 characters.');
+  const ref = doc(collection(db, COLLECTIONS.CREDENTIAL_CORRECTION_REQUESTS));
+  const now = new Date().toISOString();
+  const record: CredentialCorrectionRequest = {
+    id: ref.id, credentialKind: 'certificate', credentialId: params.credentialId,
+    requestedByUid: params.uid, requestedByName: params.name, requestedFields: [params.field],
+    description, status: 'open', createdAt: now, updatedAt: now,
+  };
+  await setDoc(ref, record);
+}
+
+export async function updateCertificateCorrection(params: {
+  id: string;
+  uid: string;
+  name: string;
+  action: 'withdrawn' | 'under_review' | 'rejected' | 'approved_superseded';
+  note?: string;
+  replacementId?: string;
+}): Promise<void> {
+  const { db } = getFirebaseClient();
+  const ref = doc(db, COLLECTIONS.CREDENTIAL_CORRECTION_REQUESTS, params.id);
+  const now = new Date().toISOString();
+  await runTransaction(db, async (tx) => {
+    const request = (await tx.get(ref)).data() as CredentialCorrectionRequest | undefined;
+    if (!request || !['open', 'under_review'].includes(request.status)) {
+      throw new Error('This request is no longer open.');
+    }
+    const update = { status: params.action, updatedAt: now };
+    if (params.action === 'withdrawn') {
+      tx.update(ref, update);
+      return;
+    }
+    if (params.action === 'under_review') {
+      tx.update(ref, { ...update, reviewedByUid: params.uid, reviewedAt: now });
+      return;
+    }
+    const resolutionNote = params.note?.trim() || '';
+    if (resolutionNote.length < 5 || resolutionNote.length > 2000) throw new Error('Enter a 5–2,000 character resolution.');
+    const resolution = { ...update, resolvedByUid: params.uid, resolvedAt: now, resolutionNote };
+    if (params.action === 'rejected') {
+      tx.update(ref, resolution);
+      return;
+    }
+    const replacementId = params.replacementId?.trim() || '';
+    if (!/^[\w-]+$/.test(replacementId) || replacementId === request.credentialId) {
+      throw new Error('Select a different issued certificate as the replacement.');
+    }
+    const oldRef = doc(db, COLLECTIONS.CERTIFICATES, request.credentialId);
+    const replacementRef = doc(db, COLLECTIONS.CERTIFICATES, replacementId);
+    const [oldSnap, newSnap] = await Promise.all([tx.get(oldRef), tx.get(replacementRef)]);
+    const original = oldSnap.data() as CertificateRecord | undefined;
+    const replacement = newSnap.data() as CertificateRecord | undefined;
+    if (!original || !replacement || original.status !== 'issued' || replacement.status !== 'issued'
+      || original.recipientUid !== request.requestedByUid || original.recipientUid !== replacement.recipientUid
+      || replacement.replacementForId !== original.id
+      || replacement.supersedesId || !original.verificationId || !replacement.referenceNumber) {
+      throw new Error('The replacement must be an unlinked issued certificate for the same member.');
+    }
+    const history = { at: now, actorUid: params.uid, actorName: params.name, action: 'superseded' };
+    tx.update(oldRef, {
+      status: 'superseded', supersededById: replacement.id, updatedAt: now,
+      history: [...original.history, history],
+    });
+    tx.update(replacementRef, {
+      supersedesId: original.id, updatedAt: now,
+      history: [...replacement.history, { ...history, action: 'updated' }],
+    });
+    tx.update(doc(db, COLLECTIONS.CERTIFICATE_VERIFICATION_INDEX, original.verificationId), {
+      credentialId: original.id, status: 'superseded', supersededByRef: replacement.referenceNumber, updatedAt: now,
+    });
+    tx.update(ref, { ...resolution, replacementCredentialId: replacement.id });
+  });
+}
+
 export async function getCertificateTemplate(
   templateId: string,
 ): Promise<CertificateTemplateRecord | null> {
   const { db } = getFirebaseClient();
   const snap = await getDoc(doc(db, COLLECTIONS.CERTIFICATE_TEMPLATES, templateId));
   return snap.exists() ? (snap.data() as CertificateTemplateRecord) : null;
+}
+
+export async function getCertificateTemplateVersion(id: string): Promise<CertificateTemplateVersion | null> {
+  const { db } = getFirebaseClient();
+  const snapshot = await getDoc(doc(db, COLLECTIONS.CERTIFICATE_TEMPLATE_VERSIONS, id));
+  return snapshot.exists() ? snapshot.data() as CertificateTemplateVersion : null;
 }
 
 export async function listCertificateTemplateVersions(
@@ -610,6 +733,10 @@ export async function submitCertificateForApproval(params: {
   const updated: CertificateRecord = {
     ...params.certificate,
     status: 'pending_approval',
+    approvalRulesVersion: 1,
+    approvalSlots: invalidateApprovalsForMaterialEdit(
+      params.certificate.approvalSlots, params.certificate.contentRevision,
+    ).resetSlots,
     history: [
       ...params.certificate.history,
       { at: now, actorUid: params.actorUid, actorName: params.actorName, action: 'submitted_for_approval' },
@@ -650,6 +777,7 @@ export async function decideCertificateApprovalSlot(params: {
     });
     if (!check.ok) throw new Error(check.error || 'Approval rejected.');
 
+    if (cert.status !== 'pending_approval') throw new Error('Only pending certificates can be reviewed.');
     const nextSlots: CredentialApprovalSlot[] = cert.approvalSlots.map((s) =>
       s.slotId === params.slotId
         ? {
@@ -659,7 +787,6 @@ export async function decideCertificateApprovalSlot(params: {
             actorName: params.actorName,
             ...(params.actorDesignation ? { actorDesignation: params.actorDesignation } : {}),
             actedAt: now,
-            ...(params.note ? { note: params.note } : {}),
           }
         : s,
     );
@@ -692,7 +819,6 @@ export async function decideCertificateApprovalSlot(params: {
           actorUid: params.actorUid,
           actorName: params.actorName,
           action: params.decision === 'revision_requested' ? 'revision_requested' : satisfied ? 'fully_approved' : 'approved_slot',
-          ...(params.note ? { note: params.note } : {}),
         },
       ],
       updatedAt: now,
@@ -738,6 +864,7 @@ export async function revokeIssuedCertificate(params: {
 
     if (cert.verificationId) {
       tx.update(doc(db, COLLECTIONS.CERTIFICATE_VERIFICATION_INDEX, cert.verificationId), {
+        credentialId: cert.id,
         status: 'revoked',
         revokedDate: now.slice(0, 10),
         revocationSummary: 'Revoked by authorized society administration.',

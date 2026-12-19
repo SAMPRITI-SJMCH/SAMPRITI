@@ -44,6 +44,12 @@ const LazyCertificateDesignerPage = React.lazy(() =>
 const LazyCertificatesPage = React.lazy(() =>
   import('@/pages/CertificatesPage').then((m) => ({ default: m.CertificatesPage })),
 );
+const LazyMemberDocumentVaultPage = React.lazy(() =>
+  import('@/pages/MemberDocumentVaultPage').then((m) => ({ default: m.MemberDocumentVaultPage })),
+);
+const LazyCertificateVerificationPage = React.lazy(() =>
+  import('@/pages/CertificateVerificationPage').then((m) => ({ default: m.CertificateVerificationPage })),
+);
 
 const CertificatesRouteGuard: React.FC = () => {
   const { effectiveRole } = useAuth();
@@ -150,7 +156,7 @@ const AdminStudioRouteGuard: React.FC = () => {
 };
 
 const ProtectedPortalRoutes: React.FC = () => {
-  const { gateState, missingEnvKeys, authError } = useAuth();
+  const { gateState, missingEnvKeys, authError, identity } = useAuth();
   const [pushToast, setPushToast] = useState<{ title: string; body: string } | null>(null);
 
   useEffect(() => {
@@ -219,6 +225,8 @@ const ProtectedPortalRoutes: React.FC = () => {
                 <Route path="/contributions" element={<ContributionsPage />} />
                 <Route path="/reports" element={<ReportsPage />} />
                 <Route path="/certificates" element={<CertificatesRouteGuard />} />
+                <Route path="/documents" element={<React.Suspense fallback={<LoadingPortalScreen />}><LazyMemberDocumentVaultPage key={identity?.uid} /></React.Suspense>} />
+                <Route path="/verify/:verificationId?" element={<React.Suspense fallback={<LoadingPortalScreen />}><LazyCertificateVerificationPage /></React.Suspense>} />
                 <Route path="/members" element={<MembersDirectoryPage />} />
                 <Route path="/members/:uid" element={<MemberProfilePage />} />
                 <Route path="/credits" element={<PerformanceCreditsPage />} />

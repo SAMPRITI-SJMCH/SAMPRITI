@@ -316,6 +316,7 @@ export const DEFAULT_PUBLISHED_CONFIG: PublishedPortalConfiguration = {
       { moduleKey: 'leaderboard', label: 'Leaderboard', route: '/leaderboard', visible: true, minTier: 'member', sortOrder: 15 },
       { moduleKey: 'announcements', label: 'Announcements', route: '/announcements', visible: true, minTier: 'member', sortOrder: 16 },
       { moduleKey: 'notifications', label: 'Notifications', route: '/notifications', visible: true, minTier: 'member', sortOrder: 17 },
+      { moduleKey: 'documents', label: 'My Documents', route: '/documents', visible: true, minTier: 'member', sortOrder: 17 },
       { moduleKey: 'admin', label: 'Admin Studio', route: '/admin', visible: true, minTier: 'secretary', sortOrder: 18 },
     ],
   },
@@ -592,6 +593,8 @@ export function hydratePublishedConfig(
           Array.isArray(rawPublished.navigation?.items) && rawPublished.navigation.items.length > 0
             ? [...rawPublished.navigation.items]
             : [...base.navigation.items];
+        const documentsNav = base.navigation.items.find((item) => item.moduleKey === 'documents');
+        if (documentsNav && !rawItems.some((item) => item.moduleKey === 'documents')) rawItems.push(documentsNav);
         if (!rawItems.some((item) => item.moduleKey === 'my_work')) {
           const dashIdx = rawItems.findIndex((item) => item.moduleKey === 'dashboard');
           const myWorkNav = {

@@ -29,7 +29,7 @@ const server = await createServer({ envDir: false, base: '/', server: { watch: n
 await server.listen();
 try {
   const { spawn } = await import('node:child_process');
-  const child = spawn(process.execPath, [createRequire(import.meta.url).resolve('@playwright/test/cli'), 'test'],
+  const child = spawn(process.execPath, [createRequire(import.meta.url).resolve('@playwright/test/cli'), 'test', ...process.argv.slice(2)],
     { stdio: 'inherit' });
   process.exitCode = await new Promise(resolve => child.on('exit', code => resolve(code ?? 1)));
 } finally { await server.close(); }

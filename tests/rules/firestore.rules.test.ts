@@ -4949,6 +4949,87 @@ describe('5D.2C.1: direct untrusted client writes', () => {
 });
 
 describe('26. Phase 5D.3C-A — Certification, Recognition & Official Letters Security', () => {
+  it('binds committee and sequential decisions to distinct, authenticated approvers', async () => {
+    const admin = testEnv.authenticatedContext('admin1', {
+      email: 'official-society@example.org', email_verified: true,
+    }).firestore();
+    const secretary = testEnv.authenticatedContext('sec1', { email: 'sec1@example.org', email_verified: true }).firestore();
+    const slots = [0, 1, 2].map((i) => ({ slotId: String(i), status: 'pending' }));
+    const adminVote = (index: number) => ({ ...slots[index], status: 'approved', actorUid: 'admin1' });
+    await testEnv.withSecurityRulesDisabled(async (ctx) => {
+      const db = ctx.firestore();
+      for (const mode of ['committee', 'sequential']) {
+        await setDoc(doc(db, 'certificates', mode), {
+          id: mode, status: 'pending_approval', preparedByUid: 'mem2', recipientUid: 'mem1',
+          approvalRulesVersion: 1, approvalMode: mode, approvalSlots: slots.slice(0, mode === 'committee' ? 3 : 2),
+          committeeQuorum: 2, contentRevision: 2, referenceNumber: null, verificationId: null,
+        });
+      }
+    });
+    const committee = doc(admin, 'certificates', 'committee');
+    await assertFails(updateDoc(committee, { status: 'approved', approvedContentRevision: 2,
+      approvalSlots: [adminVote(0), { ...adminVote(1), actorUid: 'sec1' }, slots[2]] }));
+    await assertFails(updateDoc(committee, { status: 'approved', approvedContentRevision: 2,
+      approvalSlots: [adminVote(0), slots[1], slots[2]] }));
+    await assertSucceeds(updateDoc(committee, { approvalSlots: [adminVote(0), slots[1], slots[2]] }));
+    await assertFails(updateDoc(committee, { approvalSlots: [adminVote(0), adminVote(1), slots[2]] }));
+    await assertSucceeds(updateDoc(doc(secretary, 'certificates', 'committee'), {
+      status: 'approved', approvedContentRevision: 2,
+      approvalSlots: [adminVote(0), slots[1], { ...adminVote(2), actorUid: 'sec1' }],
+    }));
+    const sequential = doc(admin, 'certificates', 'sequential');
+    await assertFails(updateDoc(sequential, { approvalSlots: [slots[0], adminVote(1)] }));
+    await assertSucceeds(updateDoc(sequential, { approvalSlots: [adminVote(0), slots[1]] }));
+  });
+
+  it('isolates vault snapshots and binds correction requests to an owned issued certificate', async () => {
+    const admin = testEnv.authenticatedContext('admin1', {
+      email: 'official-society@example.org', email_verified: true,
+    }).firestore();
+    const owner = testEnv.authenticatedContext('mem1').firestore();
+    const peer = testEnv.authenticatedContext('mem2').firestore();
+    const anonymous = testEnv.unauthenticatedContext().firestore();
+    await testEnv.withSecurityRulesDisabled(async (ctx) => {
+      const db = ctx.firestore();
+      await setDoc(doc(db, 'certificates', 'private-cert'), {
+        id: 'private-cert', recipientUid: 'mem1', status: 'issued', reviewerInternalNote: 'Staff only',
+      });
+      await setDoc(doc(db, 'certificate_versions', 'private-cert__issued'), {
+        id: 'private-cert__issued', recipientUid: 'mem1', eventType: 'issued', issuedAt: '2026-12-19',
+      });
+    });
+    const vaultQuery = (db: typeof owner) => query(collection(db, 'certificate_versions'),
+      where('recipientUid', '==', 'mem1'), where('eventType', '==', 'issued'), orderBy('issuedAt', 'desc'));
+    expect((await assertSucceeds(getDocs(vaultQuery(owner)))).size).toBe(1);
+    await assertFails(getDocs(vaultQuery(peer)));
+    await assertFails(getDocs(vaultQuery(anonymous)));
+    await assertFails(getDoc(doc(owner, 'certificates', 'private-cert')));
+    await assertFails(updateDoc(doc(owner, 'certificate_versions', 'private-cert__issued'), { title: 'edited' }));
+    const create = {
+      id: 'request-vault', credentialId: 'private-cert', credentialKind: 'certificate',
+      requestedByUid: 'mem1', requestedByName: 'Member One', requestedFields: ['spelling'],
+      description: 'Correct my name', status: 'open', createdAt: 'now', updatedAt: 'now',
+    };
+    const requestRef = (db: typeof owner) => doc(db, 'credential_correction_requests', create.id);
+    await assertFails(setDoc(requestRef(peer), { ...create, requestedByUid: 'mem2' }));
+    await assertSucceeds(setDoc(requestRef(owner), create));
+    await assertFails(getDoc(requestRef(peer)));
+    await assertFails(updateDoc(requestRef(owner), { status: 'under_review' }));
+    await assertFails(updateDoc(requestRef(owner), { status: 'withdrawn', description: 'Edited after submission' }));
+    await assertSucceeds(updateDoc(requestRef(admin), {
+      status: 'under_review', reviewedByUid: 'admin1', reviewedAt: 'review', updatedAt: 'review',
+    }));
+    await assertFails(updateDoc(requestRef(admin), {
+      status: 'approved_superseded', replacementCredentialId: 'invented',
+      resolutionNote: 'Not linked', resolvedByUid: 'admin1', resolvedAt: 'resolve', updatedAt: 'resolve',
+    }));
+    await assertSucceeds(updateDoc(requestRef(admin), {
+      status: 'rejected', resolutionNote: 'Original is correct',
+      resolvedByUid: 'admin1', resolvedAt: 'resolve', updatedAt: 'resolve',
+    }));
+    await assertFails(updateDoc(requestRef(owner), { status: 'withdrawn' }));
+  });
+
   it('enforces restricted high-trust perms, non-self-approval, immutable snapshots, anti-enumeration, monotonic counters, and executive-only letter isolation', async () => {
     const adminDb = testEnv
       .authenticatedContext('admin1', { email: 'official-society@example.org', email_verified: true })
@@ -4997,6 +5078,7 @@ describe('26. Phase 5D.3C-A — Certification, Recognition & Official Letters Se
         id: 'tpl_cert_1__v1',
         templateId: 'tpl_cert_1',
         versionNumber: 1,
+        layout: {}, elements: [], signatorySlots: [], footerDisclaimer: '',
       }),
     );
     // Least privilege (Phase 5D.3C-B.3): ordinary members CANNOT read unpublished drafts or full editable source templates
@@ -5035,22 +5117,28 @@ describe('26. Phase 5D.3C-A — Certification, Recognition & Official Letters Se
       }),
     );
 
+    const slot = { slotId: 'slot_1', status: 'pending' };
+    const approval = { status: 'approved', approvedContentRevision: 1,
+      approvalSlots: [{ ...slot, status: 'approved', actorUid: 'admin1' }] };
     // Secretary prepares draft for mem1 and submits for approval
     await assertSucceeds(
       setDoc(doc(secDb, 'certificates', 'cert_1'), {
         id: 'cert_1',
+        recipientName: 'Member One', title: 'Certificate One', citation: 'Participation',
+        templateVersionId: 'tpl_cert_1__v1', history: [],
         preparedByUid: 'sec1',
         recipientUid: 'mem1',
         status: 'draft',
         referenceNumber: null,
         verificationId: null,
         contentRevision: 1,
+        approvalMode: 'single', committeeQuorum: 1, approvalSlots: [slot],
       }),
     );
     // Ordinary member cannot read unpublished draft
     await assertFails(getDoc(doc(mem1Db, 'certificates', 'cert_1')));
     await assertSucceeds(
-      updateDoc(doc(secDb, 'certificates', 'cert_1'), { status: 'pending_approval' }),
+      updateDoc(doc(secDb, 'certificates', 'cert_1'), { status: 'pending_approval', approvalRulesVersion: 1 }),
     );
 
     // Self-approval by preparer (sec1) denied
@@ -5058,10 +5146,9 @@ describe('26. Phase 5D.3C-A — Certification, Recognition & Official Letters Se
       updateDoc(doc(secDb, 'certificates', 'cert_1'), { status: 'approved', approvedContentRevision: 1 }),
     );
 
-    // Super Admin approves (distinct from preparer & recipient)
-    await assertSucceeds(
-      updateDoc(doc(adminDb, 'certificates', 'cert_1'), { status: 'approved', approvedContentRevision: 1 }),
-    );
+    // Super Admin approves (distinct from preparer & recipient); status alone is insufficient.
+    await assertFails(updateDoc(doc(adminDb, 'certificates', 'cert_1'), { status: 'approved', approvedContentRevision: 1 }));
+    await assertSucceeds(updateDoc(doc(adminDb, 'certificates', 'cert_1'), approval));
 
     // Built-in secretary CANNOT issue (certificates.issue is restricted)
     await assertFails(
@@ -5091,14 +5178,32 @@ describe('26. Phase 5D.3C-A — Certification, Recognition & Official Letters Se
     );
 
     // Super Admin issues certificate, writes immutable snapshot, dedupe lock, and verification index
-    await assertSucceeds(
-      updateDoc(doc(adminDb, 'certificates', 'cert_1'), {
-        status: 'issued',
-        referenceNumber: 'SMP/2026-27/CERT/0001',
-        verificationId: '0123456789abcdef0123456789abcdef',
-        snapshotHashSha256: 'a'.repeat(64),
-      }),
-    );
+    const refNumber = 'SMP/2026-27/CERT/0001';
+    const verificationId = '0123456789abcdef0123456789abcdef';
+    const issueEvent = { action: 'issued', actorUid: 'admin1' };
+    const issued = { status: 'issued', referenceNumber: refNumber, verificationId,
+      snapshotHashSha256: 'a'.repeat(64), issuedByUid: 'admin1', history: [issueEvent] };
+    const snapshot = { id: 'cert_1__issued', credentialId: 'cert_1', eventType: 'issued',
+      recipientUid: 'mem1', recipientName: 'Member One', title: 'Certificate One', citation: 'Participation',
+      referenceNumber: refNumber, verificationId, templateVersionId: 'tpl_cert_1__v1',
+      snapshotHashSha256: issued.snapshotHashSha256, layoutSnapshot: {}, elementsSnapshot: [],
+      signatorySlotsSnapshot: [], footerDisclaimer: '' };
+    const certRef = doc(adminDb, 'certificates', 'cert_1');
+    const indexRef = doc(adminDb, 'certificate_verification_index', verificationId);
+    await assertFails(updateDoc(certRef, issued));
+    await assertFails(setDoc(doc(adminDb, 'certificate_versions', snapshot.id), snapshot));
+    const verification = { credentialId: 'cert_1', kind: 'certificate', verificationId, referenceNumber: refNumber, status: 'valid' };
+    await assertFails(setDoc(indexRef, verification));
+    const mismatched = writeBatch(adminDb);
+    mismatched.update(certRef, issued);
+    mismatched.set(doc(adminDb, 'certificate_versions', snapshot.id), { ...snapshot, title: 'Unapproved title' });
+    mismatched.set(indexRef, verification);
+    await assertFails(mismatched.commit());
+    const issuance = writeBatch(adminDb);
+    issuance.update(certRef, issued);
+    issuance.set(doc(adminDb, 'certificate_versions', snapshot.id), snapshot);
+    issuance.set(indexRef, verification);
+    await assertSucceeds(issuance.commit());
     await assertSucceeds(
       setDoc(doc(adminDb, 'certificate_dedupe', 'cert__part__2026__evt1__mem1'), {
         id: 'cert__part__2026__evt1__mem1',
@@ -5113,14 +5218,6 @@ describe('26. Phase 5D.3C-A — Certification, Recognition & Official Letters Se
         credentialId: 'cert_2',
       }),
     );
-    await assertSucceeds(
-      setDoc(doc(adminDb, 'certificate_versions', 'cert_1__issued'), {
-        id: 'cert_1__issued',
-        credentialId: 'cert_1',
-        recipientUid: 'mem1',
-        referenceNumber: 'SMP/2026-27/CERT/0001',
-      }),
-    );
     await assertFails(updateDoc(doc(adminDb, 'certificate_versions', 'cert_1__issued'), { referenceNumber: 'TAMPER' }));
     await assertFails(deleteDoc(doc(adminDb, 'certificate_versions', 'cert_1__issued')));
 
@@ -5129,13 +5226,6 @@ describe('26. Phase 5D.3C-A — Certification, Recognition & Official Letters Se
     await assertFails(getDoc(doc(mem2Db, 'certificates', 'cert_1')));
 
     // Verification index: point get allowed for signed-in member, denied for unauth, list ALWAYS denied
-    await assertSucceeds(
-      setDoc(doc(adminDb, 'certificate_verification_index', '0123456789abcdef0123456789abcdef'), {
-        verificationId: '0123456789abcdef0123456789abcdef',
-        referenceNumber: 'SMP/2026-27/CERT/0001',
-        status: 'valid',
-      }),
-    );
     await assertSucceeds(
       getDoc(doc(mem2Db, 'certificate_verification_index', '0123456789abcdef0123456789abcdef')),
     );
@@ -5148,12 +5238,13 @@ describe('26. Phase 5D.3C-A — Certification, Recognition & Official Letters Se
     await assertFails(
       updateDoc(doc(adminDb, 'certificates', 'cert_1'), { status: 'revoked', revocationReason: 'bad' }),
     );
-    await assertSucceeds(
-      updateDoc(doc(adminDb, 'certificates', 'cert_1'), {
-        status: 'revoked',
-        revocationReason: 'Issued in error — duplicate workshop entry',
-      }),
-    );
+    const revocation = writeBatch(adminDb);
+    revocation.update(certRef, { status: 'revoked', revokedByUid: 'admin1',
+      history: [issueEvent, { action: 'revoked', actorUid: 'admin1' }],
+      revocationReason: 'Issued in error — duplicate workshop entry' });
+    await assertFails(updateDoc(indexRef, { status: 'revoked' }));
+    revocation.update(indexRef, { status: 'revoked' });
+    await assertSucceeds(revocation.commit());
     await assertFails(updateDoc(doc(adminDb, 'certificates', 'cert_1'), { status: 'issued' }));
     await assertFails(deleteDoc(doc(adminDb, 'certificates', 'cert_1')));
 

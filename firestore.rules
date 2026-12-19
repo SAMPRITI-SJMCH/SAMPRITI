@@ -3532,16 +3532,126 @@ service cloud.firestore {
       allow delete: if false;
     }
 
+    // The certificate wizard supports one, two, or three slots. Keep the
+    // rules bounded to that shape; arbitrary length lists cannot be iterated.
+    function certificateSlotsValid(d) {
+      return d.approvalSlots is list && (
+        (d.approvalMode == 'single' && d.approvalSlots.size() == 1)
+        || (d.approvalMode in ['joint', 'sequential'] && d.approvalSlots.size() == 2)
+        || (d.approvalMode == 'committee' && d.approvalSlots.size() == 3 && d.committeeQuorum == 2)
+      );
+    }
+
+    function cleanCertificateSlot(slot) {
+      return slot.status == 'pending' && !slot.keys().hasAny(['actorUid','actorName','actorDesignation','actedAt','note']);
+    }
+
+    function certificateSlotsReset(d) {
+      return certificateSlotsValid(d)
+        && cleanCertificateSlot(d.approvalSlots[0])
+        && (d.approvalSlots.size() < 2 || cleanCertificateSlot(d.approvalSlots[1]))
+        && (d.approvalSlots.size() < 3 || cleanCertificateSlot(d.approvalSlots[2]));
+    }
+
+    function signedCertificateSlot(slot) {
+      return slot.status == 'approved' && slot.actorUid is string;
+    }
+
+    function distinctCertificateSlots(a, b) {
+      return signedCertificateSlot(a) && signedCertificateSlot(b) && a.actorUid != b.actorUid;
+    }
+
+    function certificateQuorum(d) {
+      let s = d.approvalSlots;
+      return certificateSlotsValid(d) && (
+        (s.size() == 1 && signedCertificateSlot(s[0]))
+        || (s.size() == 2 && distinctCertificateSlots(s[0], s[1]))
+        || (s.size() == 3 && (
+          distinctCertificateSlots(s[0], s[1]) || distinctCertificateSlots(s[0], s[2]) || distinctCertificateSlots(s[1], s[2])
+        ))
+      );
+    }
+
+    function otherCertificateSlot(old, next, index) {
+      return old.size() <= index || (old[index] == next[index]
+        && (!signedCertificateSlot(old[index]) || old[index].actorUid != request.auth.uid));
+    }
+
+    function changedCertificateSlot(old, next, i, j, k, action) {
+      return old.size() > i && old[i].status != 'approved'
+        && next[i].status == action && next[i].actorUid == request.auth.uid
+        && next[i].diff(old[i]).affectedKeys().hasOnly(['status','actorUid','actorName','actorDesignation','actedAt'])
+        && otherCertificateSlot(old, next, j) && otherCertificateSlot(old, next, k);
+    }
+
+    function validCertificateDecision(old, next) {
+      let a = old.approvalSlots;
+      let b = next.approvalSlots;
+      let action = next.status == 'revision_requested' ? 'revision_requested' : 'approved';
+      return certificateSlotsValid(old) && a.size() == b.size()
+        && (
+          changedCertificateSlot(a, b, 0, 1, 2, action)
+          || ((old.approvalMode != 'sequential' || action != 'approved' || signedCertificateSlot(a[0]))
+            && changedCertificateSlot(a, b, 1, 0, 2, action))
+          || changedCertificateSlot(a, b, 2, 0, 1, action)
+        )
+        && (next.status == 'approved'
+          ? certificateQuorum(next) && next.approvedContentRevision == old.contentRevision
+          : (next.status == 'revision_requested' || !certificateQuorum(next))
+            && !next.diff(old).affectedKeys().hasAny(['approvedContentRevision']));
+    }
+
+    function certificatePath(id) {
+      return /databases/$(database)/documents/certificates/$(id);
+    }
+
+    function recipientCertificate(d) {
+      return d.recipientUid == request.auth.uid && d.status in ['issued','revoked','superseded','archived'];
+    }
+
+    function validCertificateReplacement(d) {
+      return !('replacementForId' in d) || (
+        d.replacementForId is string && d.replacementForId != d.id && d.recipientUid is string
+        && get(certificatePath(d.replacementForId)).data.recipientUid == d.recipientUid
+        && get(certificatePath(d.replacementForId)).data.status == 'issued'
+        && d.dedupeKey == 'certificate_replacement__' + d.replacementForId
+      );
+    }
+
+    function certificateVerificationPath(id) {
+      return /databases/$(database)/documents/certificate_verification_index/$(id);
+    }
+
+    function issuedCertificateSnapshotPath(id) {
+      return /databases/$(database)/documents/certificate_versions/$(id + '__issued');
+    }
+
+    function certificateHistoryAppended(old, next, action) {
+      let prior = old.get('history', []);
+      let entries = next.history;
+      let last = entries[prior.size()];
+      return entries.size() == prior.size() + 1 && entries == prior.concat([last])
+        && last.actorUid == request.auth.uid && last.action == action;
+    }
+
+    function matchesIssuedCertificateSnapshot(d) {
+      let cert = getAfter(certificatePath(d.credentialId)).data;
+      let template = get(/databases/$(database)/documents/certificate_template_versions/$(cert.templateVersionId)).data;
+      return cert.status == 'issued'
+        && d.recipientUid == cert.recipientUid && d.recipientName == cert.recipientName
+        && d.referenceNumber == cert.referenceNumber && d.verificationId == cert.verificationId
+        && d.title == cert.title && d.citation == cert.citation && d.templateVersionId == cert.templateVersionId
+        && d.snapshotHashSha256 == cert.snapshotHashSha256
+        && d.layoutSnapshot == template.layout && d.elementsSnapshot == template.elements
+        && d.signatorySlotsSnapshot == template.signatorySlots && d.footerDisclaimer == template.footerDisclaimer;
+    }
+
     match /certificates/{certId} {
+      allow get: if isActiveMember() && recipientCertificate(resource.data)
+        && !resource.data.keys().hasAny(['reviewerInternalNote','recipientEmailLower']);
       allow read: if isActiveMember()
         && (
-          (
-            ('recipientUid' in resource.data)
-            && resource.data.recipientUid == request.auth.uid
-            && ('status' in resource.data)
-            && resource.data.status in ['issued', 'revoked', 'superseded', 'archived']
-          )
-          || hasAnyPerm2('certificates.prepare', 'certificates.approve')
+          hasAnyPerm2('certificates.prepare', 'certificates.approve')
           || hasAnyPerm2('certificates.issue', 'certificates.revoke')
           || isSuperAdmin()
         );
@@ -3552,6 +3662,7 @@ service cloud.firestore {
         && request.resource.data.status == 'draft'
         && request.resource.data.referenceNumber == null
         && request.resource.data.verificationId == null
+        && validCertificateReplacement(request.resource.data)
         && (!('sessionId' in request.resource.data) || sessionNotArchived(request.resource.data.sessionId))
         && (hasPermission('certificates.prepare') || isSuperAdmin());
 
@@ -3560,59 +3671,111 @@ service cloud.firestore {
         && request.resource.data.preparedByUid == resource.data.preparedByUid
         && request.resource.data.recipientUid == resource.data.recipientUid
         && (
-          // Preparer editing own/draft/revision_requested or submitting for approval (never self-approving/issuing)
+          // Preparer may resubmit only with every approval reset.
           (
-            (hasPermission('certificates.prepare') || isSuperAdmin())
-            && resource.data.status in ['draft', 'revision_requested', 'approved', 'pending_approval']
-            && request.resource.data.status in ['draft', 'pending_approval', 'archived']
+            resource.data.status in ['draft', 'revision_requested', 'approved', 'pending_approval']
+            && request.resource.data.status in ['draft', 'pending_approval']
+            && hasPermission('certificates.prepare')
+            && (request.resource.data.status != 'pending_approval'
+              || (request.resource.data.approvalRulesVersion == 1 && certificateSlotsReset(request.resource.data)))
+            && validCertificateReplacement(request.resource.data)
             && request.resource.data.referenceNumber == resource.data.referenceNumber
             && request.resource.data.verificationId == resource.data.verificationId
             && (!('sessionId' in resource.data) || sessionNotArchived(resource.data.sessionId))
           )
           // Approver signing slots or deciding (strictly non-self-approval and non-self-recipient; content locked)
           || (
-            (hasPermission('certificates.approve') || isSuperAdmin())
+            resource.data.status == 'pending_approval'
+            && request.resource.data.status in ['pending_approval', 'revision_requested', 'approved']
+            && hasPermission('certificates.approve')
             && resource.data.preparedByUid != request.auth.uid
             && resource.data.recipientUid != request.auth.uid
-            && resource.data.status in ['pending_approval', 'revision_requested']
-            && request.resource.data.status in ['pending_approval', 'revision_requested', 'approved']
+            && resource.data.approvalRulesVersion == 1
             && request.resource.data.referenceNumber == resource.data.referenceNumber
             && request.resource.data.verificationId == resource.data.verificationId
             && request.resource.data.contentRevision == resource.data.contentRevision
             && request.resource.data.diff(resource.data).affectedKeys().hasOnly([
-              'status', 'approvalSlots', 'approvedContentRevision', 'history', 'reviewerInternalNote', 'updatedAt'
+              'status', 'approvalSlots', 'approvedContentRevision', 'history', 'updatedAt'
             ])
+            && validCertificateDecision(resource.data, request.resource.data)
             && (!('sessionId' in resource.data) || sessionNotArchived(resource.data.sessionId))
           )
           // Issuer transitioning strictly approved -> issued
           || (
-            (hasPermission('certificates.issue') || isSuperAdmin())
-            && resource.data.status == 'approved'
+            resource.data.status == 'approved'
             && request.resource.data.status == 'issued'
+            && resource.data.approvalRulesVersion == 1
+            && hasPermission('certificates.issue')
             && request.resource.data.referenceNumber is string
             && request.resource.data.verificationId is string
+            && request.resource.data.verificationId.matches('^[a-f0-9]{32}$')
             && request.resource.data.snapshotHashSha256 is string
-            && request.resource.data.approvedContentRevision == resource.data.contentRevision
+            && request.resource.data.issuedByUid == request.auth.uid
+            && certificateHistoryAppended(resource.data, request.resource.data, 'issued')
+            && validCertificateReplacement(request.resource.data)
+            && !exists(certificateVerificationPath(request.resource.data.verificationId))
+            && getAfter(issuedCertificateSnapshotPath(certId)).data.verificationId == request.resource.data.verificationId
+            && getAfter(certificateVerificationPath(request.resource.data.verificationId)).data.status == 'valid'
+            && getAfter(certificateVerificationPath(request.resource.data.verificationId)).data.referenceNumber == request.resource.data.referenceNumber
+            && resource.data.approvedContentRevision == resource.data.contentRevision
+            && certificateQuorum(resource.data)
+            && request.resource.data.diff(resource.data).affectedKeys().hasOnly([
+              'status','referenceNumber','verificationId','snapshotHashSha256','issuedByUid','issuedByName',
+              'issuedAt','history','updatedAt'
+            ])
             && (!('sessionId' in resource.data) || sessionNotArchived(resource.data.sessionId))
           )
           // Revoker transitioning issued -> revoked (reason >= 5 chars) or superseded, or revoked/superseded -> archived
           || (
-            (hasPermission('certificates.revoke') || isSuperAdmin())
+            resource.data.status in ['issued','revoked','superseded']
+            && hasPermission('certificates.revoke')
             && (
               (
                 resource.data.status == 'issued'
                 && request.resource.data.status == 'revoked'
                 && request.resource.data.revocationReason is string
                 && request.resource.data.revocationReason.size() >= 5
+                && request.resource.data.revokedByUid == request.auth.uid
+                && certificateHistoryAppended(resource.data, request.resource.data, 'revoked')
+                && getAfter(certificateVerificationPath(resource.data.verificationId)).data.status == 'revoked'
+                && request.resource.data.diff(resource.data).affectedKeys().hasOnly([
+                  'status','revocationReason','revokedByUid','revokedAt','history','updatedAt'
+                ])
               )
               || (
                 resource.data.status == 'issued'
                 && request.resource.data.status == 'superseded'
                 && request.resource.data.supersededById is string
+                && request.resource.data.supersededById != certId
+                && certificateHistoryAppended(resource.data, request.resource.data, 'superseded')
+                && getAfter(certificatePath(request.resource.data.supersededById)).data.supersedesId == certId
+                && getAfter(certificatePath(request.resource.data.supersededById)).data.recipientUid == resource.data.recipientUid
+                && getAfter(certificatePath(request.resource.data.supersededById)).data.status == 'issued'
+                && getAfter(certificateVerificationPath(resource.data.verificationId)).data.status == 'superseded'
+                && getAfter(certificateVerificationPath(resource.data.verificationId)).data.supersededByRef
+                  == getAfter(certificatePath(request.resource.data.supersededById)).data.referenceNumber
+                && request.resource.data.diff(resource.data).affectedKeys().hasOnly([
+                  'status','supersededById','history','updatedAt'
+                ])
+              )
+              || (
+                resource.data.status == 'issued' && request.resource.data.status == 'issued'
+                && !('supersedesId' in resource.data)
+                && request.resource.data.supersedesId is string
+                && request.resource.data.supersedesId == resource.data.replacementForId
+                && request.resource.data.supersedesId != certId
+                && certificateHistoryAppended(resource.data, request.resource.data, 'updated')
+                && get(certificatePath(request.resource.data.supersedesId)).data.status == 'issued'
+                && get(certificatePath(request.resource.data.supersedesId)).data.recipientUid == resource.data.recipientUid
+                && getAfter(certificatePath(request.resource.data.supersedesId)).data.supersededById == certId
+                && getAfter(certificatePath(request.resource.data.supersedesId)).data.status == 'superseded'
+                && request.resource.data.diff(resource.data).affectedKeys().hasOnly(['supersedesId','history','updatedAt'])
               )
               || (
                 resource.data.status in ['revoked', 'superseded']
                 && request.resource.data.status == 'archived'
+                && certificateHistoryAppended(resource.data, request.resource.data, 'archived')
+                && request.resource.data.diff(resource.data).affectedKeys().hasOnly(['status','history','updatedAt'])
               )
             )
             && request.resource.data.referenceNumber == resource.data.referenceNumber
@@ -3633,7 +3796,11 @@ service cloud.firestore {
         );
       allow create: if isActiveMember()
         && request.resource.data.id == versionId
-        && (hasAnyPerm2('certificates.issue', 'certificates.revoke') || isSuperAdmin());
+        && hasPermission('certificates.issue')
+        && request.resource.data.eventType == 'issued'
+        && versionId == request.resource.data.credentialId + '__issued'
+        && get(certificatePath(request.resource.data.credentialId)).data.status == 'approved'
+        && matchesIssuedCertificateSnapshot(request.resource.data);
       allow update, delete: if false;
     }
 
@@ -3643,10 +3810,31 @@ service cloud.firestore {
       allow list: if false;
       allow create: if isActiveMember()
         && request.resource.data.verificationId == verificationId
-        && (hasAnyPerm2('certificates.issue', 'letters.issue') || isSuperAdmin());
+        && verificationId.matches('^[a-f0-9]{32}$')
+        && request.resource.data.kind == 'certificate'
+        && request.resource.data.credentialId is string
+        && request.resource.data.status == 'valid'
+        && request.resource.data.keys().hasOnly([
+          'verificationId','credentialId','referenceNumber','kind','status','credentialType','categoryLabel','sessionLabel',
+          'recipientDisplayName','title','issuedDate','issuerLine','snapshotHashSha256','updatedAt'
+        ])
+        && hasPermission('certificates.issue')
+        && get(certificatePath(request.resource.data.credentialId)).data.status == 'approved'
+        && getAfter(certificatePath(request.resource.data.credentialId)).data.status == 'issued'
+        && getAfter(certificatePath(request.resource.data.credentialId)).data.verificationId == verificationId
+        && getAfter(certificatePath(request.resource.data.credentialId)).data.referenceNumber == request.resource.data.referenceNumber;
       allow update: if isActiveMember()
         && request.resource.data.verificationId == verificationId
-        && (hasPermission('certificates.revoke') || isSuperAdmin())
+        && hasPermission('certificates.revoke')
+        && resource.data.status == 'valid'
+        && request.resource.data.credentialId is string
+        && (!('credentialId' in resource.data) || resource.data.credentialId == request.resource.data.credentialId)
+        && get(certificatePath(request.resource.data.credentialId)).data.status == 'issued'
+        && get(certificatePath(request.resource.data.credentialId)).data.verificationId == verificationId
+        && getAfter(certificatePath(request.resource.data.credentialId)).data.status == request.resource.data.status
+        && request.resource.data.diff(resource.data).affectedKeys().hasOnly([
+          'credentialId','status','revokedDate','revocationSummary','supersededByRef','updatedAt'
+        ])
         && request.resource.data.status in ['revoked', 'superseded'];
       allow delete: if false;
     }
@@ -3830,19 +4018,57 @@ service cloud.firestore {
       allow create: if isActiveMember()
         && request.resource.data.id == requestId
         && request.resource.data.requestedByUid == request.auth.uid
-        && request.resource.data.status == 'open';
+        && request.resource.data.status == 'open'
+        && request.resource.data.keys().hasOnly([
+          'id','credentialId','credentialKind','requestedByUid','requestedByName',
+          'requestedFields','description','status','createdAt','updatedAt'
+        ])
+        && request.resource.data.credentialKind == 'certificate'
+        && request.resource.data.credentialId is string
+        && get(certificatePath(request.resource.data.credentialId)).data.recipientUid == request.auth.uid
+        && get(certificatePath(request.resource.data.credentialId)).data.status == 'issued'
+        && request.resource.data.requestedFields is list
+        && request.resource.data.requestedFields.size() > 0
+        && request.resource.data.requestedFields.hasOnly(['spelling','designation','session','category','citation','other'])
+        && request.resource.data.description is string
+        && request.resource.data.description.size() >= 5 && request.resource.data.description.size() <= 2000;
       allow update: if isActiveMember()
-        && request.resource.data.id == requestId
-        && request.resource.data.requestedByUid == resource.data.requestedByUid
+        && resource.data.credentialKind == 'certificate'
+        && resource.data.status in ['open', 'under_review']
         && (
           (
             resource.data.requestedByUid == request.auth.uid
-            && resource.data.status in ['open', 'under_review']
             && request.resource.data.status == 'withdrawn'
+            && request.resource.data.diff(resource.data).affectedKeys().hasOnly(['status','updatedAt'])
           )
           || (
-            hasAnyPerm2('certificates.prepare', 'certificates.revoke')
-            || isSuperAdmin()
+            resource.data.requestedByUid != request.auth.uid
+            && (hasAnyPerm2('certificates.prepare', 'certificates.revoke') || isSuperAdmin())
+            && (
+              (resource.data.status == 'open' && request.resource.data.status == 'under_review'
+                && request.resource.data.diff(resource.data).affectedKeys().hasOnly(['status','updatedAt','reviewedByUid','reviewedAt'])
+                && request.resource.data.reviewedByUid == request.auth.uid
+                && request.resource.data.reviewedAt == request.resource.data.updatedAt)
+              || (
+                resource.data.status == 'under_review'
+                && request.resource.data.resolvedByUid == request.auth.uid
+                && request.resource.data.resolvedAt == request.resource.data.updatedAt
+                && request.resource.data.resolutionNote is string
+                && request.resource.data.resolutionNote.size() >= 5 && request.resource.data.resolutionNote.size() <= 2000
+                && request.resource.data.diff(resource.data).affectedKeys().hasOnly([
+                  'status','updatedAt','resolvedByUid','resolvedAt','resolutionNote','replacementCredentialId'
+                ])
+                && (
+                  (request.resource.data.status == 'rejected' && !('replacementCredentialId' in request.resource.data))
+                  || (request.resource.data.status == 'approved_superseded'
+                    && (hasPermission('certificates.revoke') || isSuperAdmin())
+                    && request.resource.data.replacementCredentialId is string
+                    && get(certificatePath(resource.data.credentialId)).data.status == 'issued'
+                    && getAfter(certificatePath(resource.data.credentialId)).data.status == 'superseded'
+                    && getAfter(certificatePath(resource.data.credentialId)).data.supersededById == request.resource.data.replacementCredentialId)
+                )
+              )
+            )
           )
         );
       allow delete: if false;
