@@ -295,9 +295,12 @@ export function ungroupElements(
       .map((el) => el.groupId!),
   );
   if (groupIds.size === 0) return elements;
-  return elements.map((el) =>
-    el.groupId && groupIds.has(el.groupId) ? { ...el, groupId: undefined } : el,
-  );
+  return elements.map((el) => {
+    if (!el.groupId || !groupIds.has(el.groupId)) return el;
+    const { groupId: _removed, ...rest } = el;
+    void _removed;
+    return rest;
+  });
 }
 
 export function reorderElementZ(

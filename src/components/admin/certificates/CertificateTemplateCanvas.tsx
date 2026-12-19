@@ -385,7 +385,8 @@ export const CertificateTemplateCanvas: React.FC<CertificateTemplateCanvasProps>
             onClick={(e) => {
               if (!interactive) return;
               e.stopPropagation();
-              onSelectElement?.(el.id, e.shiftKey);
+              // Unlocked elements are already selected on pointerDown; avoid double-toggling Shift+Click.
+              if (el.locked) onSelectElement?.(el.id, e.shiftKey);
             }}
             onDoubleClick={(e) => {
               if (!interactive || el.locked) return;
@@ -400,7 +401,7 @@ export const CertificateTemplateCanvas: React.FC<CertificateTemplateCanvasProps>
             }}
           >
             {renderBody()}
-            {interactive && !printPreview && isSelected && !el.locked && (
+            {interactive && !printPreview && isSelected && selectedIds.length === 1 && !el.locked && (
               <>
                 <div
                   data-rotate-handle={el.id}

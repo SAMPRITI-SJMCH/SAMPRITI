@@ -42,6 +42,22 @@ import type {
 
 const DEFAULT_PAGE_SIZE = 25;
 
+function stripUndefinedDeep<T>(value: T): T {
+  if (Array.isArray(value)) {
+    return value.map((item) => stripUndefinedDeep(item)) as unknown as T;
+  }
+  if (value && typeof value === 'object') {
+    const out: Record<string, unknown> = {};
+    for (const [k, v] of Object.entries(value as Record<string, unknown>)) {
+      if (v !== undefined) {
+        out[k] = stripUndefinedDeep(v);
+      }
+    }
+    return out as T;
+  }
+  return value;
+}
+
 export interface PaginatedResult<T> {
   items: T[];
   lastCursor: QueryDocumentSnapshot | null;
@@ -80,7 +96,7 @@ export async function saveCertificateTemplateDraft(template: CertificateTemplate
   }
   const { db } = getFirebaseClient();
   await writeBatch(db)
-    .set(doc(db, COLLECTIONS.CERTIFICATE_TEMPLATES, template.id), template, { merge: false })
+    .set(doc(db, COLLECTIONS.CERTIFICATE_TEMPLATES, template.id), stripUndefinedDeep(template), { merge: false })
     .commit();
 }
 
@@ -116,14 +132,14 @@ export async function publishCertificateTemplateVersion(params: {
   };
 
   const batch = writeBatch(db);
-  batch.set(doc(db, COLLECTIONS.CERTIFICATE_TEMPLATES, params.template.id), {
+  batch.set(doc(db, COLLECTIONS.CERTIFICATE_TEMPLATES, params.template.id), stripUndefinedDeep({
     ...params.template,
     status: 'active',
     currentVersion: nextVersion,
     updatedByUid: params.publishedByUid,
     updatedAt: now,
-  });
-  batch.set(doc(db, COLLECTIONS.CERTIFICATE_TEMPLATE_VERSIONS, versionId), versionDoc);
+  }));
+  batch.set(doc(db, COLLECTIONS.CERTIFICATE_TEMPLATE_VERSIONS, versionId), stripUndefinedDeep(versionDoc));
   await batch.commit();
   return versionDoc;
 }
@@ -493,19 +509,19 @@ export async function saveCertificateTemplateDraftWithConflictCheck(params: {
       if (params.expectedRevisionToken !== undefined && serverRev !== params.expectedRevisionToken) {
         return { saved: current, conflict: true, serverTemplate: current };
       }
-      const next: CertificateTemplateRecord = {
+      const next: CertificateTemplateRecord = stripUndefinedDeep({
         ...params.template,
         revisionToken: serverRev + 1,
         updatedAt: new Date().toISOString(),
-      };
+      });
       tx.set(ref, next);
       return { saved: next, conflict: false };
     }
-    const created: CertificateTemplateRecord = {
+    const created: CertificateTemplateRecord = stripUndefinedDeep({
       ...params.template,
       revisionToken: 1,
       updatedAt: new Date().toISOString(),
-    };
+    });
     tx.set(ref, created);
     return { saved: created, conflict: false };
   });
@@ -535,7 +551,7 @@ export async function duplicateCertificateTemplate(params: {
     createdAt: now,
     updatedAt: now,
   };
-  await writeBatch(db).set(doc(db, COLLECTIONS.CERTIFICATE_TEMPLATES, copy.id), copy).commit();
+  await writeBatch(db).set(doc(db, COLLECTIONS.CERTIFICATE_TEMPLATES, copy.id), stripUndefinedDeep(copy)).commit();
   return copy;
 }
 
@@ -556,5 +572,5 @@ export async function setCertificateTemplateArchiveStatus(params: {
     lastEditedByName: params.actorName,
     updatedAt: now,
   };
-  await writeBatch(db).set(doc(db, COLLECTIONS.CERTIFICATE_TEMPLATES, params.template.id), updated).commit();
+  await writeBatch(db).set(doc(db, COLLECTIONS.CERTIFICATE_TEMPLATES, params.template.id), stripUndefinedDeep(updated)).commit();
 }

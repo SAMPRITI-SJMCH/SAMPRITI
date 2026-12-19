@@ -37,14 +37,38 @@
 | Part M — Version history & conflict `"Save Mine as Copy"` | **Fully implemented and verified** | `CertificateDesignerPage.tsx` + `credentials.repo.ts` |
 | Odia / Hindi complex-script PDF font shaping | **Deferred** | Honest live warning shown; requires bundled TTF/OpenType shaper |
 
-## 3. Exact Observed Test Results
+## 3. Exact Observed Test Results (Final Verification — Baseline `6e663c4` + Bugfixes)
 - `npm run typecheck` — **PASS (0 errors)**
-- `npm run test:unit` — **PASS (74/74 tests across 6 files; +2 new suites in `tests/unit/certificateDesigner.test.ts`)**
-- `npm --prefix functions run build` — **PASS (0 errors)**
-- `npm run build` — **PASS (`built in 27.00s`; lazy chunks: `CertificateStudioTab` 4.93 kB gzip, `CertificateDesignerPage` 13.10 kB gzip, `CertificateTemplateCanvas` 16.95 kB gzip)**
-- `npx firebase emulators:exec --only firestore,storage --project demo-sampriti-rules-test "npm run test:rules"` — **PASS (56/56 tests: 46 Firestore + 10 Storage)**
-- `npm run test:browser` — **53/54 PASS** on full run (5.5m; desktop `certificateDesigner.spec.ts` passed; mobile strict-mode heading selector tightened to `exact: true` immediately after to handle cloned copy alongside preset).
-- **Live Edge Evidence (`acceptance-artifacts/phase-5d-3c-b-2/`):** All 6 upgraded sample PDFs (~151–152 KB each), updated 6-template contact sheet, 1366×768 workspace, wording presets, signatory auto-space, and Canva background replacement modal captured cleanly (20s).
+- `npm run test:unit` — **PASS (74/74 tests across 6 files)**
+- `npm --prefix functions run build` — **PASS (0 errors, unchanged)**
+- `npm run build` — **PASS** (verified after bugfixes below)
+- `npx firebase emulators:exec --only firestore,storage --project demo-sampriti-rules-test "npm run test:rules"` — **PASS (56/56 tests: 46 Firestore + 10 Storage; `firestore.rules` unchanged)**
+- `npm run test:browser` — **PASS (54/54 tests across desktop & mobile in 4.9m)** — including both desktop and mobile `certificateDesigner.spec.ts` runs.
+- **Independent Step 6 Live Edge Verification (`verify-step6.mjs`):**
+  - `groupingAndUngrouping`: **PASS** (`groupedCount: 2`, `ungroupedCount: 0`)
+  - `rotationHandleAndNumeric`: **PASS** (`rotAfterDrag: 17`, `rotate(15deg)`)
+  - `backgroundReplacementNoOverlap`: **PASS** (`framesBefore: 1`, `framesAfter: 0`, `bgImgPresent: true`)
+  - `templatePersistenceReload`: **PASS** (`reloadedName: "Final Verification Template"`, `reloadedBgCount: 1`, `reloadedFrames: 0`)
+  - `mobileLibrarySelector`: **PASS** (`selectVisible: true`, `heritageHeadingVisible: true`, `exactHeadingCount: 1`)
+  - `mobileCertificateDesignerTest`: **PASS**
+
+## 4. Real Bugs Caught & Fixed During Final Verification
+1. **`Shift+Click` double-toggle (`CertificateTemplateCanvas.tsx`):** Unlocked elements fired `onSelectElement` on both `onPointerDown` and `onClick`, immediately un-toggling multi-select. Fixed so `onClick` selects only locked elements.
+2. **Overlapping multi-select handles (`CertificateTemplateCanvas.tsx`):** Individual floating rotate/resize handles rendered on every selected element simultaneously, intercepting clicks on nearby elements. Restricted handles to `selectedIds.length === 1`.
+3. **Floating rotation handle deselection (`CertificateDesignerPage.tsx`):** Releasing a drag on the floating rotate handle fired a trailing canvas background `click`, clearing selection. Added `justDraggedRef` guard.
+4. **Critical Firestore `undefined` crash on save after ungrouping (`credentials.repo.ts`, `certificateDesignerEngine.ts`):** `ungroupElements` set `groupId: undefined`, causing `Transaction.set()` to fail with `Unsupported field value: undefined`. Destructured `groupId` cleanly and added recursive `stripUndefinedDeep()` across all template Firestore writes.
+
+## 5. Honest Status of the 7 Explicitly Audited Items
+
+| Item | Status | Exact Verified Code Evidence |
+|---|---|---|
+| **Reusable institutional branding kit** | **Partially implemented** | `CertificateBrandingKit` schema exists in `src/types/domain.ts`; per-template Branding tab edits colors/footer in `CertificateDesignerPage.tsx`. Org-wide reusable Branding Kit editor tab persisting to `config_published/sampriti` is NOT yet wired. |
+| **Independent logo insertion and resizing** | **Partially implemented** | PNG/JPEG/WebP logo upload, drag move, and corner resize work (`handleImportImageElement`). `aspectRatioLocked: true` is stored on the model, but pointer resize math does not yet enforce locked aspect ratio. |
+| **Friendly inline dynamic field tokens** | **Partially implemented** | Left Field Picker renders friendly `[Field Label]` tokens via `formatFriendlyFieldToken`. The Right Properties `<textarea>` still edits raw `{{placeholder}}` syntax directly. |
+| **Drag-selection rectangle** | **Missing** | Multi-selection works via `Shift+Click` and `Ctrl+A`; no marquee rubber-band drag rectangle is implemented. |
+| **Historical version comparison** | **Missing** | Version history modal lists immutable published versions with *Restore as New* in `CertificateStudioTab.tsx`; side-by-side comparison of two versions is NOT implemented. |
+| **Cross-administrator template availability** | **Implemented (rules-enforced, unverified live)** | `firestore.rules` (L3436–L3450) allows all active members to read shared `certificate_templates` / `certificate_template_versions` and any `certificates.templates.manage` / `super_admin` to edit/publish. Multi-account switch test is not yet automated. |
+| **Concurrent editing conflict recovery** | **Implemented (transactional, unverified live)** | `saveCertificateTemplateDraftWithConflictCheck` uses Firestore `runTransaction` + `revisionToken`; conflict banner offers *Load Server Version*, *Save Mine as Copy*, and *Keep Mine & Retry*. Automated two-browser conflict test is not yet added. |
 
 ## 4. Visual Acceptance Evidence
 Stored locally (uncommitted) in `acceptance-artifacts/phase-5d-3c-b-2/` after restarting the isolated emulator and Vite preview.

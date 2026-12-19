@@ -163,6 +163,7 @@ export const CertificateDesignerPage: React.FC = () => {
   const bgInputRef = useRef<HTMLInputElement>(null);
   const imgInputRef = useRef<HTMLInputElement>(null);
   const autosaveTimerRef = useRef<number | null>(null);
+  const justDraggedRef = useRef(false);
   const dragStateRef = useRef<{
     mode: 'drag' | 'resize' | 'rotate';
     elementId: string;
@@ -489,6 +490,8 @@ export const CertificateDesignerPage: React.FC = () => {
     const onPointerUp = () => {
       if (dragStateRef.current) {
         dragStateRef.current = null;
+        justDraggedRef.current = true;
+        window.setTimeout(() => { justDraggedRef.current = false; }, 120);
         setGuides({});
       }
     };
@@ -1114,7 +1117,10 @@ export const CertificateDesignerPage: React.FC = () => {
               onStartDrag={(e, el) => startPointerOp('drag', e, el)}
               onStartResize={(e, el) => startPointerOp('resize', e, el)}
               onStartRotate={(e, el) => startPointerOp('rotate', e, el)}
-              onCanvasBackgroundClick={() => setSelectedIds([])}
+              onCanvasBackgroundClick={() => {
+                if (justDraggedRef.current) return;
+                setSelectedIds([]);
+              }}
             />
           </div>
         </main>
