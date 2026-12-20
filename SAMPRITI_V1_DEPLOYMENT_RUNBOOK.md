@@ -1,0 +1,41 @@
+# SAMPRITI v1 deployment runbook
+
+**Status: local candidate only.** Obtain explicit approval for the exact reviewed commit and each production change. The release target is `portal.sampriti.live`, Firebase project and Hosting site `union-management-system-e455e`, Firestore database `(default)`. Keep the separate public website project `sampriti-d6fcf` outside the change window.
+
+## Preconditions
+
+1. Record the release SHA, operators, artifact digest, the live Hosting version and release, the exported live Firestore rules source and release ID, index inventory, Auth provider and hostname policy, and the approved restore drill. Treat audit identifiers as observations to recheck immediately before the release.
+2. Capture the offline custodial backup in the [rollback runbook](./SAMPRITI_V1_ROLLBACK_RUNBOOK.md). Count and verify the 17 observed members, role assignments, event, active session, Auth references, and restricted records. Confirm impact with owners and schedule a staffed low-write window.
+3. Pin an immutable versioned release tag to the approved SHA in the institutional repository. Use a dedicated checkout, clean untracked build output and a separately authorized deploy identity. Use `release/v1.0.0` for stabilization and an independent development branch for ongoing work. Advance the protected production branch after smoke checks succeed.
+4. Rehearse the current frontend with the candidate Rules before publishing rules, and rehearse the new frontend against the audited legacy session shape and representative authorized accounts. Use the local demo profile for synthetic data and writes. Validate real popup and redirect Auth with an independently approved staging setup where available, then verify the portal origin during the staffed pilot. [Firebase Auth redirect guidance](https://firebase.google.com/docs/auth/web/redirect-best-practices)
+5. Stop if the production inventory differs from the audit and the changes have not been reviewed. The audited plan adds **21 composite indexes** to the 22 matching live indexes, keeps all existing definitions, and removes zero indexes and zero field overrides. The 43 exact definitions are in [firestore.indexes.json](./firestore.indexes.json). No data migration is required for the legacy pointer.
+
+## Commands for an approved window
+
+Load the six Firebase Web App settings from the institutional release-only profile into the process environment. Use the portal Web App with the approved auth domain. Keep this profile and IAM credentials out of normal dev shells, tests and Git. The build refuses disk dotenv fallbacks and pins the Spark settings. Leave emulators, Cloud Functions, binary Storage uploads, analytics and browser push disabled in the release build.
+
+```powershell
+# Run only after authorizing the reviewed release
+$env:SAMPRITI_RELEASE_PROJECT = 'union-management-system-e455e'
+$env:VITE_GIT_COMMIT_SHA = (git rev-parse HEAD).Trim()
+$env:SAMPRITI_RELEASE_SHA = $env:VITE_GIT_COMMIT_SHA
+npm ci
+npm run build:release
+# Stop on nonzero exit and verify dist/release-profile.json and the artifact digest.
+firebase firestore:indexes --project $env:SAMPRITI_RELEASE_PROJECT --database '(default)' --json
+
+$env:SAMPRITI_PRODUCTION_OPERATION = 'deploy:firestore'
+firebase deploy --only firestore:indexes --project $env:SAMPRITI_RELEASE_PROJECT
+# Wait for all 43 required definitions to be READY. Stop on any deletion prompt or drift.
+firebase deploy --only firestore:rules --project $env:SAMPRITI_RELEASE_PROJECT
+# Check the previous frontend, existing accounts, rule version and unchanged source counts.
+
+$env:SAMPRITI_PRODUCTION_OPERATION = 'deploy:hosting'
+firebase deploy --only hosting --project $env:SAMPRITI_RELEASE_PROJECT
+```
+
+Run each stage only after the preceding check succeeds. Use explicit project and scope every time. Avoid force options and broad deployments. The repository predeploy hooks require the matching portal operation and Hosting artifact; they reject Functions, Storage and other projects. An externally invoked CLI or Console remains subject to IAM and operator controls. No changes to DNS, Auth accounts, roles, historical records, billing or the public website are part of this sequence. [Firebase CLI index guidance](https://firebase.google.com/docs/firestore/query-data/indexing)
+
+## Pilot and acceptance
+
+With existing approved users, verify Google sign-in, current role and event visibility, current term, project/task navigation, an authorized test workflow explicitly approved for the pilot, newsletter drafts and submissions, meetings and announcements. Verify privileged routes and restricted letters in staging before accepting confidential content. Portal login may sync profile fields, so keep production account smoke checks inside the approved window. Check for index errors, authorization errors, quota and workflow stalls. Affected members retain the same Firebase project and UIDs. An app reload or sign-in may be needed. Compare existing event, roles and session metadata to the pre-release inventory and stop on drift. Keep the public recognition showcase disabled for the pilot and enable higher-quorum workflows only after independent staffing is approved.

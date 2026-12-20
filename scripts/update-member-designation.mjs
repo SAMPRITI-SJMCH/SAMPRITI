@@ -9,6 +9,7 @@
  * Usage:
  *   node scripts/update-member-designation.mjs --project=union-management-system-e455e --uid=<member-uid> --designation="Secretary / Super Admin" [--auth=cli-oauth] [--dry-run]
  */
+import { assertAdminTarget } from './firebase-target-guard.mjs';
 import { existsSync, readFileSync } from 'node:fs';
 import { createRequire } from 'node:module';
 import os from 'node:os';
@@ -35,7 +36,7 @@ function parseArgs() {
 }
 
 const args = parseArgs();
-const projectId = (args.project || process.env.GCLOUD_PROJECT || 'union-management-system-e455e').trim();
+const projectId = typeof args.project === 'string' ? args.project.trim() : '';
 const uid = (args.uid || '').trim();
 const nextDesignation = (args.designation || '').trim();
 const isDryRun = args['dry-run'] === 'true';
@@ -46,6 +47,7 @@ if (!uid || !nextDesignation || nextDesignation.length > 120) {
 }
 
 const isEmulator = Boolean(process.env.FIRESTORE_EMULATOR_HOST);
+assertAdminTarget(projectId, 'designation', { emulator: isEmulator, writes: !isDryRun, apply: args.apply === 'true' });
 
 function resolveCliAccessToken() {
   if (process.env.FIREBASE_CLI_ACCESS_TOKEN) return process.env.FIREBASE_CLI_ACCESS_TOKEN.trim();

@@ -4933,14 +4933,10 @@ describe('5D.2C.1: direct untrusted client writes', () => {
       updateDoc(doc(adminDb, 'contribution_claims', 'clm_valid'), { status: 'revoked', revocationReason: 'Confirmed duplicate entry' }),
     );
 
-    // Immutable institutional_report_versions
-    await assertSucceeds(
-      setDoc(doc(adminDb, 'institutional_report_versions', 'rpt_1_v1'), {
-        id: 'rpt_1_v1',
-        reportId: 'rpt_1',
-        versionNumber: 1,
-      }),
-    );
+    // A client cannot create an orphan version. Existing historical snapshots stay immutable.
+    const historical = { id: 'rpt_1_v1', reportId: 'rpt_1', versionNumber: 1 };
+    await assertFails(setDoc(doc(adminDb, 'institutional_report_versions', 'rpt_1_v1'), historical));
+    await seed('institutional_report_versions/rpt_1_v1', historical);
     await assertFails(
       updateDoc(doc(adminDb, 'institutional_report_versions', 'rpt_1_v1'), { versionNumber: 2 }),
     );
@@ -5500,5 +5496,80 @@ describe('Phase 5D.3C-E governance', () => {
     const originalSnapshot = await assertSucceeds(getDoc(version(owner)));
     expect(originalSnapshot.data()?.referenceNumber).toBe('phase-e/LTR/1');
     expect((await assertSucceeds(getDoc(letter(owner)))).data()?.status).toBe('superseded');
+  });
+});
+
+describe('v1 release stabilization', () => {
+  const as = (uid: string) => testEnv.authenticatedContext(uid, { email_verified: true }).firestore();
+  const pending = (slotId: string) => ({ slotId, status: 'pending', label: 'Officer' });
+  const vote = (slot: ReturnType<typeof pending>, uid: string) =>
+    ({ ...slot, status: 'approved', actorUid: uid, actorName: uid, actedAt: 'now' });
+
+  it('uses the legacy active-session identity when protecting pointer transitions', async () => {
+    const admin = as('admin1');
+    await testEnv.withSecurityRulesDisabled(async (context) => {
+      const db = context.firestore();
+      await setDoc(doc(db, 'academic_sessions/legacy-term'), { id: 'legacy-term', status: 'active' });
+      await setDoc(doc(db, 'academic_sessions/another-term'), { id: 'another-term', status: 'active' });
+      await setDoc(doc(db, 'system_settings/active_session'), { activeSessionId: 'legacy-term', activeSessionLabel: 'Legacy term' });
+    });
+    const pointer = doc(admin, 'system_settings/active_session');
+    await assertFails(setDoc(pointer, { sessionId: 'another-term', rolloverVersion: 2 }));
+    await assertSucceeds(setDoc(pointer, { sessionId: 'legacy-term', rolloverVersion: 2 }));
+  });
+
+  it('requires independent joint report votes and a matching atomic immutable snapshot', async () => {
+    const sec = as('sec1');
+    const admin = as('admin1');
+    const officer = as('mem1');
+    await testEnv.withSecurityRulesDisabled(async (context) => {
+      const db = context.firestore();
+      await setDoc(doc(db, 'role_definitions/report-officer'), { status: 'active', permissions: { 'reports.approve': true } });
+      await updateDoc(doc(db, 'members/mem1'), { customRoleId: 'report-officer' });
+    });
+    const reportRef = (db: typeof sec) => doc(db, 'institutional_reports/r1');
+    const versionRef = (db: typeof sec) => doc(db, 'institutional_report_versions/r1_v1');
+    const approvalSlots = [pending('slot_primary'), pending('slot_secondary')];
+    const draft = {
+      id: 'r1', referenceNumber: 'SMP/RPT/01', reportType: 'weekly_briefing', title: 'Briefing',
+      visibility: 'all_members', status: 'draft', currentVersion: 1, revisionToken: 1,
+      approvalMode: 'joint', approvalPolicyVersion: 1, approvalSlots, sections: [],
+      createdByUid: 'sec1', createdAt: 'then', updatedAt: 'then',
+    };
+    await assertSucceeds(setDoc(reportRef(sec), draft));
+    await assertFails(updateDoc(reportRef(sec), { approvalSlots: [vote(approvalSlots[0], 'sec1'), approvalSlots[1]], revisionToken: 2, updatedAt: 'now', status: 'under_review' }));
+    const first = [vote(approvalSlots[0], 'admin1'), approvalSlots[1]];
+    await assertSucceeds(updateDoc(reportRef(admin), { approvalSlots: first, revisionToken: 2, updatedAt: 'now', status: 'under_review' }));
+    const final = (uid: string) => ({
+      approvalSlots: [first[0], vote(approvalSlots[1], uid)], revisionToken: 3,
+      status: 'finalized', approvedByUid: uid, approvedByName: uid, approvedAt: 'now', updatedAt: 'now',
+    });
+    const finalize = (db: typeof sec, uid: string, title = draft.title) => {
+      const data = final(uid);
+      const batch = writeBatch(db);
+      batch.update(reportRef(db), data);
+      batch.set(versionRef(db), {
+        id: 'r1_v1', reportId: 'r1', referenceNumber: draft.referenceNumber, versionNumber: 1,
+        reportType: draft.reportType, title, sessionId: null, sections: [], approvalSlots: data.approvalSlots,
+        finalizedByUid: uid, finalizedByName: uid, finalizedAt: 'now', checksumSha256: 'a'.repeat(64),
+      });
+      return batch.commit();
+    };
+    await assertFails(finalize(admin, 'admin1'));
+    await assertFails(updateDoc(reportRef(officer), final('mem1')));
+    await assertFails(finalize(officer, 'mem1', 'Edited snapshot'));
+    await assertSucceeds(finalize(officer, 'mem1'));
+    await assertFails(updateDoc(versionRef(admin), { title: 'Rewritten' }));
+    await assertFails(updateDoc(reportRef(admin), { status: 'archived', title: 'Rewritten' }));
+  });
+
+  it('keeps legacy report drafts from being finalized without a fresh approval slate', async () => {
+    const admin = as('admin1');
+    await testEnv.withSecurityRulesDisabled(async (context) => {
+      await setDoc(doc(context.firestore(), 'institutional_reports/legacy'), {
+        id: 'legacy', status: 'under_review', createdByUid: 'sec1', revisionToken: 2,
+      });
+    });
+    await assertFails(updateDoc(doc(admin, 'institutional_reports/legacy'), { status: 'finalized' }));
   });
 });

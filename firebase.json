@@ -1,9 +1,11 @@
 {
   "firestore": {
+    "predeploy": ["node scripts/firebase-target-guard.mjs firestore"],
     "rules": "firestore.rules",
     "indexes": "firestore.indexes.json"
   },
   "storage": {
+    "predeploy": ["node scripts/firebase-target-guard.mjs storage"],
     "rules": "storage.rules"
   },
   "functions": [
@@ -18,11 +20,13 @@
         "*.local"
       ],
       "predeploy": [
+        "node scripts/firebase-target-guard.mjs functions",
         "npm --prefix \"$RESOURCE_DIR\" run build"
       ]
     }
   ],
   "hosting": {
+    "predeploy": ["node scripts/firebase-target-guard.mjs hosting"],
     "public": "dist",
     "ignore": [
       "firebase.json",

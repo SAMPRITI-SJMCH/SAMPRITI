@@ -26,6 +26,7 @@ import {
   buildOfficeBearersSnapshot,
   computeRolloverPreflight,
   computeSessionLeaderboard,
+  readActiveSessionIdentity,
 } from '@/services/db/sessions.repo';
 import {
   PERMISSION_CATALOG,
@@ -199,17 +200,10 @@ export async function getActiveSessionContextSpark(): Promise<{
     getDoc(doc(db, COLLECTIONS.SYSTEM_SETTINGS, 'active_session')).catch(() => null),
     getEffectivePublishedConfigSpark(),
   ]);
-  const sessionId =
-    pointerSnap && pointerSnap.exists() && pointerSnap.data().sessionId
-      ? String(pointerSnap.data().sessionId)
-      : undefined;
-  const sessionLabel =
-    pointerSnap && pointerSnap.exists() && pointerSnap.data().academicCycle
-      ? String(pointerSnap.data().academicCycle)
-      : cfg.session.academicCycle;
+  const pointer = readActiveSessionIdentity(pointerSnap?.data() || {});
   return {
-    sessionId,
-    sessionLabel,
+    sessionId: pointer.sessionId || undefined,
+    sessionLabel: pointer.academicCycle || cfg.session.academicCycle,
     configVersionId: cfg.publishedVersionId,
     configVersionNumber: cfg.publishedVersionNumber,
   };
@@ -3189,8 +3183,8 @@ export const sparkBackendApi = {
       throw new Error('Active session pointer missing. Initialize the active session pointer first.');
     }
     const pointerData = pointerSnap.data();
-    const liveRolloverVersion = Number(pointerData.rolloverVersion || 0);
-    if (String(pointerData.sessionId || '') !== payload.closingSessionId) {
+    const liveRolloverVersion = Number(pointerData.rolloverVersion ?? 1);
+    if (readActiveSessionIdentity(pointerData).sessionId !== payload.closingSessionId) {
       throw new Error('Active session changed concurrently. Refresh and review before continuing.');
     }
     if (liveRolloverVersion !== payload.expectedRolloverVersion) {

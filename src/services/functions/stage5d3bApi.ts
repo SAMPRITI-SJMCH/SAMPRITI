@@ -1,5 +1,6 @@
 import { doc, getDoc, runTransaction, setDoc, updateDoc } from 'firebase/firestore';
 import { getFirebaseClient } from '@/services/firebase/client';
+import { computeCredentialSnapshotHash } from '@/utils/credentialsEngine';
 import { COLLECTIONS } from '@/services/db/collections';
 import { dispatchInAppNotifications } from '@/services/functions/sparkFallback';
 import { validateEvidenceHttpsLinks } from '@/utils/contributionEngine';
@@ -212,9 +213,7 @@ export async function saveInstitutionalReportDraftSpark(payload: {
   const now = new Date().toISOString();
   const ref = payload.existing?.referenceNumber || `SMP/${(payload.sessionLabel || 'GEN').replace(/[^0-9A-Za-z-]/g, '')}/RPT/${String(Date.now()).slice(-4)}`;
   const slots: ReportApprovalSlot[] =
-    payload.existing?.approvalSlots?.length
-      ? payload.existing.approvalSlots
-      : payload.approvalMode === 'joint'
+    payload.approvalMode === 'joint'
         ? [
             { slotId: 'slot_primary', label: 'Assistant Secretary / Super Admin', status: 'pending' },
             { slotId: 'slot_secondary', label: 'Secretary, SAMPRITI', status: 'pending' },
@@ -233,6 +232,7 @@ export async function saveInstitutionalReportDraftSpark(payload: {
     currentVersion: payload.existing?.currentVersion || 1,
     revisionToken: (payload.existing?.revisionToken || 0) + 1,
     approvalMode: payload.approvalMode,
+    approvalPolicyVersion: 1 as const,
     approvalSlots: slots,
     sections: payload.sections,
     dataCompletenessNote: payload.dataCompletenessNote,
@@ -264,7 +264,13 @@ export async function decideInstitutionalReportApprovalSpark(payload: {
     const snap = await tx.get(rRef);
     if (!snap.exists()) throw new Error('Report not found.');
     const cur = snap.data() as InstitutionalReportRecord;
-    if (cur.status === 'finalized') throw new Error('Report is already finalized.');
+    if (cur.approvalPolicyVersion !== 1 || !['draft', 'under_review'].includes(cur.status)) {
+      throw new Error('This report is unavailable for approval. Prepare a fresh draft if needed.');
+    }
+    if (cur.createdByUid === user.uid) throw new Error('An independent approver must sign this report.');
+    if (!cur.approvalSlots.some((slot) => slot.slotId === payload.slotId && slot.status === 'pending')) {
+      throw new Error('This approval slot is no longer pending.');
+    }
 
     // Prevent one person from occupying two distinct slots in joint approval
     if (cur.approvalSlots.some((s) => s.slotId !== payload.slotId && s.actorUid === user.uid && s.status === 'approved')) {
@@ -305,8 +311,7 @@ export async function decideInstitutionalReportApprovalSpark(payload: {
 
     if (allApproved) {
       const verId = `${cur.id}_v${cur.currentVersion}`;
-      const checksumSeed = JSON.stringify({ id: cur.id, version: cur.currentVersion, sections: cur.sections });
-      tx.set(doc(db, COLLECTIONS.INSTITUTIONAL_REPORT_VERSIONS, verId), {
+      const snapshot = {
         id: verId,
         reportId: cur.id,
         referenceNumber: cur.referenceNumber,
@@ -316,10 +321,13 @@ export async function decideInstitutionalReportApprovalSpark(payload: {
         sessionId: cur.sessionId || null,
         sections: cur.sections,
         approvalSlots: nextSlots,
-        checksumSha256: `integrity_${checksumSeed.length}_${Date.now()}`,
         finalizedByUid: user.uid,
         finalizedByName: payload.actorName,
         finalizedAt: now,
+      };
+      tx.set(doc(db, COLLECTIONS.INSTITUTIONAL_REPORT_VERSIONS, verId), {
+        ...snapshot,
+        checksumSha256: await computeCredentialSnapshotHash(snapshot),
       });
     }
 

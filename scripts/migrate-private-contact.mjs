@@ -12,14 +12,20 @@
  *   GOOGLE_APPLICATION_CREDENTIALS=/path/to/serviceAccountKey.json \
  *   node scripts/migrate-private-contact.mjs --apply
  */
-import { initializeApp, applicationDefault } from 'firebase-admin/app';
-import { FieldValue, getFirestore } from 'firebase-admin/firestore';
+import { createRequire } from 'node:module';
+import { assertAdminTarget } from './firebase-target-guard.mjs';
 
 const args = new Set(process.argv.slice(2));
-const apply = args.has('--apply');
+const apply = args.has('--apply') && !args.has('--dry-run');
 const dryRun = !apply;
 
-initializeApp({ credential: applicationDefault() });
+const projectId = [...args].find((a) => a.startsWith('--project='))?.slice('--project='.length);
+const emulator = Boolean(process.env.FIRESTORE_EMULATOR_HOST || process.env.FIREBASE_AUTH_EMULATOR_HOST);
+assertAdminTarget(projectId, 'private-contact', { emulator, writes: apply, apply });
+const require = createRequire(new URL('../functions/package.json', import.meta.url));
+const { initializeApp, applicationDefault } = require('firebase-admin/app');
+const { FieldValue, getFirestore } = require('firebase-admin/firestore');
+initializeApp(emulator ? { projectId } : { projectId, credential: applicationDefault() });
 const db = getFirestore(process.env.FIRESTORE_DATABASE_ID || '(default)');
 
 async function run() {

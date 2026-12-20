@@ -5,12 +5,9 @@
  *
  * Refuses to run unless FIRESTORE_EMULATOR_HOST and FIREBASE_AUTH_EMULATOR_HOST are set.
  */
-process.env.FIREBASE_AUTH_EMULATOR_HOST = process.env.FIREBASE_AUTH_EMULATOR_HOST || '127.0.0.1:9099';
-process.env.FIRESTORE_EMULATOR_HOST = process.env.FIRESTORE_EMULATOR_HOST || '127.0.0.1:8080';
-process.env.GCLOUD_PROJECT = 'demo-sampriti-local-test';
-
 import { existsSync, readFileSync } from 'node:fs';
 import { createRequire } from 'node:module';
+import { assertDemoHub, demoProject } from './firebase-target-guard.mjs';
 
 const require = createRequire(new URL('../functions/package.json', import.meta.url));
 const { initializeApp, getApps } = require('firebase-admin/app');
@@ -25,14 +22,22 @@ if (
   process.exit(1);
 }
 
+if (process.env.SAMPRITI_BROWSER !== 'isolated' || !/^[a-f0-9]{48}$/.test(process.env.SAMPRITI_TEST_PASSWORD || '')) {
+  throw new Error('Launch the isolated browser runner to seed a fresh demo.');
+}
+await assertDemoHub(demoProject, {
+  auth: process.env.FIREBASE_AUTH_EMULATOR_HOST,
+  firestore: process.env.FIRESTORE_EMULATOR_HOST,
+});
+
 if (getApps().length === 0) {
-  initializeApp({ projectId: 'demo-sampriti-local-test' });
+  initializeApp({ projectId: demoProject });
 }
 
 const auth = getAuth();
 const db = getFirestore();
 
-const DEMO_PASSWORD = process.env.SAMPRITI_TEST_PASSWORD || 'DemoPassword#2026';
+const DEMO_PASSWORD = process.env.SAMPRITI_TEST_PASSWORD;
 
 function readEnvKey(filePath, key) {
   if (!existsSync(filePath)) return '';
@@ -61,16 +66,6 @@ function resolveOptionalDesignatedGoogleEmail() {
     .toLowerCase();
   if (envEmail) return envEmail;
 
-  const useFunctionsBootstrap =
-    process.argv.includes('--use-functions-bootstrap') ||
-    process.env.EMULATOR_USE_FUNCTIONS_BOOTSTRAP === 'true' ||
-    readEnvKey('.env.emulator.local', 'EMULATOR_USE_FUNCTIONS_BOOTSTRAP') === 'true';
-  if (useFunctionsBootstrap) {
-    const bootEmail = readEnvKey('functions/.env', 'BOOTSTRAP_SUPER_ADMIN_EMAIL').trim().toLowerCase();
-    if (bootEmail && bootEmail !== 'superadmin.demo@sampriti.local') {
-      return bootEmail;
-    }
-  }
   return '';
 }
 

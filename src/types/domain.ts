@@ -3161,6 +3161,7 @@ export interface ReportApprovalSlot {
 }
 
 export interface InstitutionalReportRecord {
+  approvalPolicyVersion?: 1;
   id: string;
   referenceNumber: string;
   reportType: InstitutionalReportType;

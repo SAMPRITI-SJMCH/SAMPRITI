@@ -51,7 +51,8 @@ export const ReportsPage: React.FC = () => {
 
   const [reports, setReports] = useState<InstitutionalReportRecord[]>([]);
   const [selectedType, setSelectedType] = useState<InstitutionalReportType>('weekly_briefing');
-  const [selectedReport, setSelectedReport] = useState<InstitutionalReportRecord | null>(null);
+  const [selectedReportId, setSelectedReportId] = useState('');
+  const selectedReport = reports.find((report) => report.id === selectedReportId);
   const [banner, setBanner] = useState<{ type: 'ok' | 'err'; text: string } | null>(null);
   const [busy, setBusy] = useState(false);
 
@@ -195,7 +196,7 @@ export const ReportsPage: React.FC = () => {
                 <button
                   key={r.id}
                   type="button"
-                  onClick={() => setSelectedReport(r)}
+                  onClick={() => setSelectedReportId(r.id)}
                   className={`w-full text-left py-3 px-2 rounded-lg transition ${selectedReport?.id === r.id ? 'bg-beige-100' : 'hover:bg-beige-50'}`}
                 >
                   <div className="flex items-center justify-between gap-2">
@@ -238,7 +239,11 @@ export const ReportsPage: React.FC = () => {
                 {selectedReport.approvalSlots.map((slot) => (
                   <div key={slot.slotId} className="flex items-center justify-between gap-2">
                     <span>{slot.label}: <strong>{slot.status}</strong> {slot.actorName ? `(${slot.actorName})` : ''}</span>
-                    {canApprove && slot.status === 'pending' && selectedReport.status !== 'finalized' && (
+                    {canApprove && selectedReport.approvalPolicyVersion === 1
+                      && selectedReport.createdByUid !== uid
+                      && ['draft', 'under_review'].includes(selectedReport.status)
+                      && !selectedReport.approvalSlots.some((vote) => vote.status === 'approved' && vote.actorUid === uid)
+                      && slot.status === 'pending' && (
                       <button
                         type="button"
                         disabled={busy}

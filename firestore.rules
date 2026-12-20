@@ -2144,6 +2144,11 @@ service cloud.firestore {
 
     // Authoritative singleton pointer enforcing one active academic session across all clients
     match /system_settings/active_session {
+      function previousSessionId() {
+        let canonical = resource.data.get('sessionId', '');
+        return canonical is string && canonical.size() > 0
+          ? canonical : resource.data.get('activeSessionId', '');
+      }
       allow read: if isActiveMember();
 
       allow create: if isSuperAdmin()
@@ -2154,11 +2159,11 @@ service cloud.firestore {
       allow update: if isSuperAdmin()
         && request.resource.data.sessionId is string
         && request.resource.data.rolloverVersion is int
-        && request.resource.data.rolloverVersion == resource.data.rolloverVersion + 1
+        && request.resource.data.rolloverVersion == resource.data.get('rolloverVersion', 1) + 1
         && getAfter(/databases/$(database)/documents/academic_sessions/$(request.resource.data.sessionId)).data.status == 'active'
         && (
-          request.resource.data.sessionId == resource.data.sessionId
-          || getAfter(/databases/$(database)/documents/academic_sessions/$(resource.data.sessionId)).data.status == 'archived'
+          request.resource.data.sessionId == previousSessionId()
+          || getAfter(/databases/$(database)/documents/academic_sessions/$(previousSessionId())).data.status == 'archived'
         );
 
       allow delete: if false;
@@ -3381,6 +3386,78 @@ service cloud.firestore {
       allow delete: if false;
     }
 
+
+    function reportDraftSlots(d) {
+      let slots = d.approvalSlots;
+      return slots is list && d.approvalPolicyVersion == 1
+        && ((d.approvalMode == 'single' && slots.size() == 1)
+          || (d.approvalMode == 'joint' && slots.size() == 2))
+        && slots[0].slotId == 'slot_primary' && reportPendingSlot(slots[0])
+        && (slots.size() == 1 || (slots[1].slotId == 'slot_secondary' && reportPendingSlot(slots[1])));
+    }
+
+    function reportPendingSlot(slot) {
+      return slot.status == 'pending' && slot.label is string
+        && slot.keys().hasOnly(['slotId','label','status']);
+    }
+
+    function validReportDraft(d) {
+      return d.status in ['draft','under_review']
+        && d.visibility in ['staff_only','all_members']
+        && !d.keys().hasAny(['approvedByUid','approvedByName','approvedAt'])
+        && reportDraftSlots(d);
+    }
+
+    function reportVersionPath(d) {
+      return /databases/$(database)/documents/institutional_report_versions/$(d.id + '_v' + string(d.currentVersion));
+    }
+
+    function reportVote(o, n, i, j) {
+      let a = o.approvalSlots;
+      let b = n.approvalSlots;
+      return i < a.size() && a[i].status == 'pending'
+        && b[i].status in ['approved','changes_requested']
+        && b[i].actorUid == request.auth.uid
+        && b[i].actorName is string
+        && b[i].actedAt == n.updatedAt
+        && b[i].diff(a[i]).affectedKeys().hasOnly(['status','actorUid','actorName','actedAt','note'])
+        && (a.size() == 1 || (a[j] == b[j]
+          && !(a[j].status == 'approved' && a[j].actorUid == request.auth.uid)));
+    }
+
+    function validReportDecision(o, n) {
+      let slots = n.approvalSlots;
+      let complete = slots[0].status == 'approved' && (slots.size() == 1 || slots[1].status == 'approved');
+      return hasPermission('reports.approve') && o.createdByUid != request.auth.uid
+        && o.approvalPolicyVersion == 1 && o.status in ['draft','under_review']
+        && slots.size() == o.approvalSlots.size()
+        && (reportVote(o,n,0,1) || reportVote(o,n,1,0))
+        && n.revisionToken == o.revisionToken + 1
+        && n.diff(o).affectedKeys().hasOnly(['approvalSlots','revisionToken','updatedAt','status','approvedByUid','approvedByName','approvedAt'])
+        && (complete
+          ? n.status == 'finalized' && n.approvedByUid == request.auth.uid && n.approvedAt == n.updatedAt
+            && !exists(reportVersionPath(o)) && existsAfter(reportVersionPath(n))
+          : n.status == ((slots[0].status == 'changes_requested'
+            || (slots.size() == 2 && slots[1].status == 'changes_requested')) ? 'changes_requested' : 'under_review')
+            && !n.diff(o).affectedKeys().hasAny(['approvedByUid','approvedByName','approvedAt']));
+    }
+
+    function validReportVersion(version, versionId) {
+      let path = /databases/$(database)/documents/institutional_reports/$(version.reportId);
+      let before = get(path).data;
+      let after = getAfter(path).data;
+      return before.status in ['draft','under_review'] && after.status == 'finalized'
+        && after.approvalPolicyVersion == 1
+        && versionId == after.id + '_v' + string(after.currentVersion)
+        && version == {
+          'id': versionId, 'reportId': after.id, 'referenceNumber': after.referenceNumber,
+          'versionNumber': after.currentVersion, 'reportType': after.reportType, 'title': after.title,
+          'sessionId': after.get('sessionId', null), 'sections': after.sections, 'approvalSlots': after.approvalSlots,
+          'checksumSha256': version.checksumSha256, 'finalizedByUid': request.auth.uid,
+          'finalizedByName': after.approvedByName, 'finalizedAt': after.approvedAt
+        } && version.checksumSha256.matches('^[0-9a-f]{64}$');
+    }
+
     match /institutional_reports/{reportId} {
       allow read: if isActiveMember()
         && (
@@ -3398,18 +3475,29 @@ service cloud.firestore {
       allow create: if isActiveMember()
         && request.resource.data.id == reportId
         && request.resource.data.createdByUid == request.auth.uid
-        && request.resource.data.status == 'draft'
+        && (request.resource.data.get('sessionId', null) == null || request.resource.data.sessionId is string)
+        && request.resource.data.currentVersion == 1 && request.resource.data.revisionToken == 1
+        && validReportDraft(request.resource.data)
         && hasAnyPerm2('reports.institutional', 'reports.approve');
 
       allow update: if isActiveMember()
         && request.resource.data.id == reportId
-        && hasAnyPerm2('reports.institutional', 'reports.approve')
         && (
-          resource.data.status in ['draft', 'under_review', 'changes_requested', 'approved']
+          (hasAnyPerm2('reports.institutional', 'reports.approve')
+            && resource.data.createdByUid == request.auth.uid
+            && resource.data.status in ['draft','under_review','changes_requested','approved']
+            && request.resource.data.diff(resource.data).affectedKeys().hasOnly([
+              'reportType','title','sessionId','sessionLabel','visibility','status','revisionToken',
+              'approvalMode','approvalSlots','sections','dataCompletenessNote','updatedAt','approvalPolicyVersion'
+            ])
+            && request.resource.data.revisionToken == resource.data.revisionToken + 1
+            && validReportDraft(request.resource.data))
+          || validReportDecision(resource.data, request.resource.data)
           || (
             resource.data.status == 'finalized'
             && hasPermission('reports.approve')
             && request.resource.data.status in ['archived', 'superseded']
+            && request.resource.data.diff(resource.data).affectedKeys().hasOnly(['status','updatedAt'])
           )
         );
 
@@ -3425,7 +3513,8 @@ service cloud.firestore {
         );
       allow create: if isActiveMember()
         && request.resource.data.id == versionId
-        && hasPermission('reports.approve');
+        && hasPermission('reports.approve')
+        && validReportVersion(request.resource.data, versionId);
       allow update, delete: if false;
     }
 

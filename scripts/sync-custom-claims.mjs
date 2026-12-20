@@ -9,16 +9,22 @@
  *   GOOGLE_APPLICATION_CREDENTIALS=/path/to/serviceAccountKey.json \
  *   node scripts/sync-custom-claims.mjs [--dry-run] [--uid=<uid>]
  */
-import { initializeApp, applicationDefault } from 'firebase-admin/app';
-import { getAuth } from 'firebase-admin/auth';
-import { getFirestore } from 'firebase-admin/firestore';
+import { createRequire } from 'node:module';
+import { assertAdminTarget } from './firebase-target-guard.mjs';
 
 const args = new Set(process.argv.slice(2));
-const dryRun = args.has('--dry-run');
+const dryRun = !args.has('--apply') || args.has('--dry-run');
+const projectId = [...args].find((a) => a.startsWith('--project='))?.slice('--project='.length);
+const emulator = Boolean(process.env.FIRESTORE_EMULATOR_HOST || process.env.FIREBASE_AUTH_EMULATOR_HOST);
+assertAdminTarget(projectId, 'sync-claims', { emulator, writes: !dryRun, apply: args.has('--apply') });
 const uidFlag = [...args].find((a) => a.startsWith('--uid='));
 const targetUid = uidFlag ? uidFlag.slice('--uid='.length).trim() : null;
 
-initializeApp({ credential: applicationDefault() });
+const require = createRequire(new URL('../functions/package.json', import.meta.url));
+const { initializeApp, applicationDefault } = require('firebase-admin/app');
+const { getAuth } = require('firebase-admin/auth');
+const { getFirestore } = require('firebase-admin/firestore');
+initializeApp(emulator ? { projectId } : { projectId, credential: applicationDefault() });
 const auth = getAuth();
 const db = getFirestore();
 

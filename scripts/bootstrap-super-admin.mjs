@@ -20,6 +20,7 @@
  *
  * Security: Never commit service account JSON keys into the repository.
  */
+import { assertAdminTarget } from './firebase-target-guard.mjs';
 import { existsSync, readFileSync } from 'node:fs';
 import { createRequire } from 'node:module';
 import os from 'node:os';
@@ -193,7 +194,7 @@ function buildBaselinePublishedConfig({ uid, displayName, now }) {
 const args = parseArgs();
 const isDryRun = args['dry-run'] === 'true';
 const isRepairClaims = args['repair-claims'] === 'true';
-const projectId = (args.project || process.env.GCLOUD_PROJECT || 'union-management-system-e455e').trim();
+const projectId = typeof args.project === 'string' ? args.project.trim() : '';
 
 if (!args.email && !args.uid) {
   console.error('Error: --email=<verified-google-email> or --uid=<firebase-uid> is required.');
@@ -203,6 +204,7 @@ if (!args.email && !args.uid) {
 const isEmulator = Boolean(
   process.env.FIRESTORE_EMULATOR_HOST && process.env.FIREBASE_AUTH_EMULATOR_HOST,
 );
+assertAdminTarget(projectId, 'bootstrap', { emulator: isEmulator, writes: !isDryRun, apply: args.apply === 'true' });
 
 function resolveKeylessCliAccessToken() {
   if (process.env.FIREBASE_CLI_ACCESS_TOKEN) {

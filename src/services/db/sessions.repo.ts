@@ -105,6 +105,14 @@ export function subscribeAcademicSessions(
   );
 }
 
+export function readActiveSessionIdentity(data: Record<string, unknown>): Pick<ActiveSessionPointer, 'sessionId' | 'academicCycle'> {
+  const text = (value: unknown) => typeof value === 'string' ? value.trim() : '';
+  return {
+    sessionId: text(data.sessionId) || text(data.activeSessionId),
+    academicCycle: text(data.academicCycle) || text(data.activeSessionLabel),
+  };
+}
+
 export function subscribeActiveSessionPointer(
   onData: (pointer: ActiveSessionPointer | null) => void,
   onError?: (err: Error) => void,
@@ -119,8 +127,7 @@ export function subscribeActiveSessionPointer(
       }
       const d = snap.data();
       onData({
-        sessionId: String(d.sessionId || ''),
-        academicCycle: String(d.academicCycle || ''),
+        ...readActiveSessionIdentity(d),
         rolloverVersion: Number(d.rolloverVersion || 1),
         activatedAt: toIsoString(d.activatedAt),
         activatedByUid: String(d.activatedByUid || ''),

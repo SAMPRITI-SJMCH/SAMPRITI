@@ -15,9 +15,7 @@
  *     [--execute]
  */
 import { readFileSync } from 'node:fs';
-import { initializeApp, cert } from 'firebase-admin/app';
-import { getAuth } from 'firebase-admin/auth';
-import { getFirestore } from 'firebase-admin/firestore';
+import { createRequire } from 'node:module';
 
 function parseArgs() {
   const args = {};
@@ -39,13 +37,27 @@ if (!args.sourceKey || !args.targetKey) {
   process.exit(1);
 }
 
-const execute = Boolean(args.execute);
+const execute = args.execute === true;
+const sourceKey = JSON.parse(readFileSync(args.sourceKey, 'utf8'));
+const targetKey = JSON.parse(readFileSync(args.targetKey, 'utf8'));
+if (!args.sourceProject || !args.targetProject || sourceKey.project_id !== args.sourceProject
+  || targetKey.project_id !== args.targetProject || args.sourceProject === args.targetProject) {
+  throw new Error('Pass distinct explicit --sourceProject and --targetProject matching the credential projects.');
+}
+if (execute && (['union-management-system-e455e', 'sampriti-d6fcf'].includes(args.targetProject)
+  || process.env.SAMPRITI_MIGRATION_TARGET !== args.targetProject)) {
+  throw new Error('Migration writes require explicit authorization for a non-production target.');
+}
+const require = createRequire(new URL('../functions/package.json', import.meta.url));
+const { initializeApp, cert } = require('firebase-admin/app');
+const { getAuth } = require('firebase-admin/auth');
+const { getFirestore } = require('firebase-admin/firestore');
 const sourceApp = initializeApp(
-  { credential: cert(JSON.parse(readFileSync(args.sourceKey, 'utf8'))) },
+  { projectId: args.sourceProject, credential: cert(sourceKey) },
   'source',
 );
 const targetApp = initializeApp(
-  { credential: cert(JSON.parse(readFileSync(args.targetKey, 'utf8'))) },
+  { projectId: args.targetProject, credential: cert(targetKey) },
   'target',
 );
 
