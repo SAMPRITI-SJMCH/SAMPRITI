@@ -319,7 +319,11 @@ export async function dispatchInAppNotifications(params: {
   }
 }
 
-async function recalculateMemberStatsSpark(uid: string): Promise<void> {
+async function recalculateMemberStatsSpark(uid: string, actorRole: UserRole): Promise<void> {
+  // Standalone writes to cached member stats require Super Admin authority.
+  // Scoped reviewers update the credit balance in the separate award transaction.
+  if (actorRole !== 'super_admin') return;
+
   const { db } = getFirebaseClient();
   const memberRef = doc(db, COLLECTIONS.MEMBERS, uid);
   const [memberSnap, tasksSnap, eventsSnap, policySnap] = await Promise.all([
@@ -1262,7 +1266,7 @@ export const sparkBackendApi = {
       { merge: true },
     );
 
-    await Promise.all(payload.organizerUids.map((u) => recalculateMemberStatsSpark(u)));
+    await Promise.all(payload.organizerUids.map((u) => recalculateMemberStatsSpark(u, callerRole)));
     const membersSnap = await getDocs(query(collection(db, COLLECTIONS.MEMBERS), where('status', '==', 'active')));
     await dispatchInAppNotifications({
       recipientUids: membersSnap.docs.map((d) => d.id),
@@ -1428,10 +1432,15 @@ export const sparkBackendApi = {
       getActiveSessionContextSpark(),
       getCreditPolicySpark(),
     ]);
+    const ref = payload.taskId
+      ? doc(db, COLLECTIONS.TASKS, payload.taskId)
+      : doc(collection(db, COLLECTIONS.TASKS));
+    const existing = payload.taskId ? await getDoc(ref) : null;
+    const existingData = existing?.data();
+    const effectiveProjectId = payload.projectId?.trim() || String(existingData?.projectId || '');
     let projectCoordinatorUids: string[] = [];
-    const projectIdTrimmed = payload.projectId?.trim() || '';
-    if (projectIdTrimmed) {
-      const pSnap = await getDoc(doc(db, COLLECTIONS.PROJECTS, projectIdTrimmed));
+    if (effectiveProjectId) {
+      const pSnap = await getDoc(doc(db, COLLECTIONS.PROJECTS, effectiveProjectId));
       if (!pSnap.exists()) {
         throw new Error('Selected parent project does not exist.');
       }
@@ -1443,7 +1452,7 @@ export const sparkBackendApi = {
         ? (pData.coordinatorUids as string[])
         : [];
     }
-    const isScopedCoordinator = Boolean(projectIdTrimmed && projectCoordinatorUids.includes(user.uid));
+    const isScopedCoordinator = projectCoordinatorUids.includes(user.uid);
     if (!callerCtx.permissions['tasks.manage'] && !isScopedCoordinator) {
       throw new Error('Task management permission or assigned Project Coordinator authority is required.');
     }
@@ -1456,10 +1465,6 @@ export const sparkBackendApi = {
         `Configured credit limit is capped at ${policy.secretaryMaxAwardPerAction} credits per task for non-Super-Admin roles.`,
       );
     }
-    const ref = payload.taskId
-      ? doc(db, COLLECTIONS.TASKS, payload.taskId)
-      : doc(collection(db, COLLECTIONS.TASKS));
-    const existing = payload.taskId ? await getDoc(ref) : null;
     const now = new Date().toISOString();
 
     const rawLeader = payload.leaderUid?.trim() || '';
@@ -1472,7 +1477,6 @@ export const sparkBackendApi = {
     const leaderUid = rawLeader || assignedTo[0];
     const teamName = payload.teamName?.trim() || '';
 
-    const existingData = existing && existing.exists() ? existing.data() : null;
     const reviewerUids = Array.from(
       new Set(
         (payload.reviewerUids !== undefined
@@ -1490,7 +1494,6 @@ export const sparkBackendApi = {
       }
     }
 
-    const effectiveProjectId = projectIdTrimmed || (existingData?.projectId ? String(existingData.projectId) : '');
     const dependsOnTaskIds = Array.from(
       new Set(
         (payload.dependsOnTaskIds !== undefined
@@ -1646,7 +1649,7 @@ export const sparkBackendApi = {
     });
 
     const impactedUids = Array.from(new Set([...assignedTo, ...removedUids]));
-    await Promise.all(impactedUids.map((u) => recalculateMemberStatsSpark(u)));
+    await Promise.all(impactedUids.map((u) => recalculateMemberStatsSpark(u, callerRole)));
     if (newlyAssigned.length > 0) {
       const nonLeaders = newlyAssigned.filter((u) => u !== leaderUid);
       if (nonLeaders.length > 0) {
@@ -1713,7 +1716,7 @@ export const sparkBackendApi = {
       callerCtx.permissions['submissions.review'],
     );
     const projectIdsToSync = Array.from(
-      new Set([projectIdTrimmed, String(existingData?.projectId || '')].filter(Boolean)),
+      new Set([effectiveProjectId, String(existingData?.projectId || '')].filter(Boolean)),
     );
     await Promise.all(
       projectIdsToSync.map((pid) => syncProjectAggregateSpark(pid, user.uid, hasGlobalProjAccess)),
@@ -1734,7 +1737,7 @@ export const sparkBackendApi = {
     const deletedTitle = snap.exists() ? String(snap.data().title || 'Task') : 'Task';
     const deletedProjectId = snap.exists() ? String(snap.data().projectId || '') : '';
     await deleteDoc(ref);
-    await Promise.all(assignedTo.map((u) => recalculateMemberStatsSpark(u)));
+    await Promise.all(assignedTo.map((u) => recalculateMemberStatsSpark(u, callerRole)));
     if (assignedTo.length > 0) {
       await dispatchInAppNotifications({
         recipientUids: assignedTo,
@@ -1882,9 +1885,12 @@ export const sparkBackendApi = {
     const taskRef = doc(db, COLLECTIONS.TASKS, payload.taskId);
     const memberRef = doc(db, COLLECTIONS.MEMBERS, user.uid);
     const subRef = doc(collection(db, COLLECTIONS.TASK_SUBMISSIONS));
+    // Take a display-name snapshot without contending with background profile sync.
+    const memberSnap = await getDoc(memberRef);
+    const memberName = memberSnap.exists() ? String(memberSnap.data().name) : user.email || 'Member';
 
     const submitResult = await runTransaction(db, async (tx) => {
-      const [taskSnap, memberSnap] = await Promise.all([tx.get(taskRef), tx.get(memberRef)]);
+      const taskSnap = await tx.get(taskRef);
       if (!taskSnap.exists()) throw new Error('Task not found.');
       const taskData = taskSnap.data();
       if (taskData.sessionId) {
@@ -1944,7 +1950,6 @@ export const sparkBackendApi = {
       }
 
       const submitStage = resolveStageForTaskProgress(wfSnapshot, 'submitted');
-      const memberName = memberSnap.exists() ? String(memberSnap.data().name) : user.email || 'Member';
       const now = new Date().toISOString();
 
       tx.set(subRef, {
@@ -2082,6 +2087,9 @@ export const sparkBackendApi = {
       }
       const state = (taskData.assigneeStates || {})[memberUid];
       if (!state) throw new Error('Assignee state missing.');
+      if (state.latestSubmissionId && state.latestSubmissionId !== payload.submissionId) {
+        throw new Error('This submission was superseded. Review the latest submission for this assignment.');
+      }
 
       const wfSnapshot = taskData.workflowSnapshot as WorkflowTemplateDefinition | undefined;
       const taskReviewerUids = Array.isArray(taskData.reviewerUids)
@@ -2130,8 +2138,7 @@ export const sparkBackendApi = {
       if (shouldAwardCredits) {
         const deterministicTxId = `task_${taskId}_${memberUid}`;
         const txRef = doc(db, COLLECTIONS.CREDIT_TRANSACTIONS, deterministicTxId);
-        const existingTx = await tx.get(txRef);
-        if (existingTx.exists() || state.creditAwardedTxId) {
+        if (state.creditAwardedTxId) {
           throw new Error('Credits have already been awarded for this task and member.');
         }
         creditsAwarded =
@@ -2154,6 +2161,8 @@ export const sparkBackendApi = {
           const effectiveSessionLabel =
             (taskData.sessionLabel ? String(taskData.sessionLabel) : undefined) ||
             activeContext.sessionLabel;
+          // Rules allow creation of this immutable reward alongside the member credit
+          // change. An existing reward rejects the entire transaction.
           tx.set(txRef, {
             memberUid,
             memberName: String(subData.memberName || ''),
@@ -2225,7 +2234,10 @@ export const sparkBackendApi = {
         updatedAt: now,
       });
 
-      if (payload.decision === 'approved' && memberTargetSnap.exists()) {
+      if (
+        payload.decision === 'approved' && memberTargetSnap.exists() &&
+        (creditsAwarded > 0 || callerRole === 'super_admin')
+      ) {
         const curStats = (memberTargetSnap.data().stats || {}) as Record<string, unknown>;
         const prevCredits = Number(curStats.totalCredits || 0);
         const newCredits = prevCredits + creditsAwarded;

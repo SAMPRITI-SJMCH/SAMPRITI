@@ -416,7 +416,7 @@ export const PortalDataProvider: React.FC<{ children: React.ReactNode }> = ({ ch
   );
   const canManageProjects = Boolean(myPermissions['projects.manage']);
   const canReadAllProjects = Boolean(
-    myPermissions['projects.manage'] || myPermissions['tasks.manage'] || myPermissions['tasks.view_all'],
+    myPermissions['projects.manage'] || myPermissions['tasks.manage'],
   );
   const canReadAllCredits = Boolean(myPermissions['credits.award']);
   const canManageAnnouncements = Boolean(myPermissions['announcements.manage']);

@@ -4,6 +4,7 @@ import {
   getDoc,
   getDocs,
   query,
+  runTransaction,
   updateDoc,
   where,
   writeBatch,
@@ -17,6 +18,7 @@ import { getInitialStage } from '@/config/defaultWorkflows';
 import {
   buildProjectAggregateSummary,
   computeProjectProgress,
+  remapCompletedObjectiveIndices,
   syncProjectProgressSummaryTransactional,
   validateTaskDependencies,
 } from '@/services/db/projects.repo';
@@ -81,43 +83,35 @@ export async function syncProjectProgressSummary(projectId: string): Promise<voi
 export const stage5cProjectsApi = {
   syncProjectProgressSummary,
 
-  async toggleProjectObjective(payload: { projectId: string; objectiveIndex: number }) {
+  async toggleProjectObjective(payload: { projectId: string; objectiveIndex: number; expectedObjective?: string }) {
     const user = getCallerIdentity();
     const { db } = getFirebaseClient();
-    const [callerCtx, pSnap] = await Promise.all([
-      getCallerAuthContextSpark(user.uid),
-      getDoc(doc(db, COLLECTIONS.PROJECTS, payload.projectId)),
-    ]);
-    if (!pSnap.exists()) throw new Error('Project not found.');
-    const pData = pSnap.data() as SocietyProject;
-    if (pData.status === 'archived') {
-      throw new Error('Archived projects cannot be modified.');
-    }
-    const isCoord = Array.isArray(pData.coordinatorUids) && pData.coordinatorUids.includes(user.uid);
-    if (!callerCtx.permissions['projects.manage'] && !isCoord) {
-      throw new Error('Only Project Coordinators or authorized managers can update objectives.');
-    }
-    if (
-      !Number.isInteger(payload.objectiveIndex) ||
-      payload.objectiveIndex < 0 ||
-      payload.objectiveIndex >= (pData.objectives?.length || 0)
-    ) {
-      throw new Error('Invalid project objective selected.');
-    }
-    const current = new Set<number>(
-      Array.isArray(pData.completedObjectiveIndices) ? pData.completedObjectiveIndices : [],
-    );
-    if (current.has(payload.objectiveIndex)) {
-      current.delete(payload.objectiveIndex);
-    } else {
-      current.add(payload.objectiveIndex);
-    }
-    const next = Array.from(current).sort((a, b) => a - b);
-    await updateDoc(doc(db, COLLECTIONS.PROJECTS, payload.projectId), {
-      completedObjectiveIndices: next,
-      updatedAt: new Date().toISOString(),
+    const callerCtx = await getCallerAuthContextSpark(user.uid);
+    const ref = doc(db, COLLECTIONS.PROJECTS, payload.projectId);
+    return runTransaction(db, async (transaction) => {
+      const snapshot = await transaction.get(ref);
+      if (!snapshot.exists()) throw new Error('Project not found.');
+      const project = snapshot.data() as SocietyProject;
+      if (project.status === 'archived') {
+        throw new Error('Archived projects cannot be modified.');
+      }
+      const isCoordinator = Array.isArray(project.coordinatorUids) && project.coordinatorUids.includes(user.uid);
+      if (!callerCtx.permissions['projects.manage'] && !isCoordinator) {
+        throw new Error('Only Project Coordinators or authorized managers can update objectives.');
+      }
+      const { objectiveIndex, expectedObjective } = payload;
+      if (!Number.isInteger(objectiveIndex) || objectiveIndex < 0 || objectiveIndex >= (project.objectives?.length || 0)) {
+        throw new Error('Invalid project objective selected.');
+      }
+      if (expectedObjective !== undefined && project.objectives[objectiveIndex] !== expectedObjective) {
+        throw new Error('The project objectives changed. Select the objective again.');
+      }
+      const completed = new Set(project.completedObjectiveIndices || []);
+      if (!completed.delete(objectiveIndex)) completed.add(objectiveIndex);
+      const completedObjectiveIndices = Array.from(completed).sort((a, b) => a - b);
+      transaction.update(ref, { completedObjectiveIndices, updatedAt: new Date().toISOString() });
+      return { completedObjectiveIndices };
     });
-    return { completedObjectiveIndices: next };
   },
   async initializeDefaultProjectTemplates() {
     const user = getCallerIdentity();
@@ -223,10 +217,8 @@ export const stage5cProjectsApi = {
     if (!payload.title.trim()) {
       throw new Error('Project title is required.');
     }
-    if (!hasGlobalManage && existingData) {
-      if (payload.status === 'completed' || payload.status === 'archived') {
-        throw new Error('Final completion approval and project archival require projects.manage permission.');
-      }
+    if (payload.status === 'archived' || (payload.status === 'completed' && (!hasGlobalManage || existingData?.status !== 'completed'))) {
+      throw new Error('Use the final completion or archival action to change a project to that status.');
     }
 
     const effectiveCoordinatorUids = hasGlobalManage
@@ -247,14 +239,15 @@ export const stage5cProjectsApi = {
       cleanTeams,
     );
     const now = new Date().toISOString();
+    const objectives = payload.objectives.map((objective) => objective.trim()).filter(Boolean);
 
-    const batch = writeBatch(db);
     if (!existingData) {
+      const batch = writeBatch(db);
       batch.set(ref, {
         id: ref.id,
         title: payload.title.trim(),
         description: payload.description.trim(),
-        objectives: payload.objectives.map((o) => o.trim()).filter(Boolean),
+        objectives,
         completedObjectiveIndices: [],
         category: payload.category.trim() || 'Operations',
         status: payload.status || 'draft',
@@ -275,11 +268,12 @@ export const stage5cProjectsApi = {
         createdAt: now,
         updatedAt: now,
       });
+      await batch.commit();
     } else {
       const updateFields: Record<string, unknown> = {
         title: payload.title.trim(),
         description: payload.description.trim(),
-        objectives: payload.objectives.map((o) => o.trim()).filter(Boolean),
+        objectives,
         category: payload.category.trim() || 'Operations',
         status: payload.status,
         startDate: new Date(payload.startDate).toISOString(),
@@ -287,17 +281,29 @@ export const stage5cProjectsApi = {
         teams: cleanTeams,
         leaderUids,
         participantMemberUids,
-        linkedEventId: payload.linkedEventId || '',
-        linkedPublicationId: payload.linkedPublicationId || '',
+        ...(payload.linkedEventId !== undefined ? { linkedEventId: payload.linkedEventId } : {}),
+        ...(payload.linkedPublicationId !== undefined ? { linkedPublicationId: payload.linkedPublicationId } : {}),
         updatedAt: now,
       };
       if (hasGlobalManage) {
         updateFields.coordinatorUids = effectiveCoordinatorUids;
       }
-      batch.update(ref, updateFields);
-    }
-    await batch.commit();
-    if (existingData) {
+      await runTransaction(db, async (transaction) => {
+        const snapshot = await transaction.get(ref);
+        if (!snapshot.exists()) throw new Error('Project not found.');
+        const current = snapshot.data();
+        if (payload.status === 'completed' && current.status !== 'completed') {
+          throw new Error('Use the final completion action to complete this project.');
+        }
+        transaction.update(ref, {
+          ...updateFields,
+          completedObjectiveIndices: remapCompletedObjectiveIndices(
+            Array.isArray(current.objectives) ? current.objectives : [],
+            objectives,
+            Array.isArray(current.completedObjectiveIndices) ? current.completedObjectiveIndices : [],
+          ),
+        });
+      });
       await syncProjectProgressSummary(ref.id).catch(() => {});
     }
 

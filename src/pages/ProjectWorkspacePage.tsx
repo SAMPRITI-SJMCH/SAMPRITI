@@ -496,6 +496,7 @@ export const ProjectWorkspacePage: React.FC = () => {
               await backendApi.toggleProjectObjective({
                 projectId: project.id,
                 objectiveIndex,
+                expectedObjective: project.objectives[objectiveIndex],
               });
             } catch (err) {
               setError(
@@ -884,7 +885,7 @@ export const ProjectWorkspacePage: React.FC = () => {
                 <option value="active">Active</option>
                 <option value="on_hold">On Hold</option>
                 <option value="under_final_review">Under Final Review</option>
-                {canManageProjects && <option value="completed">Completed</option>}
+                {project.status === 'completed' && <option value="completed">Completed</option>}
               </select>
             </div>
             <div>
@@ -898,8 +899,9 @@ export const ProjectWorkspacePage: React.FC = () => {
               />
             </div>
             <div>
-              <label className="text-xs font-bold uppercase text-navy-800">Objectives</label>
+              <label htmlFor="project-settings-objectives" className="text-xs font-bold uppercase text-navy-800">Objectives</label>
               <textarea
+                id="project-settings-objectives"
                 rows={3}
                 disabled={!canCoordinate || project.status === 'archived'}
                 value={settingsObjectives}

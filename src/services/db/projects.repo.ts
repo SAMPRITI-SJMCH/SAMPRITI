@@ -334,6 +334,24 @@ export function subscribeProjectTemplates(
 // Documented Deterministic Progress & Dependency Calculators
 // =========================================================
 
+export function remapCompletedObjectiveIndices(
+  previous: string[],
+  next: string[],
+  completedIndices: number[],
+): number[] {
+  const completed = new Set(completedIndices);
+  const unchanged = previous.length === next.length && previous.every((objective, index) => objective === next[index]);
+  if (unchanged) return next.flatMap((_, index) => completed.has(index) ? [index] : []);
+
+  // Edited lists can only preserve completion for text that identifies one objective in both lists.
+  return next.flatMap((objective, index) => {
+    const previousIndex = previous.indexOf(objective);
+    const identifiable = previousIndex !== -1 && previousIndex === previous.lastIndexOf(objective) &&
+      next.indexOf(objective) === next.lastIndexOf(objective);
+    return identifiable && completed.has(previousIndex) ? [index] : [];
+  });
+}
+
 export function isTaskFullyApproved(task: Pick<SocietyTask, 'assigneeStates' | 'assignedTo' | 'taskCompleted'>): boolean {
   if (task.taskCompleted === true) return true;
   const assignees = task.assignedTo || Object.keys(task.assigneeStates || {});

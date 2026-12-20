@@ -117,6 +117,7 @@ import {
   buildProjectAggregateSummary,
   computeProjectProgress,
   isTaskDependencyBlocked,
+  remapCompletedObjectiveIndices,
   validateTaskDependencies,
 } from '@/services/db/projects.repo';
 import { formatDisplayDate } from '@/utils/dateFormat';
@@ -926,6 +927,16 @@ describe('Stage 2.5 Website CMS Permissions, Validation & Safe Projections', () 
 });
 
 describe('Phase 5C Project Management Engine — Dependencies, Progress & Newsletter Blueprint', () => {
+  it('keeps objective completion with uniquely identifiable text and clears stale or ambiguous indices', () => {
+    expect(remapCompletedObjectiveIndices(
+      ['Collect articles', 'Proofread', 'Publish'],
+      ['Publish', 'Review layout', 'Collect articles'],
+      [0, 1, 8],
+    )).toEqual([2]);
+    expect(remapCompletedObjectiveIndices(['Proofread', 'Proofread'], ['Proofread'], [0])).toEqual([]);
+    expect(remapCompletedObjectiveIndices(['Proofread', 'Proofread'], ['Proofread', 'Proofread'], [1, 8])).toEqual([1]);
+  });
+
   it('validates acyclic sequential/parallel task dependencies and rejects self and circular dependencies', () => {
     const tA = {
       id: 'tA',

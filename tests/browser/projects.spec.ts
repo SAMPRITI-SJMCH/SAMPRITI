@@ -1,0 +1,245 @@
+import { expect, type Page } from '@playwright/test';
+import { login, signIn, test, type Account } from './accounts';
+
+async function switchAccount(page: Page, account: Account, path: string) {
+  await page.evaluate(async () => {
+    const { getFirebaseClient } = await import('/src/services/firebase/client.ts');
+    await getFirebaseClient().auth.signOut();
+  });
+  await expect(page.locator('input[type=email]')).toBeVisible();
+  await page.goto(path);
+  await signIn(page, account);
+}
+
+async function openSection(page: Page, section: string, tabName: RegExp) {
+  const menu = page.getByRole('combobox', { name: 'Switch project workspace section' });
+  if (await menu.isVisible()) await menu.selectOption(section);
+  else await page.getByRole('tab', { name: tabName }).click();
+}
+
+test('a new newsletter wizard starts with fresh dates, objectives and team assignments', async ({ page }) => {
+  await login(page, 'secretary', '/projects');
+  const open = page.getByRole('button', { name: 'New Blank Project' });
+  await open.click();
+  await page.getByRole('button', { name: /Add Another Team/ }).click();
+  await page.getByPlaceholder('Team name').last().fill('Photography desk');
+  const photographer = page.getByRole('group', { name: 'Members for Photography desk' })
+    .getByRole('checkbox', { name: 'S. Dash' });
+  await photographer.check();
+  await expect(photographer).toBeChecked();
+  await photographer.uncheck();
+  await expect(photographer).not.toBeChecked();
+  const wizard = page.locator('form').filter({ has: page.getByRole('heading', { name: 'Create Blank Project' }) });
+  await wizard.locator('input[type=date]').first().fill('2030-01-01');
+  await wizard.locator('textarea').last().fill('Proofread the winter issue');
+  await wizard.getByRole('button', { name: 'Cancel' }).click();
+  await open.click();
+  await expect(page.getByPlaceholder('Team name')).toHaveCount(1);
+  await expect(page.getByPlaceholder('Team name')).toHaveValue('Core Execution Team');
+  await expect(wizard.locator('textarea').last()).toHaveValue('');
+  await expect(wizard.locator('input[type=date]').first()).not.toHaveValue('2030-01-01');
+});
+
+test('newsletter settings preserve objective completion and publication references', async ({ page }, info) => {
+  test.setTimeout(120000);
+  await login(page, 'secretary', '/projects');
+  await expect(page.getByRole('heading', { name: 'Projects & Editions' })).toBeVisible();
+  const title = `Winter Newsletter Publication Rehearsal (${info.project.name})`;
+  const created = await page.evaluate(async (projectTitle) => {
+    const { backendApi } = await import('/src/services/functions/backendApi.ts');
+    return backendApi.createOrUpdateProject({
+      title: projectTitle,
+      description: 'Synthetic editorial and photography handoff.',
+      category: 'Publications & Newsletter',
+      objectives: ['Clear photography permissions', 'Proofread the final PDF'],
+      status: 'active',
+      startDate: '2026-12-20',
+      deadline: '2026-12-26',
+      coordinatorUids: ['demo_coordinator_1'],
+      teams: [
+        { teamId: 'editorial', teamName: 'Editorial', leaderUid: 'demo_member_1', memberUids: ['demo_member_1'] },
+        { teamId: 'photography', teamName: 'Photography', leaderUid: 'demo_coordinator_1', memberUids: ['demo_coordinator_1'] },
+      ],
+      linkedPublicationId: 'synthetic_winter_newsletter',
+    });
+  }, title);
+  const path = `/projects/${created.projectId}`;
+  await switchAccount(page, 'coordinator', path);
+  await expect(page.getByRole('heading', { name: title })).toBeVisible();
+  await page.getByRole('button', { name: 'Mark objective 1 completed' }).click();
+  await expect(page.getByRole('button', { name: 'Mark objective 1 incomplete' })).toBeVisible();
+  await openSection(page, 'settings', /Project Settings/);
+  await page.getByLabel('Objectives', { exact: true }).fill('Proofread the final PDF\nClear photography permissions\nConfirm print schedule');
+  await page.getByRole('button', { name: 'Save Project Settings' }).click();
+  await expect(page.getByText('Project details & lifecycle status updated.')).toBeVisible();
+  await openSection(page, 'overview', /Overview/);
+  await expect(page.getByRole('button', { name: 'Mark objective 1 completed' })).toBeVisible();
+  await expect(page.getByRole('button', { name: 'Mark objective 2 incomplete' })).toBeVisible();
+  const savedPublicationId = await page.evaluate(async projectId => {
+    const { getFirebaseClient } = await import('/src/services/firebase/client.ts');
+    const token = await getFirebaseClient().auth.currentUser?.getIdToken();
+    const response = await fetch(
+      `http://127.0.0.1:8080/v1/projects/demo-sampriti-local-test/databases/(default)/documents/projects/${projectId}`,
+      { headers: { Authorization: `Bearer ${token}` } },
+    );
+    if (!response.ok) throw new Error(`Could not read synthetic project: ${response.status}`);
+    return (await response.json()).fields?.linkedPublicationId?.stringValue;
+  }, created.projectId);
+  expect(savedPublicationId).toBe('synthetic_winter_newsletter');
+  await switchAccount(page, 'member', path);
+  await expect(page.getByRole('heading', { name: title })).toBeVisible();
+  await openSection(page, 'teams', /Teams/);
+  await expect(page.getByText('Editorial', { exact: true })).toBeVisible();
+  await expect(page.getByText('Photography', { exact: true })).toBeVisible();
+  await switchAccount(page, 'ordinary', path);
+  await expect(page.getByText('Project not found or outside your access scope.')).toBeVisible();
+  await expect(page.getByRole('heading', { name: title })).toHaveCount(0);
+});
+
+test('a task-wide reviewer retains participant-scoped projects and milestones', async ({ page, request }) => {
+  const roleUrl = 'http://127.0.0.1:8080/v1/projects/demo-sampriti-local-test/databases/(default)/documents/role_definitions/proofreading_lead';
+  const headers = { Authorization: 'Bearer owner' };
+  const fixture = await request.get(roleUrl, { headers, maxRedirects: 0 });
+  expect(fixture.ok()).toBe(true);
+  const original = (await fixture.json()).fields;
+  const changed = structuredClone(original);
+  changed.permissions.mapValue.fields['tasks.view_all'] = { booleanValue: true };
+  const writeFixture = async (fields: typeof original) => {
+    const response = await request.patch(roleUrl, { headers, data: { fields }, maxRedirects: 0 });
+    expect(response.ok()).toBe(true);
+  };
+  try {
+    await writeFixture(changed);
+    await login(page, 'reviewer', '/projects/proj_winter_newsletter_2026');
+    await expect(page.getByRole('heading', { name: 'Winter Edition Newsletter 2026' })).toBeVisible();
+    await openSection(page, 'timeline', /Milestones/);
+    await expect(page.getByText(/M1: Content Collection, Photography/).first()).toBeVisible();
+  } finally {
+    await writeFixture(original);
+  }
+});
+
+test('Winter Newsletter progresses from assignment to independent review and read-only archive', async ({ page }, info) => {
+  test.setTimeout(180000);
+  const title = `Winter Newsletter Final Proof (${info.project.name})`;
+  await login(page, 'secretary', '/projects');
+  await expect(page.getByRole('heading', { name: 'Projects & Editions' })).toBeVisible();
+  const { projectId } = await page.evaluate(async projectTitle => {
+    const { backendApi } = await import('/src/services/functions/backendApi.ts');
+    return backendApi.createOrUpdateProject({
+      title: projectTitle,
+      description: 'Prepare a winter issue with an editorial desk and a photography desk.',
+      objectives: ['Approve the final proof'],
+      category: 'Publications & Newsletter',
+      status: 'active',
+      startDate: '2026-12-20',
+      deadline: '2026-12-26',
+      coordinatorUids: ['demo_coordinator_1'],
+      teams: [
+        { teamId: 'editorial', teamName: 'Editorial', leaderUid: 'demo_scoped_reviewer_1', memberUids: ['demo_member_1'] },
+        { teamId: 'photography', teamName: 'Photography', leaderUid: 'demo_reviewer_1', memberUids: ['demo_reviewer_1'] },
+      ],
+    });
+  }, title);
+  const path = `/projects/${projectId}`;
+
+  await switchAccount(page, 'coordinator', path);
+  await expect(page.getByRole('heading', { name: title })).toBeVisible();
+  const { milestoneId } = await page.evaluate(async project => {
+    const { backendApi } = await import('/src/services/functions/backendApi.ts');
+    return backendApi.saveProjectMilestone({
+      projectId: project, title: 'Editorial sign-off', dueDate: '2026-12-26', sortOrder: 1,
+      status: 'in_progress', teamIds: ['editorial'], dependsOnMilestoneIds: [],
+    });
+  }, projectId);
+  await openSection(page, 'timeline', /Milestones/);
+  await expect(page.getByText('Editorial sign-off', { exact: true })).toBeVisible();
+
+  await switchAccount(page, 'secretary', path);
+  await expect(page.getByRole('heading', { name: title })).toBeVisible();
+  await openSection(page, 'settings', /Project Settings/);
+  await expect(page.getByRole('button', { name: 'Approve Final Completion' })).toBeVisible();
+  await expect(page.getByRole('option', { name: 'Completed', exact: true })).toHaveCount(0);
+  const { taskId } = await page.evaluate(async ({ project, milestone }) => {
+    const { backendApi } = await import('/src/services/functions/backendApi.ts');
+    return backendApi.createOrUpdateTask({
+      title: 'Check references and approve final proofs',
+      description: 'Check captions, article references and print margins.',
+      projectId: project, milestoneId: milestone, teamId: 'editorial', teamName: 'Editorial',
+      assignedTo: ['demo_member_1'], reviewerUids: ['demo_reviewer_1'],
+      priority: 'medium', deadline: '2026-12-26T12:00:00Z', creditValue: 7,
+      isRequiredForCompletion: true,
+    });
+  }, { project: projectId, milestone: milestoneId });
+  await page.evaluate(async id => {
+    const { backendApi } = await import('/src/services/functions/backendApi.ts');
+    await backendApi.createOrUpdateTask({
+      taskId: id, title: 'Check references and approve final proofs',
+      description: 'Check captions, references and print margins against the updated style guide.',
+      teamId: 'editorial', teamName: 'Editorial', assignedTo: ['demo_member_1'],
+      reviewerUids: ['demo_reviewer_1'], priority: 'medium', deadline: '2026-12-26T12:00:00Z', creditValue: 7,
+    });
+  }, taskId);
+  const earlyApproval = await page.evaluate(async id => {
+    const { backendApi } = await import('/src/services/functions/backendApi.ts');
+    return backendApi.approveAndCompleteProject({ projectId: id, notes: '' })
+      .then(() => 'approved', error => String(error));
+  }, projectId);
+  expect(earlyApproval).toMatch(/requires 100% of required tasks/);
+
+  await switchAccount(page, 'coordinator', path);
+  await expect(page.getByRole('heading', { name: title })).toBeVisible();
+  await openSection(page, 'tasks', /Tasks/);
+  await expect(page.getByText('Check references and approve final proofs', { exact: true })).toBeVisible();
+
+  await switchAccount(page, 'scoped_reviewer', path);
+  await expect(page.getByRole('heading', { name: title })).toBeVisible();
+  await openSection(page, 'teams', /Teams/);
+  await expect(page.getByText('Editorial', { exact: true })).toBeVisible();
+  await expect(page.getByRole('button', { name: 'Add Project Task' })).toHaveCount(0);
+
+  await switchAccount(page, 'member', '/notifications');
+  await expect(page.getByText(/Team Leader Assignment: Check references and approve final proofs/).first()).toBeVisible();
+  async function submit(summary: string) {
+    return page.evaluate(async ({ id, notes }) => {
+      const { backendApi } = await import('/src/services/functions/backendApi.ts');
+      return backendApi.submitTaskWork({ taskId: id, summary: notes, externalLinks: [], attachments: [] });
+    }, { id: taskId, notes: summary });
+  }
+  const first = await submit('Checked article references and all captions in the winter newsletter.');
+
+  async function review(submissionId: string, decision: 'revision_required' | 'approved') {
+    return page.evaluate(async ({ id, outcome }) => {
+      const { backendApi } = await import('/src/services/functions/backendApi.ts');
+      return backendApi.reviewTaskSubmission({
+        submissionId: id, decision: outcome, reviewNotes: 'Check the printed page references.',
+      });
+    }, { id: submissionId, outcome: decision });
+  }
+  await switchAccount(page, 'reviewer', '/reviews');
+  await expect(page.getByRole('heading', { name: 'Review Inbox', exact: true })).toBeVisible();
+  await review(first.submissionId, 'revision_required');
+  await switchAccount(page, 'member', '/my-work');
+  await expect(page.getByRole('heading', { name: 'My Work & Assignments' })).toBeVisible();
+  const revised = await submit('Corrected the printed page references and rechecked the press proof.');
+  expect(revised.submissionId).not.toBe(first.submissionId);
+  await switchAccount(page, 'reviewer', '/reviews');
+  await expect(page.getByRole('heading', { name: 'Review Inbox', exact: true })).toBeVisible();
+  await expect(review(first.submissionId, 'approved')).rejects.toThrow(/superseded/);
+  const award = await review(revised.submissionId, 'approved');
+  expect(award.creditsAwarded).toBe(7);
+  expect(award.transactionId).toBe(`task_${taskId}_demo_member_1`);
+  await expect(review(revised.submissionId, 'approved')).rejects.toThrow(/already been approved/);
+
+  await switchAccount(page, 'superadmin', path);
+  await expect(page.getByRole('heading', { name: title })).toBeVisible();
+  await openSection(page, 'settings', /Project Settings/);
+  await expect(page.getByText(/1 of 1 completed, 100%/)).toBeVisible();
+  await page.getByRole('button', { name: 'Approve Final Completion' }).click();
+  await expect(page.getByText('Project final completion approved cleanly.')).toBeVisible();
+  await page.evaluate(async id => {
+    const { backendApi } = await import('/src/services/functions/backendApi.ts');
+    await backendApi.archiveProject({ projectId: id });
+  }, projectId);
+  await expect(page.getByRole('button', { name: 'Save Project Settings' })).toHaveCount(0);
+});

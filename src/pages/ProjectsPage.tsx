@@ -60,15 +60,7 @@ export const ProjectsPage: React.FC = () => {
   const [startDate, setStartDate] = useState(() => new Date().toISOString().slice(0, 10));
   const [deadline, setDeadline] = useState(() => new Date(Date.now() + 24 * 86_400_000).toISOString().slice(0, 10));
   const [coordinatorUids, setCoordinatorUids] = useState<string[]>(() => (uid ? [uid] : []));
-  const [blankTeams, setBlankTeams] = useState<ProjectTeamAllocation[]>([
-    {
-      teamId: 'pteam_1',
-      teamName: 'Core Execution Team',
-      roleDescription: 'Handles primary project milestones.',
-      leaderUid: uid,
-      memberUids: uid ? [uid] : [],
-    },
-  ]);
+  const [blankTeams, setBlankTeams] = useState<ProjectTeamAllocation[]>([]);
   const [templateAssignments, setTemplateAssignments] = useState<
     Record<string, { leaderUid: string; memberUids: string[] }>
   >({});
@@ -93,7 +85,18 @@ export const ProjectsPage: React.FC = () => {
     } else {
       setTitle('');
       setDescription('');
+      setCategory(tpl.category);
+      setObjectivesText('');
+      setBlankTeams([{
+        teamId: 'pteam_1',
+        teamName: 'Core Execution Team',
+        roleDescription: 'Handles primary project milestones.',
+        leaderUid: uid,
+        memberUids: uid ? [uid] : [],
+      }]);
     }
+    setStartDate(new Date().toISOString().slice(0, 10));
+    setDeadline(new Date(Date.now() + 24 * 86_400_000).toISOString().slice(0, 10));
     setCoordinatorUids(uid ? [uid] : []);
     const initAssign: Record<string, { leaderUid: string; memberUids: string[] }> = {};
     for (const tb of tpl.teamBlueprints) {
@@ -412,6 +415,7 @@ export const ProjectsPage: React.FC = () => {
               </h2>
               <button
                 type="button"
+                aria-label="Close project wizard"
                 onClick={() => setShowCreateModal(false)}
                 className="rounded-lg p-1.5 text-slate-500 hover:bg-beige-100"
               >
@@ -648,6 +652,32 @@ export const ProjectsPage: React.FC = () => {
                         </option>
                       ))}
                     </select>
+                    <fieldset className="sm:col-span-2 min-w-0">
+                      <legend className="text-[10px] font-bold uppercase text-slate-600">
+                        Members for {t.teamName || 'this team'}
+                      </legend>
+                      <div className="max-h-24 overflow-y-auto rounded-lg border border-beige-200 bg-white p-2 grid grid-cols-1 sm:grid-cols-2 gap-1">
+                        {activeMembers.map((member) => (
+                          <label key={member.uid} className="flex items-center gap-1.5 text-[11px]">
+                            <input
+                              type="checkbox"
+                              disabled={member.uid === t.leaderUid}
+                              checked={member.uid === t.leaderUid || t.memberUids.includes(member.uid)}
+                              onChange={(event) => {
+                                const checked = event.target.checked;
+                                setBlankTeams((teams) => teams.map((team) => team.teamId !== t.teamId ? team : {
+                                  ...team,
+                                  memberUids: checked
+                                    ? [...team.memberUids, member.uid]
+                                    : team.memberUids.filter((uid) => uid !== member.uid),
+                                }));
+                              }}
+                            />
+                            <span className="truncate">{member.name}</span>
+                          </label>
+                        ))}
+                      </div>
+                    </fieldset>
                   </div>
                 ))}
               </div>
