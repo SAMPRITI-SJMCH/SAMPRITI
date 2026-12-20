@@ -413,6 +413,11 @@ export const ProjectWorkspacePage: React.FC = () => {
 
         <div className="flex flex-wrap gap-2">
           {canCoordinate && project.status !== 'archived' && !isViewingHistoricalSession && (
+            <button type="button" onClick={() => setActiveTab('settings')} className="btn-secondary text-xs">
+              Edit Project
+            </button>
+          )}
+          {canCoordinate && project.status !== 'archived' && !isViewingHistoricalSession && (
             <button type="button" onClick={openAddTask} className="btn-primary text-xs">
               <Plus className="h-4 w-4" />
               Add Project Task

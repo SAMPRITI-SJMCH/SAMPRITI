@@ -388,7 +388,8 @@ test('post-creation roster changes require task reassignment and preserve submis
 
   await switchAccount(page, 'coordinator', path);
   await expect(page.getByRole('heading', { name: title })).toBeVisible();
-  await openSection(page, 'settings', /Project Settings/);
+  await page.getByRole('button', { name: 'Edit Project' }).click();
+  await expect(page.getByRole('heading', { name: 'Teams & Membership' })).toBeVisible();
   const editorial = page.getByTestId('project-team-editor-editorial');
   await editorial.getByRole('checkbox', { name: memberOneName }).uncheck();
   await editorial.getByLabel('Team leader 1').selectOption('demo_reviewer_1');
@@ -434,6 +435,8 @@ test('post-creation roster changes require task reassignment and preserve submis
   await openSection(page, 'settings', /Project Settings/);
   await page.getByRole('button', { name: 'Remove Design' }).click();
   const updatedEditorial = page.getByTestId('project-team-editor-editorial');
+  await updatedEditorial.getByLabel('Team name 1').fill('Editorial Desk');
+  await updatedEditorial.getByLabel('Workstream description 1').fill('Review winter copy and citations.');
   await updatedEditorial.getByRole('checkbox', { name: memberOneName }).uncheck();
   await updatedEditorial.getByLabel('Team leader 1').selectOption('demo_reviewer_1');
   await page.getByRole('button', { name: 'Add Team' }).click();
@@ -459,12 +462,14 @@ test('post-creation roster changes require task reassignment and preserve submis
     mapValue: { fields: Record<string, { stringValue?: string; arrayValue?: { values: Array<{ stringValue: string }> } }> };
   }) => ({
     teamName: entry.mapValue.fields.teamName.stringValue,
+    roleDescription: entry.mapValue.fields.roleDescription.stringValue,
     leaderUid: entry.mapValue.fields.leaderUid.stringValue,
     memberUids: entry.mapValue.fields.memberUids.arrayValue?.values.map((uid) => uid.stringValue) || [],
   }));
   const participantMemberUids = projectFields.participantMemberUids.arrayValue.values
     .map((entry: { stringValue: string }) => entry.stringValue);
-  expect(teams.map((team: { teamName: string | undefined }) => team.teamName)).toEqual(['Editorial', 'Submission Collection']);
+  expect(teams.map((team: { teamName: string | undefined }) => team.teamName)).toEqual(['Editorial Desk', 'Submission Collection']);
+  expect(teams[0].roleDescription).toBe('Review winter copy and citations.');
   expect(teams[0].leaderUid).toBe('demo_reviewer_1');
   expect(teams[0].memberUids).toContain('demo_reviewer_1');
   expect(teams[0].memberUids).not.toContain('demo_member_1');

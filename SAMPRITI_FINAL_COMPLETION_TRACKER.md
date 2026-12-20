@@ -69,6 +69,8 @@ P0 means loss of core production access, exposed protected data, or unrecoverabl
 
 ## Sprint verification
 
+The team-management hotfix adds a direct **Edit Project** action to the workspace. The existing **Teams & Membership** section handles team details, leaders and members. A Secretary or assigned Coordinator can edit team rosters within their project authority. Coordinator rotation requires Super Admin and changes the access metadata of tasks and submissions atomically. Team removal is blocked while open work would be orphaned. The release-based patch starts at `d803f63` and carries the supporting Projects and task code and the authored and generated Rules. The generated Rules digest is `fc1203620c27f7dd8d5dabac813363f542c6a2e4a5baced08038a2f63ff31a62`. The index manifest and Storage Rules match the release checkpoint.
+
 | Check | Evidence |
 | --- | --- |
 | Rules reconciliation | Authored source round-trip and generated candidate SHA-256 verified. Development candidate: `fc1203620c27f7dd8d5dabac813363f542c6a2e4a5baced08038a2f63ff31a62`; production candidate provenance remains unchanged. |
