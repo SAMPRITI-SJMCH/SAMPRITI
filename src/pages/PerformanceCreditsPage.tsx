@@ -1,14 +1,16 @@
-import React, { useState } from 'react';
+import React, { useMemo, useState } from 'react';
 import { Award, PlusCircle, ShieldAlert } from 'lucide-react';
 import { useAuth } from '@/contexts/AuthContext';
 import { usePortalData } from '@/contexts/PortalDataContext';
 import { backendApi } from '@/services/functions/backendApi';
 import { StatCard } from '@/components/ui/Badges';
+import { computeMemberTaskMetrics } from '@/services/db/tasks.repo';
 
 export const PerformanceCreditsPage: React.FC = () => {
   const { profile, effectiveRole } = useAuth();
   const {
     members,
+    tasks,
     scopedCreditTransactions: creditTransactions,
     creditPolicy,
     selectedSession,
@@ -21,6 +23,10 @@ export const PerformanceCreditsPage: React.FC = () => {
   const mySessionCredits = creditTransactions
     .filter((tx) => tx.memberUid === (profile?.uid || ''))
     .reduce((sum, tx) => sum + tx.amount, 0);
+  const myTaskMetrics = useMemo(
+    () => computeMemberTaskMetrics(tasks, profile?.uid || ''),
+    [tasks, profile?.uid],
+  );
 
   const [memberUid, setMemberUid] = useState('');
   const [txType, setTxType] = useState<'admin_bonus' | 'admin_deduction' | 'event_contribution'>(
@@ -77,14 +83,15 @@ export const PerformanceCreditsPage: React.FC = () => {
         />
         <StatCard
           label="Completed Tasks"
-          value={profile?.stats.completedTasks ?? 0}
-          sublabel={`${profile?.stats.completionRate ?? 0}% completion`}
+          value={myTaskMetrics.completedTasks}
+          sublabel={`${myTaskMetrics.completionRate}% of visible assignments`}
           icon={<Award className="h-5 w-5" />}
           accent="emerald"
         />
         <StatCard
           label="Pending Tasks"
-          value={profile?.stats.pendingTasks ?? 0}
+          value={myTaskMetrics.pendingTasks}
+          sublabel="Assignments in the current task view"
           icon={<Award className="h-5 w-5" />}
           accent="navy"
         />

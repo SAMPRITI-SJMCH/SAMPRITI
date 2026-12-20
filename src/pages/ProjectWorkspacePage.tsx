@@ -162,6 +162,14 @@ export const ProjectWorkspacePage: React.FC = () => {
   const [busy, setBusy] = useState(false);
   const [error, setError] = useState<FormattedErrorDetail | null>(null);
   const [notice, setNotice] = useState<string | null>(null);
+  const [projectionReview, setProjectionReview] = useState<{
+    projectTitle: string;
+    coordinatorUids: string[];
+    coordinatorCount: number;
+    totalTaskCount: number;
+    tasksNeedingUpdate: number;
+  } | null>(null);
+  const [projectionBusy, setProjectionBusy] = useState(false);
 
   useEffect(() => {
     window.scrollTo({ top: 0, behavior: 'auto' });
@@ -920,6 +928,80 @@ export const ProjectWorkspacePage: React.FC = () => {
           </form>
 
           <div className="space-y-4">
+            {effectiveRole === 'super_admin' && canManageProjects && project.status !== 'archived' && (
+              <div className="portal-card p-6 space-y-3">
+                <h2 className="font-serif text-lg font-bold text-navy-900">
+                  Legacy Coordinator Access Review
+                </h2>
+                <p className="text-xs text-slate-600">
+                  Preview and repair task access projections for this project. Only coordinator access fields and the project progress summary are refreshed; task assignments, submissions, approvals and credits are not changed.
+                </p>
+                {projectionReview && (
+                  <div className="rounded-xl border border-beige-300 bg-beige-50 p-3 text-xs text-slate-700" role="status">
+                    Reviewed {projectionReview.totalTaskCount} {projectionReview.totalTaskCount === 1 ? 'task' : 'tasks'} against {projectionReview.coordinatorCount} {projectionReview.coordinatorCount === 1 ? 'current coordinator' : 'current coordinators'}. {projectionReview.tasksNeedingUpdate} task access {projectionReview.tasksNeedingUpdate === 1 ? 'projection needs' : 'projections need'} repair.
+                  </div>
+                )}
+                <div className="flex flex-wrap gap-2">
+                  <button
+                    type="button"
+                    disabled={projectionBusy || busy}
+                    onClick={async () => {
+                      setProjectionBusy(true);
+                      setError(null);
+                      setProjectionReview(null);
+                      try {
+                        const review = await backendApi.inspectProjectCoordinatorProjection({
+                          projectId: project.id,
+                        });
+                        setProjectionReview(review);
+                      } catch (err) {
+                        setError(formatFriendlyError(err, 'Unable to review Coordinator access projections.', 'ProjectWorkspace.projectionReview'));
+                      } finally {
+                        setProjectionBusy(false);
+                      }
+                    }}
+                    className="btn-secondary text-xs"
+                  >
+                    Review Projections
+                  </button>
+                  {projectionReview && projectionReview.tasksNeedingUpdate > 0 && (
+                    <button
+                      type="button"
+                      disabled={projectionBusy || busy}
+                      onClick={async () => {
+                        if (
+                          !window.confirm(
+                            `Repair ${projectionReview.tasksNeedingUpdate} task access ${projectionReview.tasksNeedingUpdate === 1 ? 'projection' : 'projections'} for ${projectionReview.projectTitle}? Task and reward history will remain unchanged.`,
+                          )
+                        ) return;
+                        setProjectionBusy(true);
+                        setError(null);
+                        try {
+                          const result = await backendApi.reconcileProjectCoordinatorProjection({
+                            projectId: project.id,
+                            expectedCoordinatorUids: projectionReview.coordinatorUids,
+                            expectedTaskCount: projectionReview.totalTaskCount,
+                            expectedUpdateCount: projectionReview.tasksNeedingUpdate,
+                          });
+                          setNotice(
+                            `Repaired ${result.updatedTaskCount} task access projections and refreshed project progress.`,
+                          );
+                          setProjectionReview(null);
+                        } catch (err) {
+                          setError(formatFriendlyError(err, 'Unable to reconcile Coordinator access projections.', 'ProjectWorkspace.projectionRepair'));
+                        } finally {
+                          setProjectionBusy(false);
+                        }
+                      }}
+                      className="btn-primary text-xs"
+                    >
+                      Repair Reviewed Projections
+                    </button>
+                  )}
+                </div>
+              </div>
+            )}
+
             {canManageProjects && project.status !== 'archived' && (
               <div className="portal-card p-6 space-y-3">
                 <h2 className="font-serif text-xl font-bold text-navy-900 flex items-center gap-2">

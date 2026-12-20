@@ -47,7 +47,7 @@ import {
   computeSessionLeaderboard,
 } from '@/services/db/sessions.repo';
 import { buildPersonalizedActivityFeed } from '@/utils/notificationEngine';
-import { isTaskOverdueForMember } from '@/services/db/tasks.repo';
+import { computeMemberTaskMetrics, isTaskOverdueForMember } from '@/services/db/tasks.repo';
 import { formatAuditLogEntry } from '@/utils/auditFormatter';
 import {
   formatDateInTimezone,
@@ -216,6 +216,10 @@ export const DashboardOverviewPage: React.FC = () => {
   }, [uid, activeProjectIdsKey]);
 
   const myTasks = useMemo(() => tasks.filter((t) => t.assignedTo.includes(uid)), [tasks, uid]);
+  const myTaskMetrics = useMemo(
+    () => computeMemberTaskMetrics(myTasks, uid),
+    [myTasks, uid],
+  );
   const hasGlobalReviewPerm = hasPermission('submissions.review');
   const hasReviewAccess = useMemo(
     () => hasAnyReviewResponsibility(tasks, uid, effectiveRole, hasGlobalReviewPerm),
@@ -1362,15 +1366,15 @@ export const DashboardOverviewPage: React.FC = () => {
               />
               <StatCard
                 label="Completed Tasks"
-                value={profile?.stats.completedTasks ?? 0}
-                sublabel={`${profile?.stats.completionRate ?? 0}% completion rate`}
+                value={myTaskMetrics.completedTasks}
+                sublabel={`${myTaskMetrics.completionRate}% of visible assignments`}
                 icon={<CheckCircle2 className="h-5 w-5" />}
                 accent="emerald"
               />
               <StatCard
                 label="Pending Tasks"
-                value={profile?.stats.pendingTasks ?? 0}
-                sublabel="In progress or assigned"
+                value={myTaskMetrics.pendingTasks}
+                sublabel="Assignments in the current task view"
                 icon={<Clock className="h-5 w-5" />}
                 accent="navy"
               />

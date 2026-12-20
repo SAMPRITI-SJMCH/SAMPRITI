@@ -65,6 +65,32 @@ function deriveProjectParticipantLists(
   return { leaderUids, participantMemberUids };
 }
 
+function getProjectCoordinatorUids(projectData: Record<string, unknown>): string[] {
+  const rawUids = projectData.coordinatorUids;
+  if (rawUids === undefined) return [];
+  if (!Array.isArray(rawUids) || rawUids.some((uid) => typeof uid !== 'string' || !uid)) {
+    throw new Error('Project coordinator data is invalid and must be corrected before reconciliation.');
+  }
+  return [...rawUids];
+}
+
+function taskCoordinatorProjectionNeedsUpdate(
+  taskData: Record<string, unknown>,
+  coordinatorUids: string[],
+): boolean {
+  const rawUids = taskData.projectCoordinatorUids;
+  const hasInvalidProjection = rawUids !== undefined &&
+    (!Array.isArray(rawUids) || rawUids.some((uid) => typeof uid !== 'string'));
+  const currentUids = Array.isArray(rawUids)
+    ? rawUids.filter((uid): uid is string => typeof uid === 'string')
+    : [];
+  const expected = [...coordinatorUids].sort();
+  const current = currentUids.sort();
+  return hasInvalidProjection ||
+    current.length !== expected.length ||
+    current.some((uid, index) => uid !== expected[index]);
+}
+
 export async function syncProjectProgressSummary(projectId: string): Promise<void> {
   const user = getCallerIdentity();
   const callerCtx = await getCallerAuthContextSpark(user.uid);
@@ -85,6 +111,117 @@ export async function syncProjectProgressSummary(projectId: string): Promise<voi
 
 export const stage5cProjectsApi = {
   syncProjectProgressSummary,
+
+  async inspectProjectCoordinatorProjection(payload: { projectId: string }) {
+    const user = getCallerIdentity();
+    const { db } = getFirebaseClient();
+    const callerCtx = await getCallerAuthContextSpark(user.uid);
+    if (callerCtx.role !== 'super_admin') {
+      throw new Error('Only an active Super Admin may review legacy project access projections.');
+    }
+
+    const projectRef = doc(db, COLLECTIONS.PROJECTS, payload.projectId);
+    const projectSnap = await getDoc(projectRef);
+    if (!projectSnap.exists()) throw new Error('Project not found.');
+    const projectData = projectSnap.data();
+    if (projectData.status === 'archived') {
+      throw new Error('Archived projects are immutable and cannot be reconciled.');
+    }
+    const coordinatorUids = getProjectCoordinatorUids(projectData);
+    const tasksSnap = await getDocs(
+      query(collection(db, COLLECTIONS.TASKS), where('projectId', '==', payload.projectId)),
+    );
+    const tasksNeedingUpdate = tasksSnap.docs.filter((taskDoc) =>
+      taskCoordinatorProjectionNeedsUpdate(taskDoc.data(), coordinatorUids),
+    ).length;
+
+    return {
+      projectId: payload.projectId,
+      projectTitle: String(projectData.title || ''),
+      coordinatorUids,
+      coordinatorCount: coordinatorUids.length,
+      totalTaskCount: tasksSnap.size,
+      tasksNeedingUpdate,
+      reviewedAt: new Date().toISOString(),
+    };
+  },
+
+  async reconcileProjectCoordinatorProjection(payload: {
+    projectId: string;
+    expectedCoordinatorUids: string[];
+    expectedTaskCount: number;
+    expectedUpdateCount: number;
+  }) {
+    const user = getCallerIdentity();
+    const { db } = getFirebaseClient();
+    const callerCtx = await getCallerAuthContextSpark(user.uid);
+    if (callerCtx.role !== 'super_admin') {
+      throw new Error('Only an active Super Admin may reconcile legacy project access projections.');
+    }
+
+    const projectRef = doc(db, COLLECTIONS.PROJECTS, payload.projectId);
+    const projectSnap = await getDoc(projectRef);
+    if (!projectSnap.exists()) throw new Error('Project not found.');
+    const projectData = projectSnap.data();
+    if (projectData.status === 'archived') {
+      throw new Error('Archived projects are immutable and cannot be reconciled.');
+    }
+    const coordinatorUids = getProjectCoordinatorUids(projectData);
+    const tasksSnap = await getDocs(
+      query(collection(db, COLLECTIONS.TASKS), where('projectId', '==', payload.projectId)),
+    );
+    const tasksToUpdate = tasksSnap.docs.filter((taskDoc) =>
+      taskCoordinatorProjectionNeedsUpdate(taskDoc.data(), coordinatorUids),
+    );
+
+    if (
+      JSON.stringify(coordinatorUids) !== JSON.stringify(payload.expectedCoordinatorUids) ||
+      tasksSnap.size !== payload.expectedTaskCount ||
+      tasksToUpdate.length !== payload.expectedUpdateCount
+    ) {
+      throw new Error('Project coordinators or tasks changed after review. Review the projection again before applying it.');
+    }
+
+    for (let offset = 0; offset < tasksToUpdate.length; offset += 400) {
+      const batch = writeBatch(db);
+      for (const taskDoc of tasksToUpdate.slice(offset, offset + 400)) {
+        batch.update(taskDoc.ref, { projectCoordinatorUids: coordinatorUids });
+      }
+      await batch.commit();
+    }
+
+    const progressOutcome = await syncProjectProgressSummaryTransactional({
+      projectId: payload.projectId,
+      callerUid: user.uid,
+      hasGlobalProjectTaskAccess: true,
+    });
+    if (!progressOutcome.synced) {
+      throw new Error(
+        `Coordinator access was reconciled, but project progress was not refreshed: ${progressOutcome.reason || 'unknown error'}.`,
+      );
+    }
+
+    if (tasksToUpdate.length > 0) {
+      await writeAudit({
+        actorUid: user.uid,
+        actorEmail: user.email,
+        actorRole: callerCtx.role,
+        action: 'project.coordinator_projection_reconciled',
+        targetType: 'project',
+        targetId: payload.projectId,
+        details: {
+          updatedTaskCount: tasksToUpdate.length,
+          coordinatorCount: coordinatorUids.length,
+        },
+      });
+    }
+
+    return {
+      updatedTaskCount: tasksToUpdate.length,
+      totalTaskCount: tasksSnap.size,
+      progressSynced: true,
+    };
+  },
 
   async toggleProjectObjective(payload: { projectId: string; objectiveIndex: number; expectedObjective?: string }) {
     const user = getCallerIdentity();

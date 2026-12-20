@@ -120,6 +120,7 @@ import {
   remapCompletedObjectiveIndices,
   validateTaskDependencies,
 } from '@/services/db/projects.repo';
+import { computeMemberTaskMetrics } from '@/services/db/tasks.repo';
 import { formatDisplayDate } from '@/utils/dateFormat';
 import { formatFriendlyError } from '@/utils/errorMessages';
 
@@ -927,6 +928,44 @@ describe('Stage 2.5 Website CMS Permissions, Validation & Safe Projections', () 
 });
 
 describe('Phase 5C Project Management Engine — Dependencies, Progress & Newsletter Blueprint', () => {
+  it('derives accurate member task counts from visible assignments without including unrelated tasks', () => {
+    const tasks = [
+      {
+        assignedTo: ['member'],
+        deadline: '2026-03-09T00:00:00.000Z',
+        assigneeStates: {
+          member: { uid: 'member', status: 'approved' as const, updatedAt: '', creditsAwarded: 0, history: [] },
+        },
+      },
+      {
+        assignedTo: ['member'],
+        deadline: '2026-03-09T00:00:00.000Z',
+        assigneeStates: {
+          member: { uid: 'member', status: 'revision_required' as const, updatedAt: '', creditsAwarded: 0, history: [] },
+        },
+      },
+      {
+        assignedTo: ['member'],
+        deadline: '2026-03-09T00:00:00.000Z',
+        assigneeStates: {
+          member: { uid: 'member', status: 'submitted' as const, updatedAt: '', creditsAwarded: 0, history: [] },
+        },
+      },
+      {
+        assignedTo: ['another-member'],
+        deadline: '2026-03-09T00:00:00.000Z',
+        assigneeStates: {},
+      },
+    ];
+
+    expect(computeMemberTaskMetrics(tasks, 'member', Date.parse('2026-03-10T00:00:00.000Z'))).toEqual({
+      completedTasks: 1,
+      pendingTasks: 2,
+      overdueTasks: 1,
+      completionRate: 33,
+    });
+  });
+
   it('keeps objective completion with uniquely identifiable text and clears stale or ambiguous indices', () => {
     expect(remapCompletedObjectiveIndices(
       ['Collect articles', 'Proofread', 'Publish'],

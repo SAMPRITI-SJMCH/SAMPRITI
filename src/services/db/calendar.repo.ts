@@ -19,6 +19,17 @@ import type {
   UserRole,
 } from '@/types/domain';
 
+const VISIBLE_CALENDAR_EVENT_STATUSES: CalendarEventStatus[] = [
+  'published',
+  'rescheduled',
+  'cancelled',
+  'archived',
+];
+const MAX_QUERY_DISJUNCTIONS = 30;
+const MAX_PROJECT_IDS_PER_CALENDAR_QUERY = Math.floor(
+  MAX_QUERY_DISJUNCTIONS / VISIBLE_CALENDAR_EVENT_STATUSES.length,
+);
+
 export function mapCalendarEventDoc(id: string, data: Record<string, unknown>): CalendarEventRecord {
   return {
     id,
@@ -161,7 +172,7 @@ export function subscribeCalendarEvents(
       query(
         baseRef,
         where('visibility', '==', 'all_members'),
-        where('status', 'in', ['published', 'rescheduled', 'cancelled', 'archived']),
+        where('status', 'in', VISIBLE_CALENDAR_EVENT_STATUSES),
         limit(150),
       ),
     ),
@@ -172,7 +183,7 @@ export function subscribeCalendarEvents(
       query(
         baseRef,
         where('participantUids', 'array-contains', params.uid),
-        where('status', 'in', ['published', 'rescheduled', 'cancelled', 'archived']),
+        where('status', 'in', VISIBLE_CALENDAR_EVENT_STATUSES),
         limit(100),
       ),
     ),
@@ -191,7 +202,7 @@ export function subscribeCalendarEvents(
         query(
           baseRef,
           where('visibility', '==', 'leadership_only'),
-          where('status', 'in', ['published', 'rescheduled', 'cancelled', 'archived']),
+          where('status', 'in', VISIBLE_CALENDAR_EVENT_STATUSES),
           limit(100),
         ),
       ),
@@ -199,8 +210,8 @@ export function subscribeCalendarEvents(
   }
 
   const projectIds = Array.from(new Set(params.projectIds.filter(Boolean)));
-  for (let i = 0; i < projectIds.length; i += 10) {
-    const chunk = projectIds.slice(i, i + 10);
+  for (let i = 0; i < projectIds.length; i += MAX_PROJECT_IDS_PER_CALENDAR_QUERY) {
+    const chunk = projectIds.slice(i, i + MAX_PROJECT_IDS_PER_CALENDAR_QUERY);
     unsubs.push(
       watch(
         `proj_${i}`,
@@ -208,7 +219,7 @@ export function subscribeCalendarEvents(
           baseRef,
           where('visibility', '==', 'team_and_project'),
           where('projectId', 'in', chunk),
-          where('status', 'in', ['published', 'rescheduled', 'cancelled', 'archived']),
+          where('status', 'in', VISIBLE_CALENDAR_EVENT_STATUSES),
           limit(100),
         ),
       ),

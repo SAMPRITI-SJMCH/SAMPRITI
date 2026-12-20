@@ -18,6 +18,7 @@ import { usePortalData } from '@/contexts/PortalDataContext';
 import { backendApi } from '@/services/functions/backendApi';
 import { uploadProfileAvatar } from '@/services/storage/storage.service';
 import { subscribeCreditTransactions } from '@/services/db/credits.repo';
+import { computeMemberTaskMetrics } from '@/services/db/tasks.repo';
 import { subscribeMemberPrivateContact } from '@/services/db/members.repo';
 import { MemberAvatar, RoleBadge, TaskStatusBadge } from '@/components/ui/Badges';
 import { resolveNotificationPrefs } from '@/utils/notificationEngine';
@@ -83,6 +84,10 @@ export const MemberProfilePage: React.FC = () => {
   const memberTasks = useMemo(
     () => tasks.filter((t) => t.assignedTo.includes(targetUid)),
     [tasks, targetUid],
+  );
+  const memberTaskMetrics = useMemo(
+    () => computeMemberTaskMetrics(memberTasks, targetUid),
+    [memberTasks, targetUid],
   );
 
   const memberEvents = useMemo(
@@ -313,17 +318,23 @@ export const MemberProfilePage: React.FC = () => {
         </div>
         <div className="portal-card p-4 text-center">
           <CheckCircle2 className="mx-auto h-5 w-5 text-emerald-700" />
-          <p className="mt-2 text-2xl font-bold text-navy-900">{member.stats.completedTasks}</p>
+          <p className="mt-2 text-2xl font-bold text-navy-900">
+            {isSelf ? memberTaskMetrics.completedTasks : member.stats.completedTasks}
+          </p>
           <p className="text-xs text-slate-600">Completed Tasks</p>
         </div>
         <div className="portal-card p-4 text-center">
           <Clock className="mx-auto h-5 w-5 text-navy-700" />
-          <p className="mt-2 text-2xl font-bold text-navy-900">{member.stats.pendingTasks}</p>
+          <p className="mt-2 text-2xl font-bold text-navy-900">
+            {isSelf ? memberTaskMetrics.pendingTasks : member.stats.pendingTasks}
+          </p>
           <p className="text-xs text-slate-600">Ongoing Tasks</p>
         </div>
         <div className="portal-card p-4 text-center">
           <Medal className="mx-auto h-5 w-5 text-amber-700" />
-          <p className="mt-2 text-2xl font-bold text-navy-900">{member.stats.completionRate}%</p>
+          <p className="mt-2 text-2xl font-bold text-navy-900">
+            {isSelf ? memberTaskMetrics.completionRate : member.stats.completionRate}%
+          </p>
           <p className="text-xs text-slate-600">Completion Rate</p>
         </div>
         <div className="portal-card p-4 text-center">

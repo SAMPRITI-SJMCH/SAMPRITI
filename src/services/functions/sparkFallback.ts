@@ -46,6 +46,7 @@ import {
   syncProjectProgressSummaryTransactional,
   validateTaskDependencies,
 } from '@/services/db/projects.repo';
+import { computeMemberTaskMetrics } from '@/services/db/tasks.repo';
 import {
   buildDeterministicNotificationDocId,
   inferNotificationCategory,
@@ -340,28 +341,13 @@ async function recalculateMemberStatsSpark(uid: string, actorRole: UserRole): Pr
     ? String(currentStats.lastCreditTxId)
     : undefined;
 
-  let completedTasks = 0;
-  let pendingTasks = 0;
-  let overdueTasks = 0;
   const nowMs = Date.now();
-
-  tasksSnap.docs.forEach((d) => {
-    const data = d.data();
-    const state = (data.assigneeStates || {})[uid] || { status: 'assigned' };
-    const st = String(state.status || 'assigned');
-    if (st === 'approved') {
-      completedTasks += 1;
-    } else {
-      pendingTasks += 1;
-      const deadlineMs = new Date(String(data.deadline || '')).getTime();
-      if (!Number.isNaN(deadlineMs) && nowMs > deadlineMs && st !== 'submitted' && st !== 'under_review') {
-        overdueTasks += 1;
-      }
-    }
-  });
-
-  const totalTasks = completedTasks + pendingTasks;
-  const completionRate = totalTasks > 0 ? Math.round((completedTasks / totalTasks) * 100) : 0;
+  const taskMetrics = computeMemberTaskMetrics(
+    tasksSnap.docs.map((d) => d.data() as Pick<SocietyTask, 'assignedTo' | 'assigneeStates' | 'deadline'>),
+    uid,
+    nowMs,
+  );
+  const { completedTasks, pendingTasks, overdueTasks, completionRate } = taskMetrics;
 
   const policy = policySnap.exists()
     ? { ...DEFAULT_CREDIT_POLICY, ...(policySnap.data() as Partial<CreditPolicySettings>) }

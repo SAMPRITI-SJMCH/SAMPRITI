@@ -191,6 +191,114 @@ test('a scoped Coordinator can add dependent tasks and sync complete project pro
   expect(Number(summary.requiredTasks.integerValue)).toBe(2);
 });
 
+test('legacy Coordinator task access is reviewable, idempotent and preserves task history', async ({ page, request }) => {
+  test.setTimeout(120000);
+  await login(page, 'secretary', '/projects');
+  await expect(page.getByRole('heading', { name: 'Projects & Editions' })).toBeVisible();
+  const projectTitle = `Legacy Projection Review (${Date.now()})`;
+  const { projectId, taskIds } = await page.evaluate(async title => {
+    const { backendApi } = await import('/src/services/functions/backendApi.ts');
+    const project = await backendApi.createOrUpdateProject({
+      title,
+      description: 'Synthetic legacy task projection repair.',
+      objectives: [],
+      category: 'Publications & Newsletter',
+      status: 'active',
+      startDate: '2026-12-20',
+      deadline: '2026-12-26',
+      coordinatorUids: ['demo_coordinator_1'],
+      teams: [
+        { teamId: 'editorial', teamName: 'Editorial', leaderUid: 'demo_member_1', memberUids: ['demo_member_1'] },
+      ],
+    });
+    const createTask = (taskTitle: string) => backendApi.createOrUpdateTask({
+      title: taskTitle,
+      description: 'Keep existing assignment and workflow state unchanged.',
+      projectId: project.projectId,
+      teamId: 'editorial',
+      teamName: 'Editorial',
+      assignedTo: ['demo_member_1'],
+      priority: 'medium',
+      deadline: '2026-12-26T12:00:00Z',
+      creditValue: 3,
+    });
+    const first = await createTask('Legacy access task one');
+    const second = await createTask('Legacy access task two');
+    return { projectId: project.projectId, taskIds: [first.taskId, second.taskId] };
+  }, projectTitle);
+  const unauthorizedReview = await page.evaluate(async project => {
+    const { backendApi } = await import('/src/services/functions/backendApi.ts');
+    return backendApi.inspectProjectCoordinatorProjection({ projectId: project })
+      .then(() => 'reviewed', error => String(error));
+  }, projectId);
+  expect(unauthorizedReview).toContain('Only an active Super Admin');
+
+  const taskUrl = (taskId: string) =>
+    `http://127.0.0.1:8080/v1/projects/demo-sampriti-local-test/databases/(default)/documents/tasks/${taskId}`;
+  const headers = { Authorization: 'Bearer owner' };
+  const removeCoordinatorProjection = async (taskId: string) => {
+    const response = await request.patch(taskUrl(taskId), {
+      headers,
+      params: { 'updateMask.fieldPaths': 'projectCoordinatorUids' },
+      data: { fields: {} },
+    });
+    expect(response.ok()).toBe(true);
+  };
+  const readTask = async (taskId: string) => {
+    const response = await request.get(taskUrl(taskId), { headers });
+    expect(response.ok()).toBe(true);
+    return (await response.json()).fields;
+  };
+
+  const initialTask = await readTask(taskIds[0]);
+  await removeCoordinatorProjection(taskIds[0]);
+  await switchAccount(page, 'superadmin', `/projects/${projectId}`);
+  await expect(page.getByRole('heading', { name: projectTitle })).toBeVisible();
+  await openSection(page, 'settings', /Project Settings/);
+  await page.getByRole('button', { name: 'Review Projections' }).click();
+  await expect(page.getByRole('status')).toContainText('2 tasks');
+  await expect(page.getByRole('status')).toContainText('1 task access projection needs repair');
+
+  await removeCoordinatorProjection(taskIds[1]);
+  const staleReviewResult = await page.evaluate(async ({ project, taskCount, updateCount }) => {
+    const { backendApi } = await import('/src/services/functions/backendApi.ts');
+    return backendApi.reconcileProjectCoordinatorProjection({
+      projectId: project,
+      expectedCoordinatorUids: ['demo_coordinator_1'],
+      expectedTaskCount: taskCount,
+      expectedUpdateCount: updateCount,
+    }).then(() => 'reconciled', error => String(error));
+  }, { project: projectId, taskCount: 2, updateCount: 1 });
+  expect(staleReviewResult).toContain('Project coordinators or tasks changed after review');
+
+  await page.getByRole('button', { name: 'Review Projections' }).click();
+  await expect(page.getByRole('status')).toContainText('2 task access projections need repair');
+  page.once('dialog', dialog => dialog.accept());
+  await page.getByRole('button', { name: 'Repair Reviewed Projections' }).click();
+  await expect(page.getByText('Repaired 2 task access projections and refreshed project progress.')).toBeVisible();
+
+  const repairedFirst = await readTask(taskIds[0]);
+  const repairedSecond = await readTask(taskIds[1]);
+  expect(repairedFirst.projectCoordinatorUids.arrayValue.values.map((entry: { stringValue: string }) => entry.stringValue))
+    .toEqual(['demo_coordinator_1']);
+  expect(repairedFirst.assignedTo).toEqual(initialTask.assignedTo);
+  expect(repairedFirst.assigneeStates).toEqual(initialTask.assigneeStates);
+  expect(repairedFirst.creditValue).toEqual(initialTask.creditValue);
+  expect(repairedSecond.projectCoordinatorUids.arrayValue.values.map((entry: { stringValue: string }) => entry.stringValue))
+    .toEqual(['demo_coordinator_1']);
+  const projectResponse = await request.get(
+    `http://127.0.0.1:8080/v1/projects/demo-sampriti-local-test/databases/(default)/documents/projects/${projectId}`,
+    { headers },
+  );
+  expect(projectResponse.ok()).toBe(true);
+  const projectFields = (await projectResponse.json()).fields;
+  expect(Number(projectFields.progressSummary.mapValue.fields.totalTasks.integerValue)).toBe(2);
+
+  await page.getByRole('button', { name: 'Review Projections' }).click();
+  await expect(page.getByRole('status')).toContainText('0 task access projections need repair');
+  await expect(page.getByRole('button', { name: 'Repair Reviewed Projections' })).toHaveCount(0);
+});
+
 test('Winter Newsletter progresses from assignment to independent review and read-only archive', async ({ page }, info) => {
   test.setTimeout(180000);
   const title = `Winter Newsletter Final Proof (${info.project.name})`;

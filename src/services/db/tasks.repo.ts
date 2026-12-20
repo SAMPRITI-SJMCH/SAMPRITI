@@ -126,6 +126,51 @@ function mapSubmissionDoc(id: string, data: Record<string, unknown>): TaskSubmis
   };
 }
 
+export interface MemberTaskMetrics {
+  completedTasks: number;
+  pendingTasks: number;
+  overdueTasks: number;
+  completionRate: number;
+}
+
+export function computeMemberTaskMetrics(
+  tasks: Array<Pick<SocietyTask, 'assignedTo' | 'assigneeStates' | 'deadline'>>,
+  uid: string,
+  nowMs = Date.now(),
+): MemberTaskMetrics {
+  let completedTasks = 0;
+  let pendingTasks = 0;
+  let overdueTasks = 0;
+
+  for (const task of tasks) {
+    if (!task.assignedTo.includes(uid)) continue;
+    const status = task.assigneeStates?.[uid]?.status || 'assigned';
+    if (status === 'approved') {
+      completedTasks += 1;
+      continue;
+    }
+
+    pendingTasks += 1;
+    const deadlineMs = new Date(task.deadline).getTime();
+    if (
+      !Number.isNaN(deadlineMs) &&
+      nowMs > deadlineMs &&
+      status !== 'submitted' &&
+      status !== 'under_review'
+    ) {
+      overdueTasks += 1;
+    }
+  }
+
+  const totalTasks = completedTasks + pendingTasks;
+  return {
+    completedTasks,
+    pendingTasks,
+    overdueTasks,
+    completionRate: totalTasks > 0 ? Math.round((completedTasks / totalTasks) * 100) : 0,
+  };
+}
+
 export function isTaskOverdueForMember(task: SocietyTask, uid: string): boolean {
   const progress = task.assigneeStates[uid];
   if (!progress) return false;
