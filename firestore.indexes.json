@@ -441,34 +441,6 @@
       ]
     },
     {
-      "collectionGroup": "meeting_attendance",
-      "queryScope": "COLLECTION",
-      "fields": [
-        {
-          "fieldPath": "meetingId",
-          "order": "ASCENDING"
-        },
-        {
-          "fieldPath": "__name__",
-          "order": "ASCENDING"
-        }
-      ]
-    },
-    {
-      "collectionGroup": "meeting_rsvps",
-      "queryScope": "COLLECTION",
-      "fields": [
-        {
-          "fieldPath": "meetingId",
-          "order": "ASCENDING"
-        },
-        {
-          "fieldPath": "__name__",
-          "order": "ASCENDING"
-        }
-      ]
-    },
-    {
       "collectionGroup": "meeting_minutes_versions",
       "queryScope": "COLLECTION",
       "fields": [
@@ -568,9 +540,18 @@
       "collectionGroup": "certificate_versions",
       "queryScope": "COLLECTION",
       "fields": [
-        { "fieldPath": "recipientUid", "order": "ASCENDING" },
-        { "fieldPath": "eventType", "order": "ASCENDING" },
-        { "fieldPath": "issuedAt", "order": "DESCENDING" }
+        {
+          "fieldPath": "recipientUid",
+          "order": "ASCENDING"
+        },
+        {
+          "fieldPath": "eventType",
+          "order": "ASCENDING"
+        },
+        {
+          "fieldPath": "issuedAt",
+          "order": "DESCENDING"
+        }
       ]
     },
     {

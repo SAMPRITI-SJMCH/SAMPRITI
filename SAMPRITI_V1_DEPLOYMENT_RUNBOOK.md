@@ -1,6 +1,6 @@
 # SAMPRITI v1 deployment runbook
 
-**Status: local candidate only.** Obtain explicit approval for the exact reviewed commit and each production change. The release target is `portal.sampriti.live`, Firebase project and Hosting site `union-management-system-e455e`, Firestore database `(default)`. Keep the separate public website project `sampriti-d6fcf` outside the change window.
+**Status: index deployment reported complete by the operator.** Rules and Hosting remain pending release approval. Obtain explicit approval for the exact reviewed commit and each production change. The release target is `portal.sampriti.live`, Firebase project and Hosting site `union-management-system-e455e`, Firestore database `(default)`. Keep the separate public website project `sampriti-d6fcf` outside the change window.
 
 ## Preconditions
 
@@ -8,7 +8,7 @@
 2. Capture the offline custodial backup in the [rollback runbook](./SAMPRITI_V1_ROLLBACK_RUNBOOK.md). Count and verify the 17 observed members, role assignments, event, active session, Auth references, and restricted records. Confirm impact with owners and schedule a staffed low-write window.
 3. Pin an immutable versioned release tag to the approved SHA in the institutional repository. Use a dedicated checkout, clean untracked build output and a separately authorized deploy identity. Use `release/v1.0.0` for stabilization and an independent development branch for ongoing work. Advance the protected production branch after smoke checks succeed.
 4. Rehearse the current frontend with the candidate Rules before publishing rules, and rehearse the new frontend against the audited legacy session shape and representative authorized accounts. Use the local demo profile for synthetic data and writes. Validate real popup and redirect Auth with an independently approved staging setup where available, then verify the portal origin during the staffed pilot. [Firebase Auth redirect guidance](https://firebase.google.com/docs/auth/web/redirect-best-practices)
-5. Stop if the production inventory differs from the audit and the changes have not been reviewed. The audited plan adds **21 composite indexes** to the 22 matching live indexes, keeps all existing definitions, and removes zero indexes and zero field overrides. The 43 exact definitions are in [firestore.indexes.json](./firestore.indexes.json). No data migration is required for the legacy pointer.
+5. Verify that all **41 required composite indexes** are `READY` and review any inventory drift. The corrected additive plan comprised 22 definitions previously observed and 19 additions. It omits two redundant definitions for `meeting_attendance` and `meeting_rsvps`. The plan has zero production index deletions and zero field override changes. Use [firestore.indexes.json](./firestore.indexes.json) for the exact definitions. No data migration is required for the legacy pointer.
 
 ## Commands for an approved window
 
@@ -24,9 +24,9 @@ npm run build:release
 # Stop on nonzero exit and verify dist/release-profile.json and the artifact digest.
 firebase firestore:indexes --project $env:SAMPRITI_RELEASE_PROJECT --database '(default)' --json
 
+# Confirm all 41 required definitions are READY before continuing. Review any drift.
+# The index deployment has already been reported complete.
 $env:SAMPRITI_PRODUCTION_OPERATION = 'deploy:firestore'
-firebase deploy --only firestore:indexes --project $env:SAMPRITI_RELEASE_PROJECT
-# Wait for all 43 required definitions to be READY. Stop on any deletion prompt or drift.
 firebase deploy --only firestore:rules --project $env:SAMPRITI_RELEASE_PROJECT
 # Check the previous frontend, existing accounts, rule version and unchanged source counts.
 

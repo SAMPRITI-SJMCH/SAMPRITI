@@ -14,7 +14,9 @@ The client and Spark session context recognize the audited legacy pointer aliase
 
 Institutional report approval is versioned. The creator cannot sign, a joint approver cannot occupy both slots, approval cannot edit the report body, and finalized content and the immutable version must be committed together. Legacy reports remain readable; an old pending slate cannot become official until it is reset. Newly finalized versions use the existing SHA-256 checksum helper. Certificate, Recognition and correspondence quorum requirements are maintained.
 
-The audited index plan is additive. The manifest contains 43 definitions, including the 22 already observed ready and the 21 missing indexes. The missing definitions cover `meetings` (4), `recognition_records` (3), `certificates` (2), `official_letters` (2), and one each for `meeting_attendance`, `meeting_rsvps`, `meeting_minutes_versions`, `room_bookings`, `certificate_templates`, `certificate_template_versions`, `certificate_versions`, `certificate_batches`, `credential_correction_requests`, and `official_letter_versions`. No deletion is proposed. Recheck after authorization and wait for backfill before relying on the new queries. [Exact index definitions](./firestore.indexes.json)
+The corrected manifest contains **41 composite indexes**. The additive plan comprised 22 definitions previously observed and 19 additions covering `meetings` (4), `recognition_records` (3), `certificates` (2), `official_letters` (2), and one each for `meeting_minutes_versions`, `room_bookings`, `certificate_templates`, `certificate_template_versions`, `certificate_versions`, `certificate_batches`, `credential_correction_requests`, and `official_letter_versions`. The redundant `meeting_attendance` and `meeting_rsvps` definitions were removed from the local manifest. The operator reported completing the manual index deployment. Confirm index readiness in the approved release window. [Exact index definitions](./firestore.indexes.json)
+
+Meeting minutes have separate create and update rules. Creation requires the initial revision token of 1. Updates require the next token from the existing document and continue to enforce approval, amendment, and snapshot requirements.
 
 ## Verification
 
@@ -26,13 +28,14 @@ The audited index plan is additive. The manifest contains 43 definitions, includ
 | Cloud Functions build | Passed |
 | Demo and offline production-profile frontend builds | Passed. Vite emitted its chunk-size advisory. |
 | Playwright | 70/70 passed in one isolated run. Existing desktop-only guards in two mobile entries were retained. |
-| Firestore and Storage Rules | 63/63 passed. Coverage includes legacy pointer transitions, distinct authenticated report votes, orphan snapshot denial and immutable versions. |
+| Firestore and Storage Rules | 63/63 passed after the final Rules correction. Meeting minutes coverage exercises creation, revision-token checks, unauthorized access, all six approval modes, amendments, and immutable snapshots. |
+| Local Firestore compiler | The baseline reproduced warning `3182:73` about passing null where a map was expected. The corrected Rules compiled with zero issues. |
 | Synthetic recovery rehearsal | Passed. A fresh emulator group imported the Auth and Firestore export and verified one Auth UID and seven documents, including an executive letter and its issued snapshot, a private contact, the legacy session pointer, the event and the counter. The transfer drill used Admin SDK access and disposable loopback emulators. Rules were verified separately. |
 
 ## Go decision
 
 **Production NO-GO at the end of this local stabilization window.** Before any rollout, obtain release authorization, prove the live-data backup and restricted recovery coverage, recheck the index plan and current rules/Hosting versions, rehearse the legacy/current frontend compatibility and real OAuth flows, and approve enough independent officers for any workflows included in the pilot.
 
-The audit observed 17 active members and one event. Release steps preserve their Firebase UIDs, roles and records and keep the same portal project. Reserve a staffed pilot window for optional sign-in recovery and workflow training. The Spark pilot avoids paid services within its normal quotas. The prior audit verified billing disabled. No production writes, deployments, data migration, index changes, DNS changes or billing changes took place in this stabilization.
+The audit observed 17 active members and one event. Release steps preserve their Firebase UIDs, roles and records and keep the same portal project. Reserve a staffed pilot window for optional sign-in recovery and workflow training. The Spark pilot avoids paid services within its normal quotas. The prior audit verified billing disabled. The final Rules correction was verified entirely locally. The production index deployment was reported separately by the operator.
 
 [Deployment sequence](./SAMPRITI_V1_DEPLOYMENT_RUNBOOK.md) · [Backup and rollback](./SAMPRITI_V1_ROLLBACK_RUNBOOK.md) · [Feature profile](./SAMPRITI_V1_FEATURE_MATRIX.md)

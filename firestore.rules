@@ -3151,24 +3151,29 @@ service cloud.firestore {
         && (i == 2 || a.size()<3 || a[2] == b[2])
         && signedSlot(m,c,old,n,i);
     }
-    function minutesWrite(id, c, m, n, old) {
+    function validMinutesWrite(id, c, m, n) {
       return c.status == 'active' && n.id == id && n.meetingId == id && openMeeting(m)
         && canReadMeetingData(m)
-        && n.currentVersion is int && n.revisionToken is int
-        && n.revisionToken == (old == null ? 1 : old.revisionToken+1)
-        && (old == null
-          ? (m.organizerUid == request.auth.uid || memberHasAnyPerm2(c,'meetings.minutes.prepare','meetings.manage')) && m.status != 'finalized' && n.currentVersion == 1 && n.preparedByUid == request.auth.uid
-            && !n.keys().hasAny(['amendmentReason','supersedesVersion']) && validDraft(m,n)
-          : (old.status == 'finalized'
-            ? memberHasAnyPerm2(c,'meetings.minutes.approve','meetings.manage') && n.currentVersion == old.currentVersion+1 && n.supersedesVersion == old.currentVersion
-              && exists(/databases/$(database)/documents/meeting_minutes_versions/$(versionKey(old)))
-              && n.amendmentReason is string && n.amendmentReason.size() >= 5
-              && n.preparedByUid == request.auth.uid && n.status == 'under_review' && validDraft(m,n)
-            : n.currentVersion == old.currentVersion && (
-              (old.status in ['draft','changes_requested'] && (m.organizerUid == request.auth.uid || memberHasAnyPerm2(c,'meetings.minutes.prepare','meetings.manage')) && n.preparedByUid == old.preparedByUid
-                && n.get('amendmentReason',null) == old.get('amendmentReason',null)
-                && n.get('supersedesVersion',null) == old.get('supersedesVersion',null) && validDraft(m,n))
-              || (memberHasAnyPerm2(c,'meetings.minutes.approve','meetings.manage') && validDecision(m,c,old,n)))));
+        && n.currentVersion is int && n.revisionToken is int;
+    }
+    function minutesCreate(id, c, m, n) {
+      return validMinutesWrite(id,c,m,n) && n.revisionToken == 1
+        && (m.organizerUid == request.auth.uid || memberHasAnyPerm2(c,'meetings.minutes.prepare','meetings.manage'))
+        && m.status != 'finalized' && n.currentVersion == 1 && n.preparedByUid == request.auth.uid
+        && !n.keys().hasAny(['amendmentReason','supersedesVersion']) && validDraft(m,n);
+    }
+    function minutesUpdate(id, c, m, n, old) {
+      return validMinutesWrite(id,c,m,n) && n.revisionToken == old.revisionToken+1
+        && (old.status == 'finalized'
+          ? memberHasAnyPerm2(c,'meetings.minutes.approve','meetings.manage') && n.currentVersion == old.currentVersion+1 && n.supersedesVersion == old.currentVersion
+            && exists(/databases/$(database)/documents/meeting_minutes_versions/$(versionKey(old)))
+            && n.amendmentReason is string && n.amendmentReason.size() >= 5
+            && n.preparedByUid == request.auth.uid && n.status == 'under_review' && validDraft(m,n)
+          : n.currentVersion == old.currentVersion && (
+            (old.status in ['draft','changes_requested'] && (m.organizerUid == request.auth.uid || memberHasAnyPerm2(c,'meetings.minutes.prepare','meetings.manage')) && n.preparedByUid == old.preparedByUid
+              && n.get('amendmentReason',null) == old.get('amendmentReason',null)
+              && n.get('supersedesVersion',null) == old.get('supersedesVersion',null) && validDraft(m,n))
+            || (memberHasAnyPerm2(c,'meetings.minutes.approve','meetings.manage') && validDecision(m,c,old,n))));
     }
     function canReadMinutes(id, n) {
       let m = meetingData(id);
@@ -3178,8 +3183,10 @@ service cloud.firestore {
     }
     match /meeting_minutes/{meetingId} {
       allow read: if canReadMinutes(meetingId, resource.data);
-      allow create, update: if isActiveMember() && minutesWrite(meetingId,memberDocData(request.auth.uid),
-        meetingData(meetingId),request.resource.data,resource == null ? null : resource.data);
+      allow create: if isActiveMember() && minutesCreate(meetingId,memberDocData(request.auth.uid),
+        meetingData(meetingId),request.resource.data);
+      allow update: if isActiveMember() && minutesUpdate(meetingId,memberDocData(request.auth.uid),
+        meetingData(meetingId),request.resource.data,resource.data);
       allow delete: if false;
     }
     function validSnapshot(k, v) {

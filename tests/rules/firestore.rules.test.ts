@@ -4630,12 +4630,20 @@ describe('5D.2C.1: direct untrusted client writes', () => {
       const slots = buildInitialApprovalSlots(mode,committee);
       const original = {...body,id:'min',workflowMode:mode,approvalSlots:slots,currentVersion:1,
         revisionToken:1,status:'under_review',publishedToAudience:false};
+      const peer = doc(dbFor('legacy1'),'meeting_minutes/min');
+      const anonymous = doc(testEnv.unauthenticatedContext().firestore(),'meeting_minutes/min');
+      await assertFails(setDoc(peer,{...original,preparedByUid:'legacy1'}));
+      await assertFails(setDoc(anonymous,original));
+      await assertFails(setDoc(ref,{...original,revisionToken:2}));
+      await assertFails(setDoc(ref,{...original,amendmentReason:'Correction',supersedesVersion:1}));
       await assertFails(setDoc(ref,{...original,approvalSlots:[]}));
       await assertFails(setDoc(ref,{...original,approvalSlots:[{...slots[0],status:'approved'}]}));
       await assertSucceeds(setDoc(ref,original));
       // mem1 is this meeting's organizer, not a peer. The ordinary non-organizer cannot read drafts.
       await assertSucceeds(getDoc(doc(dbFor('mem1'),'meeting_minutes/min')));
-      await assertFails(getDoc(doc(dbFor('legacy1'),'meeting_minutes/min')));
+      await assertFails(getDoc(peer));
+      await assertFails(updateDoc(peer,{summary:'Unauthorized',revisionToken:2}));
+      await assertFails(getDoc(anonymous));
       await assertFails(updateDoc(ref,{status:'finalized',revisionToken:2}));
       const first = mode === 'super_admin_only' ? 'admin1' : 'sec1';
       const vote = (i:number,actorUid:string,status='approved') => ({...slots[i],status,actorUid,actorName:actorUid,actedAt:'now'});
@@ -4689,6 +4697,9 @@ describe('5D.2C.1: direct untrusted client writes', () => {
       await assertFails(deleteDoc(version));
       const amendment = {...original,currentVersion:2,revisionToken:token+1,amendmentReason:'Correction'};
       await assertFails(setDoc(ref,amendment));
+      await assertFails(setDoc(ref,{...amendment,supersedesVersion:1,amendmentReason:'Edit'}));
+      await assertFails(setDoc(doc(dbFor('mem1'),'meeting_minutes/min'),
+        {...amendment,supersedesVersion:1,preparedByUid:'mem1'}));
       await assertSucceeds(setDoc(ref,{...amendment,supersedesVersion:1}));
       expect((await getDoc(version)).data()?.summary).toBe('Original');
     },30000);
