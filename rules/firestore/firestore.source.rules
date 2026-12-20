@@ -735,6 +735,22 @@ service cloud.firestore {
         && reviewAtomicLedgerValid(submissionId, tData);
     }
 
+    function canUpdateSubmissionCoordinatorProjection(mData, tData) {
+      return mData.status == 'active'
+        && mData.role == 'super_admin'
+        && request.resource.data.diff(resource.data).affectedKeys().hasOnly(['projectCoordinatorUids'])
+        && ('projectId' in resource.data)
+        && ('projectId' in tData)
+        && resource.data.projectId == tData.projectId
+        && request.resource.data.projectCoordinatorUids is list
+        && existsAfter(/databases/$(database)/documents/tasks/$(resource.data.taskId))
+        && request.resource.data.projectCoordinatorUids
+          == getAfter(/databases/$(database)/documents/tasks/$(resource.data.taskId)).data.projectCoordinatorUids
+        && existsAfter(/databases/$(database)/documents/projects/$(resource.data.projectId))
+        && request.resource.data.projectCoordinatorUids
+          == getAfter(/databases/$(database)/documents/projects/$(resource.data.projectId)).data.coordinatorUids;
+    }
+
     function subAfterMatchesTx(subAfter, txData) {
       return subAfter.status == 'approved'
         && subAfter.taskId == txData.taskId
@@ -1895,10 +1911,16 @@ service cloud.firestore {
         && ('taskId' in resource.data)
         && resource.data.taskId is string
         && exists(/databases/$(database)/documents/tasks/$(resource.data.taskId))
-        && canReviewSubmission(
-          memberDocData(request.auth.uid),
-          get(/databases/$(database)/documents/tasks/$(resource.data.taskId)).data,
-          submissionId
+        && (
+          canReviewSubmission(
+            memberDocData(request.auth.uid),
+            get(/databases/$(database)/documents/tasks/$(resource.data.taskId)).data,
+            submissionId
+          )
+          || canUpdateSubmissionCoordinatorProjection(
+            memberDocData(request.auth.uid),
+            get(/databases/$(database)/documents/tasks/$(resource.data.taskId)).data
+          )
         );
 
       allow delete: if false;

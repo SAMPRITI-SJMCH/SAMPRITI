@@ -1570,7 +1570,7 @@ export const sparkBackendApi = {
       ? existingData!.assignedTo
       : [];
     const existingStates = (existingData?.assigneeStates || {}) as Record<string, unknown>;
-    const assigneeStates: Record<string, unknown> = {};
+    const assigneeStates: Record<string, unknown> = { ...existingStates };
     const newlyAssigned: string[] = [];
 
     for (const uid of assignedTo) {

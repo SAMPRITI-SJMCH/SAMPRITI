@@ -902,6 +902,22 @@ service cloud.firestore {
         && ID(submissionId, tData);
     }
 
+    function canUpdateSubmissionCoordinatorProjection(mData, tData) {
+      return mData.status == 'active'
+        && mData.role == 'super_admin'
+        && P().hasOnly(['projectCoordinatorUids'])
+        && ('projectId' in I())
+        && ('projectId' in tData)
+        && I().projectId == tData.projectId
+        && G().projectCoordinatorUids is list
+        && existsAfter(/databases/$(database)/documents/tasks/$(BY()))
+        && G().projectCoordinatorUids
+          == getAfter(/databases/$(database)/documents/tasks/$(BY())).data.projectCoordinatorUids
+        && existsAfter(/databases/$(database)/documents/projects/$(I().projectId))
+        && G().projectCoordinatorUids
+          == getAfter(/databases/$(database)/documents/projects/$(I().projectId)).data.coordinatorUids;
+    }
+
     // subAfterMatchesTx
     function IF(subAfter, txData) {
       return subAfter.status == 'approved'
@@ -2104,10 +2120,16 @@ service cloud.firestore {
         && ('taskId' in I())
         && BY() is string
         && exists(/databases/$(database)/documents/tasks/$(BY()))
-        && IE(
-          S(),
-          get(/databases/$(database)/documents/tasks/$(BY())).data,
-          submissionId
+        && (
+          IE(
+            S(),
+            get(/databases/$(database)/documents/tasks/$(BY())).data,
+            submissionId
+          )
+          || canUpdateSubmissionCoordinatorProjection(
+            S(),
+            get(/databases/$(database)/documents/tasks/$(BY())).data
+          )
         );
 
       allow delete: if false;

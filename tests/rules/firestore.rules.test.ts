@@ -3353,6 +3353,113 @@ describe('17. Phase 5C Multi-Team Projects, Scoped Coordinators, Dependencies, V
     );
   });
 
+  it('keeps task and submission access projections synchronized with Super Admin Coordinator changes', async () => {
+    const adminDb = testEnv.authenticatedContext('admin1', {
+      email: 'admin1@sampriti.org',
+      email_verified: true,
+    }).firestore();
+    const oldCoordinatorDb = testEnv.authenticatedContext('coord1', {
+      email: 'coord1@sampriti.org',
+      email_verified: true,
+    }).firestore();
+    const newCoordinatorDb = testEnv.authenticatedContext('coord2', {
+      email: 'coord2@sampriti.org',
+      email_verified: true,
+    }).firestore();
+
+    await testEnv.withSecurityRulesDisabled(async (ctx) => {
+      const db = ctx.firestore();
+      await Promise.all([
+        setDoc(doc(db, 'members', 'admin1'), makeMember('admin1', 'super_admin', 'admin1@sampriti.org')),
+        setDoc(doc(db, 'members', 'coord1'), makeMember('coord1', 'member', 'coord1@sampriti.org')),
+        setDoc(doc(db, 'members', 'coord2'), makeMember('coord2', 'member', 'coord2@sampriti.org')),
+        setDoc(doc(db, 'members', 'mem1'), makeMember('mem1', 'member', 'mem1@sampriti.org')),
+        setDoc(doc(db, 'projects', 'proj_coordinator_projection'), {
+          id: 'proj_coordinator_projection',
+          title: 'Coordinator Projection Regression',
+          status: 'active',
+          coordinatorUids: ['coord1'],
+          participantMemberUids: ['coord1', 'mem1'],
+          leaderUids: ['mem1'],
+          teams: [{ teamId: 'tm1', teamName: 'Editorial', leaderUid: 'mem1', memberUids: ['mem1'] }],
+          createdByUid: 'admin1',
+          createdAt: 't0',
+          updatedAt: 't0',
+        }),
+        setDoc(doc(db, 'tasks', 't_coordinator_projection'), {
+          title: 'Editorial Draft',
+          projectId: 'proj_coordinator_projection',
+          projectCoordinatorUids: ['coord1'],
+          leaderUid: 'mem1',
+          reviewerUids: [],
+          assignedTo: ['mem1'],
+          assigneeStates: { mem1: { uid: 'mem1', status: 'submitted', creditsAwarded: 0, history: [] } },
+          creditValue: 3,
+          createdByUid: 'admin1',
+          createdAt: 't0',
+          updatedAt: 't0',
+        }),
+        setDoc(doc(db, 'task_submissions', 'sub_coordinator_projection'), {
+          taskId: 't_coordinator_projection',
+          taskTitle: 'Editorial Draft',
+          projectId: 'proj_coordinator_projection',
+          projectCoordinatorUids: ['coord1'],
+          taskLeaderUid: 'mem1',
+          taskReviewerUids: [],
+          memberUid: 'mem1',
+          memberName: 'Member 1',
+          status: 'submitted',
+          summary: 'First draft',
+          submittedAt: 't0',
+          updatedAt: 't0',
+        }),
+      ]);
+    });
+
+    const coordinatorBatch = writeBatch(adminDb);
+    coordinatorBatch.update(doc(adminDb, 'projects', 'proj_coordinator_projection'), {
+      coordinatorUids: ['coord2'],
+      participantMemberUids: ['coord2', 'mem1'],
+      updatedAt: 't1',
+    });
+    coordinatorBatch.update(doc(adminDb, 'tasks', 't_coordinator_projection'), {
+      projectCoordinatorUids: ['coord2'],
+      updatedAt: 't1',
+    });
+    coordinatorBatch.update(doc(adminDb, 'task_submissions', 'sub_coordinator_projection'), {
+      projectCoordinatorUids: ['coord2'],
+    });
+    await assertSucceeds(coordinatorBatch.commit());
+
+    await assertSucceeds(getDoc(doc(newCoordinatorDb, 'projects', 'proj_coordinator_projection')));
+    await assertSucceeds(getDoc(doc(newCoordinatorDb, 'tasks', 't_coordinator_projection')));
+    await assertSucceeds(getDoc(doc(newCoordinatorDb, 'task_submissions', 'sub_coordinator_projection')));
+    await assertFails(getDoc(doc(oldCoordinatorDb, 'projects', 'proj_coordinator_projection')));
+    await assertFails(getDoc(doc(oldCoordinatorDb, 'tasks', 't_coordinator_projection')));
+    await assertFails(getDoc(doc(oldCoordinatorDb, 'task_submissions', 'sub_coordinator_projection')));
+
+    await assertFails(
+      updateDoc(doc(newCoordinatorDb, 'task_submissions', 'sub_coordinator_projection'), {
+        projectCoordinatorUids: ['coord1'],
+      }),
+    );
+    await assertFails(
+      updateDoc(doc(adminDb, 'task_submissions', 'sub_coordinator_projection'), {
+        projectCoordinatorUids: ['coord2'],
+        summary: 'A metadata repair cannot rewrite submission history.',
+      }),
+    );
+
+    const taskQuery = await assertSucceeds(
+      getDocs(query(
+        collection(newCoordinatorDb, 'tasks'),
+        where('projectId', '==', 'proj_coordinator_projection'),
+        where('projectCoordinatorUids', 'array-contains', 'coord2'),
+      )),
+    );
+    expect(taskQuery.docs.map((snapshot) => snapshot.id)).toEqual(['t_coordinator_projection']);
+  });
+
   it('18. Phase 5C.1 Regression: Standard Member Task List Queries, Missing Optional Fields & Project Aggregate Guard', async () => {
     await testEnv.withSecurityRulesDisabled(async (ctx) => {
       const db = ctx.firestore();

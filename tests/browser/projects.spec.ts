@@ -233,11 +233,26 @@ test('legacy Coordinator task access is reviewable, idempotent and preserves tas
   }, projectId);
   expect(unauthorizedReview).toContain('Only an active Super Admin');
 
+  await switchAccount(page, 'member', '/my-work');
+  await expect(page.getByRole('heading', { name: 'My Work & Assignments' })).toBeVisible();
+  const { submissionId } = await page.evaluate(async taskId => {
+    const { backendApi } = await import('/src/services/functions/backendApi.ts');
+    return backendApi.submitTaskWork({
+      taskId,
+      summary: 'Submit the legacy task for coordinator projection repair.',
+      externalLinks: [],
+      attachments: [],
+    });
+  }, taskIds[0]);
+  await switchAccount(page, 'superadmin', `/projects/${projectId}`);
+
   const taskUrl = (taskId: string) =>
     `http://127.0.0.1:8080/v1/projects/demo-sampriti-local-test/databases/(default)/documents/tasks/${taskId}`;
+  const submissionUrl = (id: string) =>
+    `http://127.0.0.1:8080/v1/projects/demo-sampriti-local-test/databases/(default)/documents/task_submissions/${id}`;
   const headers = { Authorization: 'Bearer owner' };
-  const removeCoordinatorProjection = async (taskId: string) => {
-    const response = await request.patch(taskUrl(taskId), {
+  const removeCoordinatorProjection = async (url: string) => {
+    const response = await request.patch(url, {
       headers,
       params: { 'updateMask.fieldPaths': 'projectCoordinatorUids' },
       data: { fields: {} },
@@ -249,17 +264,22 @@ test('legacy Coordinator task access is reviewable, idempotent and preserves tas
     expect(response.ok()).toBe(true);
     return (await response.json()).fields;
   };
+  const readSubmission = async (id: string) => {
+    const response = await request.get(submissionUrl(id), { headers });
+    expect(response.ok()).toBe(true);
+    return (await response.json()).fields;
+  };
 
   const initialTask = await readTask(taskIds[0]);
-  await removeCoordinatorProjection(taskIds[0]);
-  await switchAccount(page, 'superadmin', `/projects/${projectId}`);
+  await removeCoordinatorProjection(taskUrl(taskIds[0]));
+  await removeCoordinatorProjection(submissionUrl(submissionId));
   await expect(page.getByRole('heading', { name: projectTitle })).toBeVisible();
   await openSection(page, 'settings', /Project Settings/);
   await page.getByRole('button', { name: 'Review Projections' }).click();
   await expect(page.getByRole('status')).toContainText('2 tasks');
-  await expect(page.getByRole('status')).toContainText('1 task access projection needs repair');
+  await expect(page.getByRole('status')).toContainText('1 task and 1 submission access projections need repair');
 
-  await removeCoordinatorProjection(taskIds[1]);
+  await removeCoordinatorProjection(taskUrl(taskIds[1]));
   const staleReviewResult = await page.evaluate(async ({ project, taskCount, updateCount }) => {
     const { backendApi } = await import('/src/services/functions/backendApi.ts');
     return backendApi.reconcileProjectCoordinatorProjection({
@@ -267,24 +287,29 @@ test('legacy Coordinator task access is reviewable, idempotent and preserves tas
       expectedCoordinatorUids: ['demo_coordinator_1'],
       expectedTaskCount: taskCount,
       expectedUpdateCount: updateCount,
+      expectedSubmissionCount: 1,
+      expectedSubmissionUpdateCount: 1,
     }).then(() => 'reconciled', error => String(error));
   }, { project: projectId, taskCount: 2, updateCount: 1 });
-  expect(staleReviewResult).toContain('Project coordinators or tasks changed after review');
+  expect(staleReviewResult).toContain('Project coordinators, tasks, or submissions changed after review');
 
   await page.getByRole('button', { name: 'Review Projections' }).click();
-  await expect(page.getByRole('status')).toContainText('2 task access projections need repair');
+  await expect(page.getByRole('status')).toContainText('2 task and 1 submission access projections need repair');
   page.once('dialog', dialog => dialog.accept());
   await page.getByRole('button', { name: 'Repair Reviewed Projections' }).click();
-  await expect(page.getByText('Repaired 2 task access projections and refreshed project progress.')).toBeVisible();
+  await expect(page.getByText('Repaired 2 task and 1 submission access projections and refreshed project progress.')).toBeVisible();
 
   const repairedFirst = await readTask(taskIds[0]);
   const repairedSecond = await readTask(taskIds[1]);
+  const repairedSubmission = await readSubmission(submissionId);
   expect(repairedFirst.projectCoordinatorUids.arrayValue.values.map((entry: { stringValue: string }) => entry.stringValue))
     .toEqual(['demo_coordinator_1']);
   expect(repairedFirst.assignedTo).toEqual(initialTask.assignedTo);
   expect(repairedFirst.assigneeStates).toEqual(initialTask.assigneeStates);
   expect(repairedFirst.creditValue).toEqual(initialTask.creditValue);
   expect(repairedSecond.projectCoordinatorUids.arrayValue.values.map((entry: { stringValue: string }) => entry.stringValue))
+    .toEqual(['demo_coordinator_1']);
+  expect(repairedSubmission.projectCoordinatorUids.arrayValue.values.map((entry: { stringValue: string }) => entry.stringValue))
     .toEqual(['demo_coordinator_1']);
   const projectResponse = await request.get(
     `http://127.0.0.1:8080/v1/projects/demo-sampriti-local-test/databases/(default)/documents/projects/${projectId}`,
@@ -295,8 +320,214 @@ test('legacy Coordinator task access is reviewable, idempotent and preserves tas
   expect(Number(projectFields.progressSummary.mapValue.fields.totalTasks.integerValue)).toBe(2);
 
   await page.getByRole('button', { name: 'Review Projections' }).click();
-  await expect(page.getByRole('status')).toContainText('0 task access projections need repair');
+  await expect(page.getByRole('status')).toContainText('0 task and 0 submission access projections need repair');
   await expect(page.getByRole('button', { name: 'Repair Reviewed Projections' })).toHaveCount(0);
+});
+
+test('post-creation roster changes require task reassignment and preserve submissions and Coordinator scope', async ({ page, request }) => {
+  test.setTimeout(180000);
+  const headers = { Authorization: 'Bearer owner' };
+  const memberName = async (uid: string) => {
+    const response = await request.get(
+      `http://127.0.0.1:8080/v1/projects/demo-sampriti-local-test/databases/(default)/documents/members/${uid}`,
+      { headers },
+    );
+    expect(response.ok()).toBe(true);
+    return (await response.json()).fields.name.stringValue as string;
+  };
+  const [memberOneName, reviewerName] = await Promise.all([
+    memberName('demo_member_1'),
+    memberName('demo_reviewer_1'),
+  ]);
+  const title = `Post-Creation Roster Transfer (${Date.now()})`;
+  await login(page, 'secretary', '/projects');
+  await expect(page.getByRole('heading', { name: 'Projects & Editions' })).toBeVisible();
+  const { projectId } = await page.evaluate(async projectTitle => {
+    const { backendApi } = await import('/src/services/functions/backendApi.ts');
+    return backendApi.createOrUpdateProject({
+      title: projectTitle,
+      description: 'Exercise authorized post-creation team and coordinator changes.',
+      objectives: [],
+      category: 'Publications & Newsletter',
+      status: 'active',
+      startDate: '2026-12-20',
+      deadline: '2026-12-26',
+      coordinatorUids: ['demo_coordinator_1'],
+      teams: [
+        { teamId: 'editorial', teamName: 'Editorial', leaderUid: 'demo_member_1', memberUids: ['demo_member_1'] },
+        { teamId: 'design', teamName: 'Design', leaderUid: 'demo_scoped_reviewer_1', memberUids: ['demo_scoped_reviewer_1'] },
+      ],
+    });
+  }, title);
+  const path = `/projects/${projectId}`;
+
+  await switchAccount(page, 'coordinator', path);
+  await expect(page.getByRole('heading', { name: title })).toBeVisible();
+  const { taskId } = await page.evaluate(async project => {
+    const { backendApi } = await import('/src/services/functions/backendApi.ts');
+    return backendApi.createOrUpdateTask({
+      title: 'Collect winter issue copy',
+      description: 'Prepare and hand off the first editorial draft.',
+      projectId: project,
+      teamId: 'editorial',
+      teamName: 'Editorial',
+      leaderUid: 'demo_member_1',
+      assignedTo: ['demo_member_1'],
+      priority: 'medium',
+      deadline: '2026-12-26T12:00:00Z',
+      creditValue: 3,
+    });
+  }, projectId);
+
+  await switchAccount(page, 'member', '/my-work');
+  await expect(page.getByRole('heading', { name: 'My Work & Assignments' })).toBeVisible();
+  await page.evaluate(async id => {
+    const { backendApi } = await import('/src/services/functions/backendApi.ts');
+    await backendApi.updateOwnTaskStatus({ taskId: id, status: 'in_progress', note: 'Started copy review.' });
+  }, taskId);
+
+  await switchAccount(page, 'coordinator', path);
+  await expect(page.getByRole('heading', { name: title })).toBeVisible();
+  await openSection(page, 'settings', /Project Settings/);
+  const editorial = page.getByTestId('project-team-editor-editorial');
+  await editorial.getByRole('checkbox', { name: memberOneName }).uncheck();
+  await editorial.getByLabel('Team leader 1').selectOption('demo_reviewer_1');
+  const blockedRosterChange = await page.evaluate(async ({ id, projectTitle }) => {
+    const { backendApi } = await import('/src/services/functions/backendApi.ts');
+    return backendApi.createOrUpdateProject({
+      projectId: id,
+      title: projectTitle,
+      description: 'Exercise authorized post-creation team and coordinator changes.',
+      objectives: [],
+      category: 'Publications & Newsletter',
+      status: 'active',
+      startDate: '2026-12-20',
+      deadline: '2026-12-26',
+      coordinatorUids: ['demo_coordinator_1'],
+      teams: [
+        { teamId: 'editorial', teamName: 'Editorial', leaderUid: 'demo_reviewer_1', memberUids: ['demo_reviewer_1'] },
+        { teamId: 'design', teamName: 'Design', leaderUid: 'demo_scoped_reviewer_1', memberUids: ['demo_scoped_reviewer_1'] },
+      ],
+    }).then(() => 'saved', error => String(error));
+  }, { id: projectId, projectTitle: title });
+  expect(blockedRosterChange).toContain('Reassign or complete open tasks involving members who are leaving this project');
+
+  await page.evaluate(async ({ id, project }) => {
+    const { backendApi } = await import('/src/services/functions/backendApi.ts');
+    await backendApi.createOrUpdateTask({
+      taskId: id,
+      title: 'Collect winter issue copy',
+      description: 'Reassigned editorial draft while retaining the former assignee history.',
+      projectId: project,
+      teamId: 'editorial',
+      teamName: 'Editorial',
+      leaderUid: 'demo_reviewer_1',
+      assignedTo: ['demo_reviewer_1'],
+      priority: 'medium',
+      deadline: '2026-12-26T12:00:00Z',
+      creditValue: 3,
+    });
+  }, { id: taskId, project: projectId });
+
+  await page.goto(path);
+  await expect(page.getByRole('heading', { name: title })).toBeVisible();
+  await openSection(page, 'settings', /Project Settings/);
+  await page.getByRole('button', { name: 'Remove Design' }).click();
+  const updatedEditorial = page.getByTestId('project-team-editor-editorial');
+  await updatedEditorial.getByRole('checkbox', { name: memberOneName }).uncheck();
+  await updatedEditorial.getByLabel('Team leader 1').selectOption('demo_reviewer_1');
+  await page.getByRole('button', { name: 'Add Team' }).click();
+  await page.getByLabel('Team name 2').fill('Submission Collection');
+  await page.getByLabel('Team leader 2').selectOption('demo_reviewer_1');
+  const collectionTeam = page.locator('[data-testid^="project-team-editor-"]').nth(1);
+  for (const checkbox of await collectionTeam.getByRole('checkbox').all()) {
+    const label = (await checkbox.locator('xpath=..').innerText()).trim();
+    const checked = await checkbox.isChecked();
+    if (label.startsWith(reviewerName) && !checked) await checkbox.check();
+    if (!label.startsWith(reviewerName) && checked) await checkbox.uncheck();
+  }
+  await page.getByRole('button', { name: 'Save Project Settings' }).click();
+  await expect(page.getByText('Project details & lifecycle status updated.')).toBeVisible();
+
+  const projectResponse = await request.get(
+    `http://127.0.0.1:8080/v1/projects/demo-sampriti-local-test/databases/(default)/documents/projects/${projectId}`,
+    { headers },
+  );
+  expect(projectResponse.ok()).toBe(true);
+  const projectFields = (await projectResponse.json()).fields;
+  const teams = projectFields.teams.arrayValue.values.map((entry: {
+    mapValue: { fields: Record<string, { stringValue?: string; arrayValue?: { values: Array<{ stringValue: string }> } }> };
+  }) => ({
+    teamName: entry.mapValue.fields.teamName.stringValue,
+    leaderUid: entry.mapValue.fields.leaderUid.stringValue,
+    memberUids: entry.mapValue.fields.memberUids.arrayValue?.values.map((uid) => uid.stringValue) || [],
+  }));
+  const participantMemberUids = projectFields.participantMemberUids.arrayValue.values
+    .map((entry: { stringValue: string }) => entry.stringValue);
+  expect(teams.map((team: { teamName: string | undefined }) => team.teamName)).toEqual(['Editorial', 'Submission Collection']);
+  expect(teams[0].leaderUid).toBe('demo_reviewer_1');
+  expect(teams[0].memberUids).toContain('demo_reviewer_1');
+  expect(teams[0].memberUids).not.toContain('demo_member_1');
+  expect(participantMemberUids).not.toContain('demo_member_1');
+
+  const taskUrl = `http://127.0.0.1:8080/v1/projects/demo-sampriti-local-test/databases/(default)/documents/tasks/${taskId}`;
+  const readTask = async () => {
+    const response = await request.get(taskUrl, { headers });
+    expect(response.ok()).toBe(true);
+    return (await response.json()).fields;
+  };
+  const reassignedTask = await readTask();
+  expect(reassignedTask.assignedTo.arrayValue.values.map((entry: { stringValue: string }) => entry.stringValue))
+    .toEqual(['demo_reviewer_1']);
+  expect(reassignedTask.assigneeStates.mapValue.fields.demo_member_1.mapValue.fields.status.stringValue).toBe('in_progress');
+  expect(reassignedTask.assigneeStates.mapValue.fields.demo_reviewer_1.mapValue.fields.status.stringValue).toBe('assigned');
+  expect(Number(reassignedTask.creditValue.integerValue)).toBe(3);
+
+  await switchAccount(page, 'reviewer', '/my-work');
+  await expect(page.getByRole('heading', { name: 'My Work & Assignments' })).toBeVisible();
+  const { submissionId } = await page.evaluate(async id => {
+    const { backendApi } = await import('/src/services/functions/backendApi.ts');
+    return backendApi.submitTaskWork({
+      taskId: id,
+      summary: 'Submit the reassigned editorial copy.',
+      externalLinks: [],
+      attachments: [],
+    });
+  }, taskId);
+
+  await switchAccount(page, 'superadmin', path);
+  await expect(page.getByRole('heading', { name: title })).toBeVisible();
+  await openSection(page, 'settings', /Project Settings/);
+  const coordinators = page.getByRole('group', { name: 'Project Coordinators' });
+  const scopedReviewerName = await memberName('demo_scoped_reviewer_1');
+  const oldCoordinatorName = await memberName('demo_coordinator_1');
+  await coordinators.getByRole('checkbox', { name: oldCoordinatorName }).uncheck();
+  await coordinators.getByRole('checkbox', { name: scopedReviewerName }).check();
+  await page.getByRole('button', { name: 'Save Project Settings' }).click();
+  await expect(page.getByText('Project details & lifecycle status updated.')).toBeVisible();
+
+  const taskAfterCoordinatorChange = await readTask();
+  expect(taskAfterCoordinatorChange.projectCoordinatorUids.arrayValue.values.map((entry: { stringValue: string }) => entry.stringValue))
+    .toEqual(['demo_scoped_reviewer_1']);
+  const submissionResponse = await request.get(
+    `http://127.0.0.1:8080/v1/projects/demo-sampriti-local-test/databases/(default)/documents/task_submissions/${submissionId}`,
+    { headers },
+  );
+  expect(submissionResponse.ok()).toBe(true);
+  const submission = (await submissionResponse.json()).fields;
+  expect(submission.projectCoordinatorUids.arrayValue.values.map((entry: { stringValue: string }) => entry.stringValue))
+    .toEqual(['demo_scoped_reviewer_1']);
+  expect(submission.status.stringValue).toBe('submitted');
+  expect(submission.summary.stringValue).toBe('Submit the reassigned editorial copy.');
+
+  await switchAccount(page, 'scoped_reviewer', path);
+  await expect(page.getByRole('heading', { name: title })).toBeVisible();
+  await openSection(page, 'submissions', /Reviews/);
+  await expect(page.getByText('Submit the reassigned editorial copy.')).toBeVisible();
+  await switchAccount(page, 'coordinator', path);
+  await expect(page.getByText('Project not found or outside your access scope.')).toBeVisible();
+  await switchAccount(page, 'member', path);
+  await expect(page.getByText('Project not found or outside your access scope.')).toBeVisible();
 });
 
 test('Winter Newsletter progresses from assignment to independent review and read-only archive', async ({ page }, info) => {

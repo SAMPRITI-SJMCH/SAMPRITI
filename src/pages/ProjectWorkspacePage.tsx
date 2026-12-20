@@ -40,6 +40,7 @@ import { formatFriendlyError, type FormattedErrorDetail } from '@/utils/errorMes
 import type {
   ProjectLifecycleStatus,
   ProjectMilestone,
+  ProjectTeamAllocation,
   ProjectUpdate,
   SocietyTask,
   TaskPriority,
@@ -157,6 +158,8 @@ export const ProjectWorkspacePage: React.FC = () => {
   const [settingsDesc, setSettingsDesc] = useState('');
   const [settingsObjectives, setSettingsObjectives] = useState('');
   const [settingsStatus, setSettingsStatus] = useState<ProjectLifecycleStatus>('active');
+  const [settingsTeams, setSettingsTeams] = useState<ProjectTeamAllocation[]>([]);
+  const [settingsCoordinatorUids, setSettingsCoordinatorUids] = useState<string[]>([]);
   const [templateName, setTemplateName] = useState('');
 
   const [busy, setBusy] = useState(false);
@@ -168,6 +171,8 @@ export const ProjectWorkspacePage: React.FC = () => {
     coordinatorCount: number;
     totalTaskCount: number;
     tasksNeedingUpdate: number;
+    totalSubmissionCount: number;
+    submissionsNeedingUpdate: number;
   } | null>(null);
   const [projectionBusy, setProjectionBusy] = useState(false);
 
@@ -196,6 +201,8 @@ export const ProjectWorkspacePage: React.FC = () => {
     setSettingsDesc(project.description);
     setSettingsObjectives(project.objectives.join('\n'));
     setSettingsStatus(project.status);
+    setSettingsTeams(project.teams.map((team) => ({ ...team, memberUids: [...team.memberUids] })));
+    setSettingsCoordinatorUids([...project.coordinatorUids]);
     setDupTitle(`${project.title} (Next Edition)`);
     setTemplateName(`${project.title} Blueprint`);
   }, [project]);
@@ -860,8 +867,8 @@ export const ProjectWorkspacePage: React.FC = () => {
                   status: settingsStatus,
                   startDate: project.startDate,
                   deadline: project.deadline,
-                  coordinatorUids: project.coordinatorUids,
-                  teams: project.teams,
+                  coordinatorUids: settingsCoordinatorUids,
+                  teams: settingsTeams,
                 });
                 setNotice('Project details & lifecycle status updated.');
               } catch (err) {
@@ -919,6 +926,198 @@ export const ProjectWorkspacePage: React.FC = () => {
                 className="input-field mt-1 text-xs"
               />
             </div>
+            <section className="space-y-3 border-t border-beige-200 pt-4" aria-labelledby="project-team-editor-heading">
+              <div className="flex items-center justify-between gap-3">
+                <div>
+                  <h3 id="project-team-editor-heading" className="font-serif text-lg font-bold text-navy-900">
+                    Teams &amp; Membership
+                  </h3>
+                  <p className="text-xs text-slate-600">
+                    Open task assignments must be moved before removing their team or a member’s project access.
+                  </p>
+                </div>
+                {canCoordinate && project.status !== 'archived' && (
+                  <button
+                    type="button"
+                    onClick={() => {
+                      const firstMemberUid = activeMembers[0]?.uid || '';
+                      setSettingsTeams((current) => [
+                        ...current,
+                        {
+                          teamId: `pteam_${Date.now()}_${Math.random().toString(36).slice(2, 6)}`,
+                          teamName: `New Team ${current.length + 1}`,
+                          roleDescription: '',
+                          leaderUid: firstMemberUid,
+                          memberUids: firstMemberUid ? [firstMemberUid] : [],
+                        },
+                      ]);
+                    }}
+                    className="btn-secondary shrink-0 text-xs"
+                  >
+                    <Plus className="h-3.5 w-3.5" />
+                    Add Team
+                  </button>
+                )}
+              </div>
+
+              {settingsTeams.map((team, index) => {
+                const eligibleMembers = members.filter(
+                  (member) => member.status === 'active' || team.memberUids.includes(member.uid),
+                );
+                return (
+                  <fieldset
+                    key={team.teamId}
+                    data-testid={`project-team-editor-${team.teamId}`}
+                    className="rounded-xl border border-beige-300 p-4 space-y-3"
+                  >
+                    <div className="flex items-center justify-between gap-2">
+                      <legend className="text-sm font-bold text-navy-900">
+                        {team.teamName || `Team ${index + 1}`}
+                      </legend>
+                      {settingsTeams.length > 1 && canCoordinate && project.status !== 'archived' && (
+                        <button
+                          type="button"
+                          aria-label={`Remove ${team.teamName || `team ${index + 1}`}`}
+                          onClick={() =>
+                            setSettingsTeams((current) => current.filter((entry) => entry.teamId !== team.teamId))
+                          }
+                          className="rounded-lg px-2 py-1 text-xs font-semibold text-rose-700 hover:bg-rose-50"
+                        >
+                          Remove team
+                        </button>
+                      )}
+                    </div>
+                    <div className="grid grid-cols-1 sm:grid-cols-2 gap-3">
+                      <label className="text-xs font-semibold text-slate-700">
+                        Team name
+                        <input
+                          aria-label={`Team name ${index + 1}`}
+                          disabled={!canCoordinate || project.status === 'archived'}
+                          value={team.teamName}
+                          onChange={(event) =>
+                            setSettingsTeams((current) =>
+                              current.map((entry) =>
+                                entry.teamId === team.teamId ? { ...entry, teamName: event.target.value } : entry,
+                              ),
+                            )
+                          }
+                          className="input-field mt-1"
+                        />
+                      </label>
+                      <label className="text-xs font-semibold text-slate-700">
+                        Team leader
+                        <select
+                          aria-label={`Team leader ${index + 1}`}
+                          disabled={!canCoordinate || project.status === 'archived'}
+                          value={team.leaderUid}
+                          onChange={(event) =>
+                            setSettingsTeams((current) =>
+                              current.map((entry) =>
+                                entry.teamId === team.teamId
+                                  ? {
+                                      ...entry,
+                                      leaderUid: event.target.value,
+                                      memberUids: Array.from(new Set([...entry.memberUids, event.target.value])),
+                                    }
+                                  : entry,
+                              ),
+                            )
+                          }
+                          className="input-field mt-1"
+                        >
+                          <option value="">Select a leader</option>
+                          {eligibleMembers.map((member) => (
+                            <option key={member.uid} value={member.uid}>
+                              {member.name}{member.status !== 'active' ? ' (inactive)' : ''}
+                            </option>
+                          ))}
+                        </select>
+                      </label>
+                    </div>
+                    <label className="block text-xs font-semibold text-slate-700">
+                      Workstream description
+                      <input
+                        aria-label={`Workstream description ${index + 1}`}
+                        disabled={!canCoordinate || project.status === 'archived'}
+                        value={team.roleDescription || ''}
+                        onChange={(event) =>
+                          setSettingsTeams((current) =>
+                            current.map((entry) =>
+                              entry.teamId === team.teamId
+                                ? { ...entry, roleDescription: event.target.value }
+                                : entry,
+                            ),
+                          )
+                        }
+                        className="input-field mt-1"
+                      />
+                    </label>
+                    <div>
+                      <p className="mb-2 text-xs font-semibold text-slate-700">Team members</p>
+                      <div className="grid grid-cols-1 sm:grid-cols-2 gap-2">
+                        {eligibleMembers.map((member) => (
+                          <label key={member.uid} className="flex items-center gap-2 text-xs text-slate-700">
+                            <input
+                              type="checkbox"
+                              disabled={!canCoordinate || project.status === 'archived'}
+                              checked={team.memberUids.includes(member.uid)}
+                              onChange={(event) =>
+                                setSettingsTeams((current) =>
+                                  current.map((entry) => {
+                                    if (entry.teamId !== team.teamId) return entry;
+                                    const memberUids = event.target.checked
+                                      ? Array.from(new Set([...entry.memberUids, member.uid]))
+                                      : entry.memberUids.filter((uid) => uid !== member.uid);
+                                    return {
+                                      ...entry,
+                                      memberUids,
+                                      leaderUid:
+                                        !event.target.checked && entry.leaderUid === member.uid
+                                          ? memberUids[0] || ''
+                                          : entry.leaderUid,
+                                    };
+                                  }),
+                                )
+                              }
+                              className="rounded border-slate-300 text-navy-800 focus:ring-navy-700"
+                            />
+                            <span>{member.name}{member.status !== 'active' ? ' (inactive)' : ''}</span>
+                          </label>
+                        ))}
+                      </div>
+                    </div>
+                  </fieldset>
+                );
+              })}
+
+              {effectiveRole === 'super_admin' && canManageProjects && (
+                <fieldset className="rounded-xl border border-navy-200 bg-navy-50/50 p-4">
+                  <legend className="px-1 text-sm font-bold text-navy-900">Project Coordinators</legend>
+                  <div className="grid grid-cols-1 sm:grid-cols-2 gap-2">
+                    {members
+                      .filter((member) => member.status === 'active' || settingsCoordinatorUids.includes(member.uid))
+                      .map((member) => (
+                      <label key={member.uid} className="flex items-center gap-2 text-xs text-slate-700">
+                        <input
+                          type="checkbox"
+                          disabled={project.status === 'archived'}
+                          checked={settingsCoordinatorUids.includes(member.uid)}
+                          onChange={(event) =>
+                            setSettingsCoordinatorUids((current) =>
+                              event.target.checked
+                                ? Array.from(new Set([...current, member.uid]))
+                                : current.filter((uid) => uid !== member.uid),
+                            )
+                          }
+                          className="rounded border-slate-300 text-navy-800 focus:ring-navy-700"
+                        />
+                        <span>{member.name}{member.status !== 'active' ? ' (inactive)' : ''}</span>
+                      </label>
+                    ))}
+                  </div>
+                </fieldset>
+              )}
+            </section>
             {canCoordinate && project.status !== 'archived' && (
               <button type="submit" disabled={busy} className="btn-primary text-xs">
                 <Save className="h-3.5 w-3.5" />
@@ -934,11 +1133,11 @@ export const ProjectWorkspacePage: React.FC = () => {
                   Legacy Coordinator Access Review
                 </h2>
                 <p className="text-xs text-slate-600">
-                  Preview and repair task access projections for this project. Only coordinator access fields and the project progress summary are refreshed; task assignments, submissions, approvals and credits are not changed.
+                  Preview and repair task and submission access projections for this project. Only coordinator access fields and the project progress summary are refreshed; task assignments, submissions, approvals and credits are not changed.
                 </p>
                 {projectionReview && (
                   <div className="rounded-xl border border-beige-300 bg-beige-50 p-3 text-xs text-slate-700" role="status">
-                    Reviewed {projectionReview.totalTaskCount} {projectionReview.totalTaskCount === 1 ? 'task' : 'tasks'} against {projectionReview.coordinatorCount} {projectionReview.coordinatorCount === 1 ? 'current coordinator' : 'current coordinators'}. {projectionReview.tasksNeedingUpdate} task access {projectionReview.tasksNeedingUpdate === 1 ? 'projection needs' : 'projections need'} repair.
+                    Reviewed {projectionReview.totalTaskCount} {projectionReview.totalTaskCount === 1 ? 'task' : 'tasks'} and {projectionReview.totalSubmissionCount} {projectionReview.totalSubmissionCount === 1 ? 'submission' : 'submissions'} against {projectionReview.coordinatorCount} {projectionReview.coordinatorCount === 1 ? 'current coordinator' : 'current coordinators'}. {projectionReview.tasksNeedingUpdate} task and {projectionReview.submissionsNeedingUpdate} submission access projections need repair.
                   </div>
                 )}
                 <div className="flex flex-wrap gap-2">
@@ -964,14 +1163,15 @@ export const ProjectWorkspacePage: React.FC = () => {
                   >
                     Review Projections
                   </button>
-                  {projectionReview && projectionReview.tasksNeedingUpdate > 0 && (
+                  {projectionReview &&
+                    (projectionReview.tasksNeedingUpdate > 0 || projectionReview.submissionsNeedingUpdate > 0) && (
                     <button
                       type="button"
                       disabled={projectionBusy || busy}
                       onClick={async () => {
                         if (
                           !window.confirm(
-                            `Repair ${projectionReview.tasksNeedingUpdate} task access ${projectionReview.tasksNeedingUpdate === 1 ? 'projection' : 'projections'} for ${projectionReview.projectTitle}? Task and reward history will remain unchanged.`,
+                            `Repair ${projectionReview.tasksNeedingUpdate} task and ${projectionReview.submissionsNeedingUpdate} submission access projections for ${projectionReview.projectTitle}? Task and reward history will remain unchanged.`,
                           )
                         ) return;
                         setProjectionBusy(true);
@@ -982,9 +1182,11 @@ export const ProjectWorkspacePage: React.FC = () => {
                             expectedCoordinatorUids: projectionReview.coordinatorUids,
                             expectedTaskCount: projectionReview.totalTaskCount,
                             expectedUpdateCount: projectionReview.tasksNeedingUpdate,
+                            expectedSubmissionCount: projectionReview.totalSubmissionCount,
+                            expectedSubmissionUpdateCount: projectionReview.submissionsNeedingUpdate,
                           });
                           setNotice(
-                            `Repaired ${result.updatedTaskCount} task access projections and refreshed project progress.`,
+                            `Repaired ${result.updatedTaskCount} task and ${result.updatedSubmissionProjectionCount} submission access projections and refreshed project progress.`,
                           );
                           setProjectionReview(null);
                         } catch (err) {

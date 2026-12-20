@@ -18,6 +18,7 @@ import { getInitialStage } from '@/config/defaultWorkflows';
 import {
   buildProjectAggregateSummary,
   computeProjectProgress,
+  isTaskFullyApproved,
   remapCompletedObjectiveIndices,
   syncProjectProgressSummaryTransactional,
   validateTaskDependencies,
@@ -91,6 +92,20 @@ function taskCoordinatorProjectionNeedsUpdate(
     current.some((uid, index) => uid !== expected[index]);
 }
 
+function projectTeamRosterSignature(teams: ProjectTeamAllocation[]): string {
+  return JSON.stringify(
+    teams
+      .map((team) => ({
+        teamId: team.teamId,
+        leaderUid: team.leaderUid,
+        memberUids: [...team.memberUids].sort(),
+      }))
+      .sort((a, b) => a.teamId.localeCompare(b.teamId)),
+  );
+}
+
+const PROJECT_COORDINATOR_PROJECTION_BATCH_SIZE = 10;
+
 export async function syncProjectProgressSummary(projectId: string): Promise<void> {
   const user = getCallerIdentity();
   const callerCtx = await getCallerAuthContextSpark(user.uid);
@@ -128,11 +143,15 @@ export const stage5cProjectsApi = {
       throw new Error('Archived projects are immutable and cannot be reconciled.');
     }
     const coordinatorUids = getProjectCoordinatorUids(projectData);
-    const tasksSnap = await getDocs(
-      query(collection(db, COLLECTIONS.TASKS), where('projectId', '==', payload.projectId)),
-    );
+    const [tasksSnap, submissionsSnap] = await Promise.all([
+      getDocs(query(collection(db, COLLECTIONS.TASKS), where('projectId', '==', payload.projectId))),
+      getDocs(query(collection(db, COLLECTIONS.TASK_SUBMISSIONS), where('projectId', '==', payload.projectId))),
+    ]);
     const tasksNeedingUpdate = tasksSnap.docs.filter((taskDoc) =>
       taskCoordinatorProjectionNeedsUpdate(taskDoc.data(), coordinatorUids),
+    ).length;
+    const submissionsNeedingUpdate = submissionsSnap.docs.filter((submissionDoc) =>
+      taskCoordinatorProjectionNeedsUpdate(submissionDoc.data(), coordinatorUids),
     ).length;
 
     return {
@@ -142,6 +161,8 @@ export const stage5cProjectsApi = {
       coordinatorCount: coordinatorUids.length,
       totalTaskCount: tasksSnap.size,
       tasksNeedingUpdate,
+      totalSubmissionCount: submissionsSnap.size,
+      submissionsNeedingUpdate,
       reviewedAt: new Date().toISOString(),
     };
   },
@@ -151,6 +172,8 @@ export const stage5cProjectsApi = {
     expectedCoordinatorUids: string[];
     expectedTaskCount: number;
     expectedUpdateCount: number;
+    expectedSubmissionCount: number;
+    expectedSubmissionUpdateCount: number;
   }) {
     const user = getCallerIdentity();
     const { db } = getFirebaseClient();
@@ -167,25 +190,35 @@ export const stage5cProjectsApi = {
       throw new Error('Archived projects are immutable and cannot be reconciled.');
     }
     const coordinatorUids = getProjectCoordinatorUids(projectData);
-    const tasksSnap = await getDocs(
-      query(collection(db, COLLECTIONS.TASKS), where('projectId', '==', payload.projectId)),
-    );
+    const [tasksSnap, submissionsSnap] = await Promise.all([
+      getDocs(query(collection(db, COLLECTIONS.TASKS), where('projectId', '==', payload.projectId))),
+      getDocs(query(collection(db, COLLECTIONS.TASK_SUBMISSIONS), where('projectId', '==', payload.projectId))),
+    ]);
     const tasksToUpdate = tasksSnap.docs.filter((taskDoc) =>
       taskCoordinatorProjectionNeedsUpdate(taskDoc.data(), coordinatorUids),
+    );
+    const submissionsToUpdate = submissionsSnap.docs.filter((submissionDoc) =>
+      taskCoordinatorProjectionNeedsUpdate(submissionDoc.data(), coordinatorUids),
     );
 
     if (
       JSON.stringify(coordinatorUids) !== JSON.stringify(payload.expectedCoordinatorUids) ||
       tasksSnap.size !== payload.expectedTaskCount ||
-      tasksToUpdate.length !== payload.expectedUpdateCount
+      tasksToUpdate.length !== payload.expectedUpdateCount ||
+      submissionsSnap.size !== payload.expectedSubmissionCount ||
+      submissionsToUpdate.length !== payload.expectedSubmissionUpdateCount
     ) {
-      throw new Error('Project coordinators or tasks changed after review. Review the projection again before applying it.');
+      throw new Error('Project coordinators, tasks, or submissions changed after review. Review the projection again before applying it.');
     }
 
-    for (let offset = 0; offset < tasksToUpdate.length; offset += 400) {
+    const recordsToUpdate = [
+      ...tasksToUpdate.map((taskDoc) => taskDoc.ref),
+      ...submissionsToUpdate.map((submissionDoc) => submissionDoc.ref),
+    ];
+    for (let offset = 0; offset < recordsToUpdate.length; offset += PROJECT_COORDINATOR_PROJECTION_BATCH_SIZE) {
       const batch = writeBatch(db);
-      for (const taskDoc of tasksToUpdate.slice(offset, offset + 400)) {
-        batch.update(taskDoc.ref, { projectCoordinatorUids: coordinatorUids });
+      for (const recordRef of recordsToUpdate.slice(offset, offset + PROJECT_COORDINATOR_PROJECTION_BATCH_SIZE)) {
+        batch.update(recordRef, { projectCoordinatorUids: coordinatorUids });
       }
       await batch.commit();
     }
@@ -201,7 +234,7 @@ export const stage5cProjectsApi = {
       );
     }
 
-    if (tasksToUpdate.length > 0) {
+    if (recordsToUpdate.length > 0) {
       await writeAudit({
         actorUid: user.uid,
         actorEmail: user.email,
@@ -211,6 +244,7 @@ export const stage5cProjectsApi = {
         targetId: payload.projectId,
         details: {
           updatedTaskCount: tasksToUpdate.length,
+          updatedSubmissionProjectionCount: submissionsToUpdate.length,
           coordinatorCount: coordinatorUids.length,
         },
       });
@@ -218,7 +252,9 @@ export const stage5cProjectsApi = {
 
     return {
       updatedTaskCount: tasksToUpdate.length,
+      updatedSubmissionProjectionCount: submissionsToUpdate.length,
       totalTaskCount: tasksSnap.size,
+      totalSubmissionCount: submissionsSnap.size,
       progressSynced: true,
     };
   },
@@ -374,6 +410,15 @@ export const stage5cProjectsApi = {
         memberUids: Array.from(new Set([leaderUid, ...(t.memberUids || []).filter(Boolean)])),
       };
     });
+    if (cleanTeams.length === 0) {
+      throw new Error('A project must retain at least one team.');
+    }
+    if (cleanTeams.some((team) => !team.teamName || !team.leaderUid)) {
+      throw new Error('Every project team needs a name and a designated leader.');
+    }
+    if (new Set(cleanTeams.map((team) => team.teamId)).size !== cleanTeams.length) {
+      throw new Error('Project team identifiers must be unique.');
+    }
     const { leaderUids, participantMemberUids } = deriveProjectParticipantLists(
       effectiveCoordinatorUids,
       cleanTeams,
@@ -419,24 +464,185 @@ export const stage5cProjectsApi = {
         startDate: new Date(payload.startDate).toISOString(),
         deadline: new Date(payload.deadline).toISOString(),
         teams: cleanTeams,
-        leaderUids,
-        participantMemberUids,
         ...(payload.linkedEventId !== undefined ? { linkedEventId: payload.linkedEventId } : {}),
         ...(payload.linkedPublicationId !== undefined ? { linkedPublicationId: payload.linkedPublicationId } : {}),
         updatedAt: now,
       };
-      if (hasGlobalManage) {
-        updateFields.coordinatorUids = effectiveCoordinatorUids;
+      const originalTeams = Array.isArray(existingData.teams)
+        ? existingData.teams as ProjectTeamAllocation[]
+        : [];
+      const originalCoordinatorUids = Array.isArray(existingData.coordinatorUids)
+        ? existingData.coordinatorUids.filter((uid): uid is string => typeof uid === 'string')
+        : [];
+      const requestedCoordinatorChange =
+        hasGlobalManage &&
+        JSON.stringify(originalCoordinatorUids) !== JSON.stringify(effectiveCoordinatorUids);
+      const requestedTeamRosterChange =
+        projectTeamRosterSignature(originalTeams) !== projectTeamRosterSignature(cleanTeams);
+      const requestedRosterChange = requestedCoordinatorChange || requestedTeamRosterChange;
+      const projectTasksBeforeUpdate = requestedRosterChange
+        ? await getDocs(
+            hasGlobalManage
+              ? query(collection(db, COLLECTIONS.TASKS), where('projectId', '==', ref.id))
+              : query(
+                  collection(db, COLLECTIONS.TASKS),
+                  where('projectId', '==', ref.id),
+                  where('projectCoordinatorUids', 'array-contains', user.uid),
+                ),
+          )
+        : null;
+      const submissionsBeforeUpdate = requestedCoordinatorChange
+        ? await getDocs(
+            query(collection(db, COLLECTIONS.TASK_SUBMISSIONS), where('projectId', '==', ref.id)),
+          )
+        : null;
+      if (
+        (projectTasksBeforeUpdate?.size || 0) +
+          (submissionsBeforeUpdate?.size || 0) +
+          1 >
+        500
+      ) {
+        throw new Error('This roster change exceeds the 500-record atomic update limit. Keep the current roster and request a migration plan.');
       }
+      if ((submissionsBeforeUpdate?.size || 0) > 15) {
+          throw new Error('Coordinator access cannot be changed atomically for more than 15 existing submissions because of Firestore Rules transaction limits. Preserve the current access and request a migration plan.');
+      }
+
       await runTransaction(db, async (transaction) => {
         const snapshot = await transaction.get(ref);
         if (!snapshot.exists()) throw new Error('Project not found.');
         const current = snapshot.data();
+        if (current.status === 'archived') {
+          throw new Error('Archived projects are permanently frozen and cannot be modified.');
+        }
         if (payload.status === 'completed' && current.status !== 'completed') {
           throw new Error('Use the final completion action to complete this project.');
         }
+
+        const currentCoordinatorUids = Array.isArray(current.coordinatorUids)
+          ? current.coordinatorUids.filter((uid): uid is string => typeof uid === 'string')
+          : [];
+        if (!hasGlobalManage && !currentCoordinatorUids.includes(user.uid)) {
+          throw new Error('Project Coordinator access changed. Reload the project before saving.');
+        }
+        const currentTeams = Array.isArray(current.teams)
+          ? current.teams as ProjectTeamAllocation[]
+          : [];
+        if (
+          projectTeamRosterSignature(currentTeams) !== projectTeamRosterSignature(originalTeams) ||
+          JSON.stringify(currentCoordinatorUids) !== JSON.stringify(originalCoordinatorUids)
+        ) {
+          throw new Error('Project membership changed while this form was open. Reload before saving roster changes.');
+        }
+        const coordinatorsChanged =
+          hasGlobalManage &&
+          JSON.stringify(currentCoordinatorUids) !== JSON.stringify(effectiveCoordinatorUids);
+        if (coordinatorsChanged && callerCtx.role !== 'super_admin') {
+          throw new Error('Only an active Super Admin may change project Coordinator access.');
+        }
+        const teamRosterChanged =
+          projectTeamRosterSignature(currentTeams) !== projectTeamRosterSignature(cleanTeams);
+        const rosterChanged = coordinatorsChanged || teamRosterChanged;
+        const nextCoordinatorUids = hasGlobalManage ? effectiveCoordinatorUids : currentCoordinatorUids;
+        const previousParticipants = deriveProjectParticipantLists(
+          currentCoordinatorUids,
+          currentTeams,
+        ).participantMemberUids;
+        const nextLists = deriveProjectParticipantLists(nextCoordinatorUids, cleanTeams);
+
+        if (rosterChanged) {
+          if (!projectTasksBeforeUpdate) {
+            throw new Error('Project task review is unavailable. Reload the project and try again.');
+          }
+          const taskSnapshots = await Promise.all(
+            projectTasksBeforeUpdate.docs.map((taskDoc) => transaction.get(taskDoc.ref)),
+          );
+          if (taskSnapshots.some((task) => !task.exists())) {
+            throw new Error('Project tasks changed while this form was open. Reload before saving roster changes.');
+          }
+
+          if (!hasGlobalManage) {
+            const progressSummary = current.progressSummary as { totalTasks?: unknown } | undefined;
+            const previousTaskCount = Number(progressSummary?.totalTasks);
+            if (!Number.isFinite(previousTaskCount) || projectTasksBeforeUpdate.size !== previousTaskCount) {
+              throw new Error('Task access projections are incomplete. Ask a Super Admin to reconcile this project before changing its roster.');
+            }
+          }
+
+          const previousParticipantSet = new Set(previousParticipants);
+          const nextParticipantSet = new Set(nextLists.participantMemberUids);
+          const removedParticipants = new Set(
+            previousParticipants.filter((uid) => !nextParticipantSet.has(uid)),
+          );
+          for (const taskSnapshot of taskSnapshots) {
+            const task = { id: taskSnapshot.id, ...(taskSnapshot.data() || {}) } as SocietyTask;
+            if (isTaskFullyApproved(task)) continue;
+
+            const oldTeam = currentTeams.find((team) =>
+              task.teamId
+                ? team.teamId === task.teamId
+                : Boolean(task.teamName && team.teamName === task.teamName),
+            );
+            if ((task.teamId || task.teamName) && !oldTeam) {
+              throw new Error('An active project task references an unknown team. Reassign or correct that task before changing the roster.');
+            }
+            if (oldTeam && !cleanTeams.some((team) => team.teamId === oldTeam.teamId)) {
+              throw new Error('Move or complete open tasks before removing their team.');
+            }
+
+            const taskRoles = [
+              ...(Array.isArray(task.assignedTo) ? task.assignedTo : []),
+              ...(task.reviewerUids || []),
+              ...(task.leaderUid ? [task.leaderUid] : []),
+            ];
+            if (taskRoles.some((uid) => previousParticipantSet.has(uid) && removedParticipants.has(uid))) {
+              throw new Error('Reassign or complete open tasks involving members who are leaving this project before saving roster changes.');
+            }
+          }
+
+          const addedParticipants = nextLists.participantMemberUids.filter(
+            (uid) => !previousParticipantSet.has(uid),
+          );
+          const addedMemberSnapshots = await Promise.all(
+            addedParticipants.map((uid) => transaction.get(doc(db, COLLECTIONS.MEMBERS, uid))),
+          );
+          if (addedMemberSnapshots.some((member) => !member.exists() || member.data().status !== 'active')) {
+            throw new Error('Only active members can be added as project participants.');
+          }
+
+          if (coordinatorsChanged) {
+            if (!submissionsBeforeUpdate) {
+              throw new Error('Project submission review is unavailable. Reload and try again.');
+            }
+            const submissionSnapshots = await Promise.all(
+              submissionsBeforeUpdate.docs.map((submissionDoc) => transaction.get(submissionDoc.ref)),
+            );
+            if (submissionSnapshots.some((submission) => !submission.exists())) {
+              throw new Error('Project submissions changed while this form was open. Reload before saving Coordinator changes.');
+            }
+            const coordinatorTaskUpdates = taskSnapshots.filter((taskDoc) =>
+              taskCoordinatorProjectionNeedsUpdate(taskDoc.data() || {}, nextCoordinatorUids),
+            );
+            const coordinatorSubmissionUpdates = submissionSnapshots.filter((submissionDoc) =>
+              taskCoordinatorProjectionNeedsUpdate(submissionDoc.data() || {}, nextCoordinatorUids),
+            );
+            if (coordinatorTaskUpdates.length + coordinatorSubmissionUpdates.length + 1 > 500) {
+              throw new Error('Coordinator access cannot be changed atomically because this project exceeds the 500-record transaction limit. Preserve the current access and request a migration plan.');
+            }
+            for (const taskDoc of coordinatorTaskUpdates) {
+              transaction.update(taskDoc.ref, { projectCoordinatorUids: nextCoordinatorUids });
+            }
+            for (const submissionDoc of coordinatorSubmissionUpdates) {
+              transaction.update(submissionDoc.ref, { projectCoordinatorUids: nextCoordinatorUids });
+            }
+          }
+        }
+
         transaction.update(ref, {
           ...updateFields,
+          ...(hasGlobalManage ? { coordinatorUids: nextCoordinatorUids } : {}),
+          leaderUids: nextLists.leaderUids,
+          participantMemberUids: nextLists.participantMemberUids,
           completedObjectiveIndices: remapCompletedObjectiveIndices(
             Array.isArray(current.objectives) ? current.objectives : [],
             objectives,
