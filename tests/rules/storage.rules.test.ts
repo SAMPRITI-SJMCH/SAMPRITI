@@ -26,7 +26,7 @@ beforeAll(async () => {
       port: 9199,
     },
   });
-}, 30_000);
+}, 120_000);
 
 afterAll(async () => {
   await testEnv?.cleanup();

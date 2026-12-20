@@ -67,7 +67,7 @@ beforeAll(async () => {
       port: 8080,
     },
   });
-}, 30_000);
+}, 120_000);
 
 afterAll(async () => {
   await testEnv?.cleanup();
