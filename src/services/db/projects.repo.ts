@@ -571,13 +571,27 @@ export async function syncProjectProgressSummaryTransactional(params: {
     }
 
     const expectedRevision = Number(projData.progressSummary?.revision || 0);
-    const tasksSnap = await getDocs(
-      query(collection(db, COLLECTIONS.TASKS), where('projectId', '==', cleanId)),
-    );
+    const projectTasksQuery = params.hasGlobalProjectTaskAccess
+      ? query(collection(db, COLLECTIONS.TASKS), where('projectId', '==', cleanId))
+      : query(
+          collection(db, COLLECTIONS.TASKS),
+          where('projectId', '==', cleanId),
+          where('projectCoordinatorUids', 'array-contains', params.callerUid),
+        );
+    const tasksSnap = await getDocs(projectTasksQuery);
     const projectTasks = tasksSnap.docs.map((d) => ({
       id: d.id,
       ...(d.data() as Omit<SocietyTask, 'id'>),
     }));
+    if (!params.hasGlobalProjectTaskAccess) {
+      const previousTaskCount = projData.progressSummary?.totalTasks;
+      if (previousTaskCount === undefined) {
+        return { synced: false, reason: 'legacy_task_projection_unverified' };
+      }
+      if (projectTasks.length < previousTaskCount) {
+        return { synced: false, reason: 'legacy_task_projection_incomplete' };
+      }
+    }
     const nowIso = new Date().toISOString();
     const nextSummary = buildProjectAggregateSummary(
       projData,

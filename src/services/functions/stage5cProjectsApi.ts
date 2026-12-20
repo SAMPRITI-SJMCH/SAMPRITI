@@ -71,13 +71,16 @@ export async function syncProjectProgressSummary(projectId: string): Promise<voi
   const hasGlobalProjectTaskAccess = Boolean(
     callerCtx.permissions['projects.manage'] ||
       callerCtx.permissions['tasks.manage'] ||
-      callerCtx.permissions['submissions.review'],
+      callerCtx.permissions['tasks.view_all'],
   );
-  await syncProjectProgressSummaryTransactional({
+  const outcome = await syncProjectProgressSummaryTransactional({
     projectId,
     callerUid: user.uid,
     hasGlobalProjectTaskAccess,
   });
+  if (!outcome.synced) {
+    throw new Error(`Project progress could not be refreshed: ${outcome.reason || 'unknown error'}.`);
+  }
 }
 
 export const stage5cProjectsApi = {
@@ -304,7 +307,9 @@ export const stage5cProjectsApi = {
           ),
         });
       });
-      await syncProjectProgressSummary(ref.id).catch(() => {});
+      await syncProjectProgressSummary(ref.id).catch((err) => {
+        console.error('[SAMPRITI Project Aggregate Sync]', ref.id, err);
+      });
     }
 
     await writeAudit({

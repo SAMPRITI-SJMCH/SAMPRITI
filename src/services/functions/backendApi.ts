@@ -173,7 +173,7 @@ const cloudFunctionsApi = {
     creditValue: number;
     workflowVersionId?: string;
     attachments?: AttachmentRef[];
-  }) => callBackend<typeof payload, { taskId: string }>('createOrUpdateTask', payload),
+  }) => callBackend<typeof payload, { taskId: string; notificationWarning?: boolean }>('createOrUpdateTask', payload),
 
   deleteTask: (payload: { taskId: string }) =>
     callBackend<typeof payload, { success: boolean }>('deleteTask', payload),

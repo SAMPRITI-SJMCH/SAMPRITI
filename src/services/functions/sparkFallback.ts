@@ -410,11 +410,18 @@ async function syncProjectAggregateSpark(
   hasGlobalProjectTaskAccess: boolean,
 ): Promise<void> {
   try {
-    await syncProjectProgressSummaryTransactional({
+    const outcome = await syncProjectProgressSummaryTransactional({
       projectId,
       callerUid,
       hasGlobalProjectTaskAccess,
     });
+    if (
+      !outcome.synced &&
+      outcome.reason !== 'insufficient_project_wide_task_visibility' &&
+      outcome.reason !== 'project_archived'
+    ) {
+      console.error('[SAMPRITI Project Aggregate Sync]', projectId, outcome.reason);
+    }
   } catch (err) {
     console.error('[SAMPRITI Project Aggregate Sync]', projectId, err);
   }
@@ -1505,8 +1512,15 @@ export const sparkBackendApi = {
       ),
     );
     if (dependsOnTaskIds.length > 0 && effectiveProjectId) {
+      const siblingTasksQuery = isScopedCoordinator
+        ? query(
+            collection(db, COLLECTIONS.TASKS),
+            where('projectId', '==', effectiveProjectId),
+            where('projectCoordinatorUids', 'array-contains', user.uid),
+          )
+        : query(collection(db, COLLECTIONS.TASKS), where('projectId', '==', effectiveProjectId));
       const siblingSnap = await getDocs(
-        query(collection(db, COLLECTIONS.TASKS), where('projectId', '==', effectiveProjectId)),
+        siblingTasksQuery,
       );
       const siblingTasks = siblingSnap.docs.map((d) => ({
         id: d.id,
@@ -1650,10 +1664,44 @@ export const sparkBackendApi = {
 
     const impactedUids = Array.from(new Set([...assignedTo, ...removedUids]));
     await Promise.all(impactedUids.map((u) => recalculateMemberStatsSpark(u, callerRole)));
+    let notificationWarning = false;
+    const notificationPermissions = [
+      'tasks.manage',
+      'submissions.review',
+      'events.manage',
+      'announcements.manage',
+      'calendar.manage',
+      'credits.award',
+      'projects.manage',
+      'member_directory.manage',
+      'membership.approve',
+    ] as const;
+    const canDispatchNotifications =
+      callerRole === 'super_admin' ||
+      callerRole === 'secretary' ||
+      notificationPermissions.some((permission) => callerCtx.permissions[permission]) ||
+      Object.entries(callerCtx.permissions).some(
+        ([permission, enabled]) => permission.startsWith('cms.') && enabled,
+      );
+    const dispatchTaskNotification = async (
+      notification: Parameters<typeof dispatchInAppNotifications>[0],
+    ) => {
+      if (notification.recipientUids.every((uid) => !uid || uid === notification.excludeUid)) return;
+      if (!canDispatchNotifications) {
+        notificationWarning = true;
+        return;
+      }
+      try {
+        await dispatchInAppNotifications(notification);
+      } catch (err) {
+        notificationWarning = true;
+        console.warn('[SAMPRITI Task Notification]', ref.id, err);
+      }
+    };
     if (newlyAssigned.length > 0) {
       const nonLeaders = newlyAssigned.filter((u) => u !== leaderUid);
       if (nonLeaders.length > 0) {
-        await dispatchInAppNotifications({
+        await dispatchTaskNotification({
           recipientUids: nonLeaders,
           type: existingData ? 'task_reassigned' : 'task_assigned',
           category: 'tasks',
@@ -1669,7 +1717,7 @@ export const sparkBackendApi = {
         });
       }
       if (leaderUid && newlyAssigned.includes(leaderUid)) {
-        await dispatchInAppNotifications({
+        await dispatchTaskNotification({
           recipientUids: [leaderUid],
           type: existingData ? 'task_reassigned' : 'task_assigned',
           category: 'tasks',
@@ -1686,7 +1734,7 @@ export const sparkBackendApi = {
       }
     }
     if (existingData && existingData.deadline && existingData.deadline !== new Date(payload.deadline).toISOString()) {
-      await dispatchInAppNotifications({
+      await dispatchTaskNotification({
         recipientUids: assignedTo,
         type: 'deadline_changed',
         category: 'tasks',
@@ -1699,7 +1747,7 @@ export const sparkBackendApi = {
         title: `Deadline Updated: ${payload.title}`,
         body: `New deadline set to ${new Date(payload.deadline).toLocaleDateString('en-IN')}.`,
         actionRoute: effectiveProjectId ? `/projects/${effectiveProjectId}` : '/my-work',
-      }).catch(() => { });
+      });
     }
     await writeAudit({
       actorUid: user.uid,
@@ -1713,7 +1761,7 @@ export const sparkBackendApi = {
     const hasGlobalProjAccess = Boolean(
       callerCtx.permissions['projects.manage'] ||
       callerCtx.permissions['tasks.manage'] ||
-      callerCtx.permissions['submissions.review'],
+      callerCtx.permissions['tasks.view_all'],
     );
     const projectIdsToSync = Array.from(
       new Set([effectiveProjectId, String(existingData?.projectId || '')].filter(Boolean)),
@@ -1721,7 +1769,7 @@ export const sparkBackendApi = {
     await Promise.all(
       projectIdsToSync.map((pid) => syncProjectAggregateSpark(pid, user.uid, hasGlobalProjAccess)),
     );
-    return { taskId: ref.id };
+    return { taskId: ref.id, notificationWarning };
   },
 
   async deleteTask(payload: { taskId: string }) {

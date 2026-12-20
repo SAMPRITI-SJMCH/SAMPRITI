@@ -281,7 +281,7 @@ export const ProjectWorkspacePage: React.FC = () => {
         .slice(0, 25)
         .map((label, idx) => ({ id: `sub_${Date.now()}_${idx}`, title: label, completed: false }));
 
-      await backendApi.createOrUpdateTask({
+      const result = await backendApi.createOrUpdateTask({
         title: taskTitle,
         description: taskDesc,
         projectId: project.id,
@@ -300,7 +300,9 @@ export const ProjectWorkspacePage: React.FC = () => {
         workflowVersionId: taskWorkflowVerId || undefined,
       });
       setShowAddTaskModal(false);
-      setNotice('Task linked to project successfully.');
+      setNotice(result.notificationWarning
+        ? 'Task linked to project. Some assignment notifications could not be sent; please notify the team directly.'
+        : 'Task linked to project successfully.');
     } catch (err) {
       setError(formatFriendlyError(err, 'Unable to create project task.', 'ProjectWorkspace.addTask'));
     } finally {

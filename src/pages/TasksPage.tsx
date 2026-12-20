@@ -317,7 +317,7 @@ export const TasksPage: React.FC = () => {
     setError(null);
     setBusy(true);
     try {
-      await backendApi.createOrUpdateTask({
+      const result = await backendApi.createOrUpdateTask({
         taskId: editingTaskId,
         title,
         description,
@@ -336,6 +336,9 @@ export const TasksPage: React.FC = () => {
       });
       setShowCreateModal(false);
       setEditingTaskId(undefined);
+      if (result.notificationWarning) {
+        setError('Task saved, but some assignment notifications could not be sent. Please notify the team directly.');
+      }
     } catch (err) {
       setError(err instanceof Error ? err.message : 'Unable to save task.');
     } finally {

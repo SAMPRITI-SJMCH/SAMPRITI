@@ -119,6 +119,78 @@ test('a task-wide reviewer retains participant-scoped projects and milestones', 
   }
 });
 
+test('a scoped Coordinator can add dependent tasks and sync complete project progress', async ({ page }) => {
+  test.setTimeout(120000);
+  await login(page, 'secretary', '/projects');
+  await expect(page.getByRole('heading', { name: 'Projects & Editions' })).toBeVisible();
+  const title = `Scoped Newsletter Progress (${Date.now()})`;
+  const { projectId } = await page.evaluate(async projectTitle => {
+    const { backendApi } = await import('/src/services/functions/backendApi.ts');
+    return backendApi.createOrUpdateProject({
+      title: projectTitle,
+      description: 'Synthetic project for scoped task and progress authorization.',
+      objectives: [],
+      category: 'Publications & Newsletter',
+      status: 'active',
+      startDate: '2026-12-20',
+      deadline: '2026-12-26',
+      coordinatorUids: ['demo_coordinator_1'],
+      teams: [
+        { teamId: 'editorial', teamName: 'Editorial', leaderUid: 'demo_member_1', memberUids: ['demo_member_1'] },
+      ],
+    });
+  }, title);
+
+  await switchAccount(page, 'coordinator', `/projects/${projectId}`);
+  await expect(page.getByRole('heading', { name: title })).toBeVisible();
+  const firstTask = await page.evaluate(async project => {
+    const { backendApi } = await import('/src/services/functions/backendApi.ts');
+    return backendApi.createOrUpdateTask({
+      title: 'Collect editorial copy',
+      description: 'Prepare the first copy draft.',
+      projectId: project,
+      teamId: 'editorial',
+      teamName: 'Editorial',
+      assignedTo: ['demo_member_1'],
+      priority: 'medium',
+      deadline: '2026-12-26T12:00:00Z',
+      creditValue: 3,
+    });
+  }, projectId);
+  expect(firstTask.notificationWarning).toBe(true);
+
+  const dependentTask = await page.evaluate(async ({ project, prerequisite }) => {
+    const { backendApi } = await import('/src/services/functions/backendApi.ts');
+    return backendApi.createOrUpdateTask({
+      title: 'Proofread editorial copy',
+      description: 'Review the approved first copy draft.',
+      projectId: project,
+      dependsOnTaskIds: [prerequisite],
+      teamId: 'editorial',
+      teamName: 'Editorial',
+      assignedTo: ['demo_member_1'],
+      priority: 'medium',
+      deadline: '2026-12-26T12:00:00Z',
+      creditValue: 3,
+    });
+  }, { project: projectId, prerequisite: firstTask.taskId });
+  expect(dependentTask.taskId).toBeTruthy();
+  expect(dependentTask.notificationWarning).toBe(true);
+
+  const summary = await page.evaluate(async id => {
+    const { getFirebaseClient } = await import('/src/services/firebase/client.ts');
+    const token = await getFirebaseClient().auth.currentUser?.getIdToken();
+    const response = await fetch(
+      `http://127.0.0.1:8080/v1/projects/demo-sampriti-local-test/databases/(default)/documents/projects/${id}`,
+      { headers: { Authorization: `Bearer ${token}` } },
+    );
+    if (!response.ok) throw new Error(`Could not read synthetic project: ${response.status}`);
+    return (await response.json()).fields.progressSummary.mapValue.fields;
+  }, projectId);
+  expect(Number(summary.totalTasks.integerValue)).toBe(2);
+  expect(Number(summary.requiredTasks.integerValue)).toBe(2);
+});
+
 test('Winter Newsletter progresses from assignment to independent review and read-only archive', async ({ page }, info) => {
   test.setTimeout(180000);
   const title = `Winter Newsletter Final Proof (${info.project.name})`;
