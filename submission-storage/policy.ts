@@ -15,23 +15,28 @@ export const FORMATS = {
 
 type Format = keyof typeof FORMATS;
 
+export const ROLLOUT_PATH = 'config_published/sampriti/submission_rollout';
+export const PILOT_UID = /^[A-Za-z0-9_-]{1,128}$/;
+const REVISION = /^[0-9a-f]{8}-[0-9a-f]{4}-4[0-9a-f]{3}-[89ab][0-9a-f]{3}-[0-9a-f]{12}$/;
+
 export interface SubmissionStoragePolicy {
-  enabled: boolean;
+  mode: 'disabled' | 'pilot' | 'all';
   maxFileBytes: number;
   maxFiles: number;
   formats: Format[];
 }
 
-export function readStoragePolicy(value: unknown): SubmissionStoragePolicy {
+export function readStoragePolicy(value: unknown): SubmissionStoragePolicy & { revision: string } {
   const defaults = {
-    enabled: false,
+    mode: 'disabled' as const,
+    revision: '',
     maxFileBytes: MAX_BYTES,
     maxFiles: MAX_FILES,
     formats: Object.keys(FORMATS) as Format[],
   };
   if (!value || typeof value !== 'object') return defaults;
-  const config = value as Partial<SubmissionStoragePolicy>;
-  if (!Number.isSafeInteger(config.maxFileBytes) || Number(config.maxFileBytes) <= 0 ||
+  const config = value as Partial<SubmissionStoragePolicy> & { revision?: string };
+  if (Array.isArray(value) || !Number.isSafeInteger(config.maxFileBytes) || Number(config.maxFileBytes) <= 0 ||
       Number(config.maxFileBytes) > MAX_BYTES ||
       !Number.isSafeInteger(config.maxFiles) || Number(config.maxFiles) <= 0 ||
       Number(config.maxFiles) > MAX_FILES ||
@@ -39,8 +44,10 @@ export function readStoragePolicy(value: unknown): SubmissionStoragePolicy {
       !config.formats.every((format) => typeof format === 'string' && Object.hasOwn(FORMATS, format))) {
     return defaults;
   }
+  const revision = typeof config.revision === 'string' && REVISION.test(config.revision) ? config.revision : '';
   return {
-    enabled: config.enabled === true,
+    mode: revision && (config.mode === 'pilot' || config.mode === 'all') ? config.mode : 'disabled',
+    revision,
     maxFileBytes: config.maxFileBytes as number,
     maxFiles: config.maxFiles as number,
     formats: [...new Set(config.formats)],
@@ -48,7 +55,6 @@ export function readStoragePolicy(value: unknown): SubmissionStoragePolicy {
 }
 
 export function validateFileDeclaration(policy: SubmissionStoragePolicy, name: string, sizeBytes: number) {
-  if (!policy.enabled) throw new StorageError('unavailable', 'Direct submission uploads are disabled.');
   if (name.trim() !== name || !name || new TextEncoder().encode(name).length > 180 ||
       /[/\\\p{Cc}\p{Cf}]/u.test(name)) {
     throw new StorageError('invalid', 'Choose a file with a valid name.');

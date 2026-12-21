@@ -1,5 +1,6 @@
 import { verifyFirebaseToken, type VerifyFirebaseToken } from './firebaseToken';
 import { StorageError } from './provider';
+import { readStoragePolicy, ROLLOUT_PATH } from './policy';
 
 type FirestoreValue = {
   stringValue?: string;
@@ -101,14 +102,20 @@ export class FirebaseSubmissionAccess {
     if (session?.status?.stringValue === 'archived' || project?.status?.stringValue === 'archived') {
       throw new AccessDenied();
     }
-    const config = await this.document(token, 'config_published', 'sampriti');
-    const fields = config.submissionStorage?.mapValue?.fields;
-    const policy = {
-      enabled: fields?.enabled?.booleanValue,
-      maxFileBytes: Number(fields?.maxFileBytes?.integerValue),
-      maxFiles: Number(fields?.maxFiles?.integerValue),
-      formats: fields?.formats?.arrayValue?.values?.map((entry) => entry.stringValue),
-    };
+    const fields = await this.document(token, ROLLOUT_PATH, 'policy');
+    const policy = readStoragePolicy({
+      mode: fields.mode?.stringValue,
+      revision: fields.revision?.stringValue,
+      maxFileBytes: Number(fields.maxFileBytes?.integerValue),
+      maxFiles: Number(fields.maxFiles?.integerValue),
+      formats: fields.formats?.arrayValue?.values?.map((entry) => entry.stringValue),
+    });
+    if (policy.mode === 'disabled') throw new AccessDenied();
+    if (policy.mode === 'pilot') {
+      // Firestore Rules authorize this read using the Firebase token's UID.
+      const gate = await this.document(token, ROLLOUT_PATH, 'pilot_gate');
+      if (gate.revision?.stringValue !== policy.revision) throw new AccessDenied();
+    }
     const labels = [
       session?.label?.stringValue ?? task.sessionLabel?.stringValue,
       project?.title?.stringValue ?? project?.name?.stringValue,

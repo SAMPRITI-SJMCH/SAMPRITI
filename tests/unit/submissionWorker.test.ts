@@ -4,6 +4,7 @@ import { expect, it, vi } from 'vitest';
 import { PRODUCTION_SUBMISSIONS, STORAGE_HOST, submissionProfile } from '../../shared/submissionProfile';
 import type { Database, StorageEnvironment, WorkerBindings } from '../../submission-storage/environment';
 import { MockStorageProvider } from '../../submission-storage/mockProvider';
+import { readStoragePolicy } from '../../submission-storage/policy';
 import { CHUNK_BYTES, StorageError } from '../../submission-storage/provider';
 import { connect, handleSubmissionRequest } from '../../submission-storage/workerApi';
 import worker from '../../submission-storage/worker';
@@ -51,7 +52,8 @@ it.each([PRODUCTION_SUBMISSIONS, staging])('uploads and resumes privately on $na
   const provider = new MockStorageProvider(100_000_000);
   await provider.createFolder('root', 'Private root');
   const open = async () => ({ provider, rootId: 'root', requirePrivate: async () => {} });
-  const policy = { enabled: true, maxFiles: 2, maxFileBytes: 20 * 1024 * 1024, formats: ['pdf'] };
+  const policy = readStoragePolicy({ mode: 'all', revision: crypto.randomUUID(), maxFiles: 2,
+    maxFileBytes: 20 * 1024 * 1024, formats: ['pdf'] });
   const version = crypto.randomUUID();
   const revision = crypto.randomUUID();
   const id = crypto.randomUUID();

@@ -39,3 +39,12 @@ Run each stage only after the preceding check succeeds. Use explicit project and
 ## Pilot and acceptance
 
 With existing approved users, verify Google sign-in, current role and event visibility, current term, project/task navigation, an authorized test workflow explicitly approved for the pilot, newsletter drafts and submissions, meetings and announcements. Verify privileged routes and restricted letters in staging before accepting confidential content. Portal login may sync profile fields, so keep production account smoke checks inside the approved window. Check for index errors, authorization errors, quota and workflow stalls. Affected members retain the same Firebase project and UIDs. An app reload or sign-in may be needed. Compare existing event, roles and session metadata to the pre-release inventory and stop on drift. Keep the public recognition showcase disabled for the pilot and enable higher-quorum workflows only after independent staffing is approved.
+
+### Controlled Drive submission pilot
+
+1. In the approved release window, confirm that the outgoing version's legacy upload switch is off. Review the [Drive storage handover](docs/DRIVE_SUBMISSIONS_HANDOVER.md) for the existing Worker, D1 binding and Drive connection.
+2. Apply the reviewed Firestore Rules, update the existing Worker, then publish the portal. Confirm **Disabled** in **Settings → Workflows & Credits → Credit Limits, Access & Leaderboard → Task submission storage**. Check an existing authorized download and a notes-only or link submission.
+3. As Super Admin, choose **Pilot (selected members only)**, search for and select the approved members, review the limits and formats, then select **Publish storage rollout**. Confirm uploads succeed for an active selected assignee and that an active excluded assignee sees no file control and receives a denial on a direct upload request. Confirm the authorized reviewer can download and an unrelated member cannot.
+4. To pause the pilot, select **Disabled** and publish. Allow uploads already in flight to settle and confirm that new uploads are denied and existing authorized downloads still work. Select **All eligible members** only after the pilot expansion is approved.
+
+Storage rollout publishing uses its own live Firestore revision. Change or roll back the rollout from the same Super Admin settings panel.

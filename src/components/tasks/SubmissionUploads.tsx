@@ -1,9 +1,10 @@
 import { useEffect, useRef, useState } from 'react';
-import { useConfiguration } from '@/contexts/ConfigurationContext';
+import { doc, getDocFromServer, onSnapshot } from 'firebase/firestore';
+import { useAuth } from '@/contexts/AuthContext';
 import { SUBMISSION_WORKER_ORIGIN, USE_CLOUD_FUNCTIONS, USE_FIREBASE_EMULATORS } from '@/config/firebase.config';
 import { getFirebaseClient } from '@/services/firebase/client';
 import type { AttachmentRef } from '@/types/domain';
-import { readStoragePolicy, validateFileDeclaration } from '../../../submission-storage/policy';
+import { readStoragePolicy, ROLLOUT_PATH, validateFileDeclaration } from '../../../submission-storage/policy';
 
 const localWorker = import.meta.env.VITE_LOCAL_SUBMISSION_WORKER;
 
@@ -44,9 +45,37 @@ interface Entry {
 }
 
 export function useSubmissionUploads(taskId: string | undefined) {
-  const { publishedConfig } = useConfiguration();
-  const policy = readStoragePolicy(publishedConfig.submissionStorage);
-  const enabled = policy.enabled && !USE_CLOUD_FUNCTIONS && (!USE_FIREBASE_EMULATORS || !!localWorker);
+  const { identity, profile } = useAuth();
+  const uid = profile?.status === 'active' && profile.uid === identity?.uid ? identity.uid : undefined;
+  const available = !USE_CLOUD_FUNCTIONS && (!USE_FIREBASE_EMULATORS || !!localWorker);
+  const [rollout, setRollout] = useState<{ uid: string; policy: ReturnType<typeof readStoragePolicy> }>();
+  const policy = rollout?.uid === uid && rollout ? rollout.policy : readStoragePolicy(undefined);
+  const [pilotGrant, setPilotGrant] = useState<{ uid: string; revision: string }>();
+
+  useEffect(() => {
+    if (!uid || !taskId || !available) return;
+    const { db } = getFirebaseClient();
+    return onSnapshot(doc(db, ROLLOUT_PATH, 'policy'), { includeMetadataChanges: true }, (snapshot) => {
+      setRollout(snapshot.metadata.fromCache || snapshot.metadata.hasPendingWrites
+        ? undefined : { uid, policy: readStoragePolicy(snapshot.data()) });
+    }, () => setRollout(undefined));
+  }, [uid, taskId, available]);
+
+  useEffect(() => {
+    setPilotGrant(undefined);
+    if (!uid || !taskId || !available || policy.mode !== 'pilot') return;
+    let cancelled = false;
+    const { db } = getFirebaseClient();
+    void getDocFromServer(doc(db, ROLLOUT_PATH, 'pilot_gate')).then((snapshot) => {
+      if (!cancelled && !snapshot.metadata.hasPendingWrites && snapshot.data()?.revision === policy.revision) {
+        setPilotGrant({ uid, revision: policy.revision });
+      }
+    }).catch(() => {});
+    return () => { cancelled = true; };
+  }, [uid, taskId, available, policy.mode, policy.revision]);
+
+  const enabled = !!uid && !!taskId && available && (policy.mode === 'all' ||
+    (policy.mode === 'pilot' && pilotGrant?.uid === uid && pilotGrant.revision === policy.revision));
   const [version, setVersion] = useState(() => crypto.randomUUID());
   const [files, setFiles] = useState<Entry[]>([]);
   const [message, setMessage] = useState('');
@@ -66,6 +95,14 @@ export function useSubmissionUploads(taskId: string | undefined) {
     reset();
     return () => active.current?.abort();
   }, [taskId]);
+
+  useEffect(() => {
+    if (enabled) return;
+    active.current?.abort();
+    active.current = null;
+    setUploading(false);
+    setFiles((current) => current.filter((file) => file.attachment));
+  }, [enabled]);
 
   function update(id: string, change: Partial<Entry>) {
     setFiles((current) => current.map((entry) => entry.id === id ? { ...entry, ...change } : entry));
@@ -128,7 +165,7 @@ export function useSubmissionUploads(taskId: string | undefined) {
   }
 
   function select(selected: FileList | null) {
-    if (!selected?.length || active.current) return;
+    if (!enabled || !selected?.length || active.current) return;
     try {
       if (files.length + selected.length > policy.maxFiles) {
         throw new Error(`Choose up to ${policy.maxFiles} files per submission.`);
@@ -158,7 +195,7 @@ export function SubmissionUploadControls({ uploads, disabled }: {
   uploads: ReturnType<typeof useSubmissionUploads>;
   disabled: boolean;
 }) {
-  if (!uploads.enabled && !uploads.files.length) return null;
+  if (!uploads.enabled) return null;
   const { policy } = uploads;
   return (
     <fieldset className="space-y-2 text-xs text-slate-600" disabled={disabled}>

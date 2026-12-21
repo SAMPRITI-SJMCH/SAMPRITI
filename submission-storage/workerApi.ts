@@ -1,6 +1,6 @@
 import { DriveStorageProvider } from './driveProvider';
 import { FirebaseSubmissionAccess } from './firebaseAccess';
-import { readStoragePolicy, validateFileDeclaration, validateFilePrefix, validateOfficePackage } from './policy';
+import { validateFileDeclaration, validateFilePrefix, validateOfficePackage } from './policy';
 import { CHUNK_BYTES, StorageError, submissionFolderNames, type BinaryStorageProvider } from './provider';
 import type { StorageEnvironment } from './environment';
 import type { SubmissionProfile } from '../shared/submissionProfile';
@@ -168,7 +168,7 @@ export async function handleSubmissionRequest(
     const grant = await access.authorizeUpload(authorization, taskId);
     await rate('write:' + grant.uid, 25, 86_400_000);
     await rate('storage-writes', 160, 86_400_000);
-    const policy = readStoragePolicy(grant.policy);
+    const { policy } = grant;
     const declaration = validateFileDeclaration(policy, decodeURIComponent(request.headers.get('X-File-Name') ?? ''),
       Number(request.headers.get('X-File-Size')));
     let file = await find();

@@ -2,14 +2,19 @@ import { describe, expect, it, vi } from 'vitest';
 import { DriveStorageProvider } from '../../submission-storage/driveProvider';
 import { FirebaseSubmissionAccess } from '../../submission-storage/firebaseAccess';
 import { MockStorageProvider } from '../../submission-storage/mockProvider';
-import { readStoragePolicy, validateFileDeclaration, validateFilePrefix } from '../../submission-storage/policy';
+import { readStoragePolicy, ROLLOUT_PATH, validateFileDeclaration, validateFilePrefix } from '../../submission-storage/policy';
 import { CHUNK_BYTES, externalAttachment, submissionFolderNames } from '../../submission-storage/provider';
 
+const revision = '00000000-0000-4000-8000-000000000000';
+const fileLimits = { maxFileBytes: 1000, maxFiles: 2, formats: ['pdf', 'jpg'] };
+
 describe('Submission storage policy', () => {
-  const policy = readStoragePolicy({ enabled: true, maxFileBytes: 1000, maxFiles: 2, formats: ['pdf', 'jpg'] });
+  const policy = readStoragePolicy({ ...fileLimits, mode: 'all', revision });
 
   it('fails closed and applies configured size, format and file-name limits', () => {
-    expect(readStoragePolicy({ ...policy, maxFiles: 30 }).enabled).toBe(false);
+    expect(readStoragePolicy({ ...policy, maxFiles: 30 }).mode).toBe('disabled');
+    expect(readStoragePolicy({ ...fileLimits, enabled: true }).mode).toBe('disabled');
+    expect(readStoragePolicy({ ...fileLimits, mode: 'all' }).mode).toBe('disabled');
     expect(validateFileDeclaration(policy, 'Report.PDF', 1000).contentType).toBe('application/pdf');
     expect(validateFileDeclaration(policy, 'edit.jpeg', 8).format).toBe('jpg');
     expect(() => validateFileDeclaration(policy, 'Report.pdf', 1001)).toThrow();
@@ -92,6 +97,10 @@ describe('Drive adapter with mocked HTTP', () => {
 describe('Firebase storage access with mocked HTTP', () => {
   const string = (stringValue: string) => ({ stringValue });
   const members = (...uids: string[]) => ({ arrayValue: { values: uids.map(string) } });
+  const rollout = (mode: string) => ({
+    mode: string(mode), revision: string(revision), formats: members('pdf'),
+    maxFiles: { integerValue: '2' }, maxFileBytes: { integerValue: '1000' },
+  });
   const task = {
     assignedTo: members('member'),
     assigneeStates: { mapValue: { fields: { member: { mapValue: { fields: { status: string('in_progress') } } } } } },
@@ -104,7 +113,7 @@ describe('Firebase storage access with mocked HTTP', () => {
       [`members/${uid}`]: { status: string('active') },
       'tasks/task': task,
       'projects/project': { status: string('active') },
-      'config_published/sampriti': {},
+      [ROLLOUT_PATH + '/policy']: rollout('all'),
       'task_submissions/version': { taskId: string('task'), memberUid: string('member'), taskReviewerUids: members('former') },
       ...data,
     };
@@ -131,6 +140,30 @@ describe('Firebase storage access with mocked HTTP', () => {
     await expect(access('member', {
       'projects/project': { status: string('archived') },
     }).service.authorizeUpload('Bearer demo-token', 'task')).rejects.toThrow('access');
+  });
+
+  it('requires current pilot eligibility in addition to an active assignment', async () => {
+    const pilot = { [ROLLOUT_PATH + '/policy']: rollout('pilot') };
+    const gate = { [ROLLOUT_PATH + '/pilot_gate']: { revision: string(revision) } };
+    const auth = 'Bearer demo-token';
+    await expect(access('member', { ...pilot, ...gate }).service.authorizeUpload(auth, 'task'))
+      .resolves.toMatchObject({ uid: 'member', policy: { mode: 'pilot' } });
+    for (const records of [
+      pilot,
+      { ...pilot, [ROLLOUT_PATH + '/pilot_gate']: { revision: string('stale') } },
+      { ...pilot, ...gate, 'members/member': { status: string('suspended') } },
+      { ...pilot, ...gate, 'tasks/task': { ...task, assigneeStates: {} } },
+      { [ROLLOUT_PATH + '/policy']: rollout('disabled') },
+      { [ROLLOUT_PATH + '/policy']: { ...rollout('all'), maxFiles: { integerValue: '99' } } },
+      { [ROLLOUT_PATH + '/policy']: undefined, 'config_published/sampriti': {
+        submissionStorage: { mapValue: { fields: { ...rollout('all'), enabled: { booleanValue: true } } } },
+      } },
+    ]) {
+      await expect(access('member', records).service.authorizeUpload(auth, 'task')).rejects.toThrow('access');
+    }
+    await expect(access('reviewer', { ...pilot, ...gate }).service.authorizeUpload(auth, 'task')).rejects.toThrow('access');
+    await expect(access('reviewer', { [ROLLOUT_PATH + '/policy']: rollout('disabled') })
+      .service.authorizeScopedDownload(auth, 'task', 'version')).resolves.toMatchObject({ uid: 'reviewer' });
   });
 
   it('allows a current global reviewer only when the task has no scoped reviewers', async () => {

@@ -145,6 +145,39 @@ beforeEach(async () => {
   });
 });
 
+describe('Published Drive rollout', () => {
+  it('restricts the roster and grants a revision marker only to selected active members', async () => {
+    const path = 'config_published/sampriti/submission_rollout';
+    const admin = testEnv.authenticatedContext('admin1').firestore();
+    const policy = doc(admin, path, 'policy');
+    const roster = doc(admin, path, 'pilot_roster');
+    const gate = doc(admin, path, 'pilot_gate');
+    const revision = '00000000-0000-4000-8000-000000000000';
+    const batch = writeBatch(admin);
+    batch.set(policy, { mode: 'pilot', revision });
+    batch.set(roster, { revision, uids: 'mem1,susp1' });
+    batch.set(gate, { revision });
+    await assertSucceeds(batch.commit());
+    await assertSucceeds(getDoc(roster));
+    await assertFails(getDoc(gate));
+    const eligible = testEnv.authenticatedContext('mem1').firestore();
+    expect((await assertSucceeds(getDoc(doc(eligible, path, 'pilot_gate')))).data()).toEqual({ revision });
+    for (const uid of ['mem1', 'mem2', 'sec1', 'susp1']) {
+      const db = testEnv.authenticatedContext(uid, { role: 'super_admin' }).firestore();
+      await assertFails(getDoc(doc(db, path, 'pilot_roster')));
+      await assertFails(getDocs(collection(db, path)));
+      if (uid !== 'mem1') await assertFails(getDoc(doc(db, path, 'pilot_gate')));
+      for (const key of ['policy', 'pilot_roster', 'pilot_gate']) {
+        await assertFails(setDoc(doc(db, path, key), { mode: 'all', revision, uids: uid }));
+      }
+    }
+    await assertSucceeds(updateDoc(roster, { uids: 'mem1, invalid' }));
+    await assertFails(getDoc(doc(eligible, path, 'pilot_gate')));
+    await assertSucceeds(updateDoc(roster, { uids: 'mem2' }));
+    await assertFails(getDoc(doc(eligible, path, 'pilot_gate')));
+  });
+});
+
 describe('Private submission drafts', () => {
   it('allows an assigned active member to save, restore and discard a draft', async () => {
     const db = testEnv.authenticatedContext('mem1').firestore();

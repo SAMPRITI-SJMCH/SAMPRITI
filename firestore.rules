@@ -1679,6 +1679,32 @@ service cloud.firestore {
     }
 
     // Stage 2.1: Versioned Dynamic Configuration Engine
+    // The roster is private. Members can read only a revision marker for their own eligibility.
+    match /config_published/sampriti/submission_rollout/{setting} {
+      function eligibleForDrivePilot() {
+        let policy = get(/databases/$(database)/documents/config_published/sampriti/submission_rollout/policy).data;
+        let roster = get(/databases/$(database)/documents/config_published/sampriti/submission_rollout/pilot_roster).data;
+        return policy.mode == 'pilot'
+          && I().keys().hasOnly(['revision'])
+          && policy.revision == I().revision
+          && roster.revision == I().revision
+          && roster.uids is string
+          && roster.uids.size() <= 65536
+          && roster.uids.matches('^[A-Za-z0-9_-]{1,128}(,[A-Za-z0-9_-]{1,128})*$')
+          && H() in roster.uids.split(',');
+      }
+
+      allow get: if (setting == 'policy' && J())
+        || (setting == 'pilot_roster' && L())
+        || (setting == 'pilot_gate' && J() && eligibleForDrivePilot());
+      allow create, update: if L() && (
+        (setting == 'policy'
+          && G().keys().hasOnly(['revision', 'mode', 'maxFileBytes', 'maxFiles', 'formats']))
+        || (setting == 'pilot_roster' && G().keys().hasOnly(['revision', 'uids']))
+        || (setting == 'pilot_gate' && G().keys().hasOnly(['revision']))
+      );
+    }
+
     match /config_published/{societyId} {
       allow read: if J() || (societyId == 'sampriti' && Q());
       allow create, update: if L()
@@ -1714,7 +1740,7 @@ service cloud.firestore {
       ) || (
         (HD() || ES())
         && BZ() == societyId
-        && !P().hasAny(['session', 'rolesAndPermissions'])
+        && !P().hasAny(['session', 'rolesAndPermissions', 'submissionStorage'])
         && AX().secretaryMaxAwardPerAction
            == I().workflowAndCredits.secretaryMaxAwardPerAction
         && AX().maxAttachmentSizeMb

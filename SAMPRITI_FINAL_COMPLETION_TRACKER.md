@@ -88,3 +88,13 @@ The development candidate adds private files to task submissions in Tasks, My Wo
 The candidate starts from `f32dc70` with the existing storage-provider and submission-draft commits retained. Local verification passed 102 unit tests, 68 Rules tests and the desktop and mobile attachment rehearsals. Deployment and the published upload setting remain pending release authorization. The operations guide covers custodian reconciliation of abandoned uploads and release checks for the existing Worker and Drive connection.
 
 [Implementation specification](docs/DRIVE_SUBMISSIONS_SPEC.md) · [Local verification](docs/DRIVE_SUBMISSIONS_VERIFICATION.md) · [Deployment and handover](docs/DRIVE_SUBMISSIONS_HANDOVER.md)
+
+## Controlled production pilot for Drive submissions
+
+The `develop/v1.1.0` candidate starts at `32bb57d`. Super Admins can publish **Disabled**, **Pilot (selected members only)** or **All eligible members** and search active members by name or email. Each rollout revision publishes the file policy, private roster and eligibility marker together. The Worker checks the signed Firebase identity, active membership, task assignment and workflow state on every upload. Missing, malformed and legacy settings keep new uploads disabled. Existing submission notes, links and authorized downloads remain available.
+
+The existing production Worker, D1 binding, OAuth callback and Drive connection are the release targets. The ignored local Wrangler profile uses the tracked production base with its existing `STORAGE_DB` binding. The staging profile has its own binding and Firebase project. Production activation awaits a separately approved release window. [Pilot deployment and pause procedure](SAMPRITI_V1_DEPLOYMENT_RUNBOOK.md#controlled-drive-submission-pilot)
+
+Local verification passed TypeScript, 108 unit tests, 69 Firestore and Storage Rules tests, the portal and Functions builds, and the release-mode build with synthetic Firebase settings. Wrangler dry runs passed for the tracked production profile, the ignored bound production profile, and the staging example. The portal build reported its existing chunk-size advisory.
+
+Four targeted browser checks passed across desktop and mobile in the isolated demo project. They covered draft restore, Super Admin pilot publishing, an assigned non-pilot member's direct upload denial and link submission, multiple private files from a pilot member, and a reviewer download after the rollout was disabled.

@@ -15,7 +15,7 @@ import {
   X,
 } from 'lucide-react';
 import { useAuth } from '@/contexts/AuthContext';
-import { STORAGE_UPLOADS_ENABLED } from '@/config/firebase.config';
+import { STORAGE_UPLOADS_ENABLED, USE_CLOUD_FUNCTIONS } from '@/config/firebase.config';
 import { usePortalData } from '@/contexts/PortalDataContext';
 import { isTaskOverdueForMember } from '@/services/db/tasks.repo';
 import { backendApi } from '@/services/functions/backendApi';
@@ -1487,21 +1487,14 @@ export const TasksPage: React.FC = () => {
               </label>
             )}
 
-            {!uploads.enabled && !uploads.files.length && (
+            {USE_CLOUD_FUNCTIONS && STORAGE_UPLOADS_ENABLED && !uploads.enabled && !uploads.files.length && (
             <div>
-              <label
-                className={`btn-secondary text-xs ${
-                  STORAGE_UPLOADS_ENABLED ? 'cursor-pointer' : 'opacity-60 cursor-not-allowed'
-                }`}
-              >
+              <label className="btn-secondary cursor-pointer text-xs">
                 <FileUp className="h-4 w-4" />
-                {STORAGE_UPLOADS_ENABLED
-                  ? `Upload Supporting Files (${submissionFiles.length})`
-                  : 'File Upload Disabled on Spark (Use Reference Links Above)'}
+                Upload Supporting Files ({submissionFiles.length})
                 <input
                   type="file"
                   className="hidden"
-                  disabled={!STORAGE_UPLOADS_ENABLED}
                   onChange={(e) => {
                     const f = e.target.files?.[0];
                     if (f) void handleUploadSubmissionFile(f);

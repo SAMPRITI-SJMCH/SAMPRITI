@@ -1109,8 +1109,7 @@ export const AdminSettingsPage: React.FC = () => {
                     isSuperAdmin={isSuperAdmin}
                     onChangeDraft={updateLocalDraft}
                   />
-                  {isSuperAdmin && <SubmissionStorageSettings draft={localDraft} onChange={(submissionStorage) =>
-                    updateLocalDraft((draft) => ({ ...draft, submissionStorage }), 'submissionStorage')} />}
+                  {isSuperAdmin && <SubmissionStorageSettings members={members} legacyPolicy={publishedConfig.submissionStorage} />}
                 </div>
               )}
             </div>

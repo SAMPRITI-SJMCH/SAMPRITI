@@ -1063,6 +1063,13 @@ async function run() {
         ...task, title: 'Private file rehearsal ' + viewport, assignedTo: [member1.uid],
         assigneeStates: { [member1.uid]: task.assigneeStates[member1.uid] }, reviewerUids: [secretary.uid],
       });
+      await db.collection('tasks').doc('storage_nonpilot_' + viewport).set({
+        ...task, title: 'Link-only rehearsal ' + viewport, assignedTo: [ordinaryMember2.uid],
+        assigneeStates: {
+          [ordinaryMember2.uid]: { ...task.assigneeStates[member1.uid], uid: ordinaryMember2.uid },
+        },
+        reviewerUids: [secretary.uid],
+      });
     }
   }
 

@@ -1,4 +1,3 @@
-import { readStoragePolicy } from '../../submission-storage/policy';
 import { DEFAULT_CREDIT_POLICY, DEFAULT_PORTAL_CONFIG } from '@/services/db/admin.repo';
 import { DEFAULT_OPERATIONAL_TIMEZONE, isValidTimezone } from '@/utils/deadlineEngine';
 import type {
@@ -918,9 +917,6 @@ function isSafeHttpOrRelativeUrl(url?: string): boolean {
 }
 
 export function validateConfigurationForPublish(cfg: PublishedPortalConfiguration): void {
-  if (cfg.submissionStorage?.enabled && !readStoragePolicy(cfg.submissionStorage).enabled) {
-    throw new Error('Choose valid task upload limits and at least one file format.');
-  }
   const credentials = cfg.credentialsConfig;
   if (credentials) {
     const categories = credentials.recognitionCategories ?? [];
