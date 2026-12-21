@@ -1606,6 +1606,17 @@ service cloud.firestore {
       match /devices/{deviceId} {
         allow read, create, update, delete: if Q() && H() == uid;
       }
+
+      match /submission_drafts/{taskId} {
+        allow get, delete: if J() && H() == uid;
+        allow create, update: if J() && H() == uid
+          && exists(/databases/$(database)/documents/tasks/$(taskId))
+          && uid in get(/databases/$(database)/documents/tasks/$(taskId)).data.assignedTo
+          && G().keys().hasOnly(['summary', 'links', 'checklistAcknowledged'])
+          && G().summary is string && G().summary.size() <= 4000
+          && G().links is string && G().links.size() <= 12000
+          && G().checklistAcknowledged is bool;
+      }
     }
 
     // Pending enrollment / access requests when portal is in invite_only mode

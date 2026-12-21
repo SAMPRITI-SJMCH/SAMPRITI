@@ -24,6 +24,8 @@ import {
   subscribeProjectUpdatesForProject,
 } from '@/services/db/projects.repo';
 import { backendApi } from '@/services/functions/backendApi';
+import { SubmissionDraftControls } from '@/components/tasks/SubmissionDraftControls';
+import { SubmissionResources } from '@/components/tasks/SubmissionResources';
 import {
   ProjectContributionsTab,
   ProjectDiscussionsTab,
@@ -363,6 +365,13 @@ export const ProjectWorkspacePage: React.FC = () => {
     }
   };
 
+  const openDeliverableForm = (task: SocietyTask) => {
+    setSubSummary('');
+    setSubLinks('');
+    setSubChecklistAck(false);
+    setSubmitTaskTarget(task);
+  };
+
   const handleSubmitDeliverable = async (e: React.FormEvent) => {
     e.preventDefault();
     if (!submitTaskTarget) return;
@@ -643,10 +652,7 @@ export const ProjectWorkspacePage: React.FC = () => {
                         myState.status === 'revision_required') && (
                         <button
                           type="button"
-                          onClick={() => {
-                            setSubChecklistAck(false);
-                            setSubmitTaskTarget(task);
-                          }}
+                          onClick={() => openDeliverableForm(task)}
                           className="btn-primary py-1.5 px-3 text-xs"
                         >
                           <Send className="h-3.5 w-3.5" />
@@ -705,10 +711,7 @@ export const ProjectWorkspacePage: React.FC = () => {
           uid={uid}
           canReviewGlobal={canReviewGlobal}
           onMoveStage={(task, status, subId) => void handleKanbanMove(task, status, subId)}
-          onOpenSubmit={(task) => {
-            setSubChecklistAck(false);
-            setSubmitTaskTarget(task);
-          }}
+          onOpenSubmit={openDeliverableForm}
           busy={busy}
         />
       )}
@@ -781,6 +784,7 @@ export const ProjectWorkspacePage: React.FC = () => {
                   <h3 className="font-serif text-lg font-bold text-navy-900">{sub.taskTitle}</h3>
                   <p className="text-xs font-semibold text-navy-700">By {sub.memberName}</p>
                   <p className="text-sm text-slate-700 whitespace-pre-line">{sub.summary}</p>
+                  <SubmissionResources submission={sub} />
                   {sub.reviewNotes && (
                     <p className="text-xs text-slate-600">
                       <strong>Reviewer feedback:</strong> {sub.reviewNotes}
@@ -1561,6 +1565,18 @@ export const ProjectWorkspacePage: React.FC = () => {
                 <span>{submitTaskTarget.workflowSnapshot.submissionRequirements.checklistPrompt}</span>
               </label>
             )}
+            <SubmissionDraftControls
+              key={`${uid}:${submitTaskTarget.id}`}
+              uid={uid}
+              taskId={submitTaskTarget.id}
+              value={{ summary: subSummary, links: subLinks, checklistAcknowledged: subChecklistAck }}
+              onRestore={(draft) => {
+                setSubSummary(draft.summary);
+                setSubLinks(draft.links);
+                setSubChecklistAck(draft.checklistAcknowledged);
+              }}
+              disabled={busy}
+            />
             <div className="flex justify-end gap-2">
               <button type="button" onClick={() => setSubmitTaskTarget(null)} className="btn-ghost text-xs">Cancel</button>
               <button type="submit" disabled={busy} className="btn-primary text-xs">Submit for Review</button>
@@ -1576,6 +1592,7 @@ export const ProjectWorkspacePage: React.FC = () => {
             <h2 className="font-serif text-xl font-bold text-navy-900">Review: {reviewTarget.taskTitle}</h2>
             <p className="text-xs text-slate-600">By {reviewTarget.memberName}</p>
             <p className="rounded-xl bg-beige-50 border border-beige-200 p-3 text-xs text-navy-900">{reviewTarget.summary}</p>
+            <SubmissionResources submission={reviewTarget} />
             <textarea
               rows={3}
               value={reviewNotes}

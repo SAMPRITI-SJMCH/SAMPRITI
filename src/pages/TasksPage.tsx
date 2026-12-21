@@ -18,6 +18,8 @@ import { STORAGE_UPLOADS_ENABLED } from '@/config/firebase.config';
 import { usePortalData } from '@/contexts/PortalDataContext';
 import { isTaskOverdueForMember } from '@/services/db/tasks.repo';
 import { backendApi } from '@/services/functions/backendApi';
+import { SubmissionDraftControls } from '@/components/tasks/SubmissionDraftControls';
+import { SubmissionResources } from '@/components/tasks/SubmissionResources';
 import {
   uploadTaskBriefAttachment,
   uploadTaskSubmissionAttachment,
@@ -802,6 +804,9 @@ export const TasksPage: React.FC = () => {
                               type="button"
                               onClick={() => {
                                 setError(null);
+                                setSubmissionSummary('');
+                                setSubmissionLinks('');
+                                setSubmissionFiles([]);
                                 setChecklistAcknowledged(false);
                                 setSubmitTaskTarget(task);
                               }}
@@ -941,21 +946,7 @@ export const TasksPage: React.FC = () => {
                     By {sub.memberName}
                   </p>
                   <p className="mt-2 text-sm text-slate-700 whitespace-pre-line">{sub.summary}</p>
-                  {sub.attachments.length > 0 && (
-                    <div className="mt-3 flex flex-wrap gap-2">
-                      {sub.attachments.map((att, i) => (
-                        <a
-                          key={i}
-                          href={att.url}
-                          target="_blank"
-                          rel="noreferrer"
-                          className="rounded-lg border border-beige-300 bg-beige-50 px-3 py-1 text-xs font-medium text-navy-900 hover:bg-beige-100"
-                        >
-                          {att.name}
-                        </a>
-                      ))}
-                    </div>
-                  )}
+                  <div className="mt-3"><SubmissionResources submission={sub} /></div>
                   {sub.reviewNotes && (
                     <p className="mt-3 text-xs text-slate-600">
                       <span className="font-semibold">Reviewer note:</span> {sub.reviewNotes}
@@ -1521,6 +1512,18 @@ export const TasksPage: React.FC = () => {
               )}
             </div>
 
+            <SubmissionDraftControls
+              key={`${uid}:${submitTaskTarget.id}`}
+              uid={uid}
+              taskId={submitTaskTarget.id}
+              value={{ summary: submissionSummary, links: submissionLinks, checklistAcknowledged: checklistAcknowledged }}
+              onRestore={(draft) => {
+                setSubmissionSummary(draft.summary);
+                setSubmissionLinks(draft.links);
+                setChecklistAcknowledged(draft.checklistAcknowledged);
+              }}
+              disabled={busy}
+            />
             <div className="flex justify-end gap-2 pt-2">
               <button
                 type="button"
@@ -1560,6 +1563,7 @@ export const TasksPage: React.FC = () => {
                 {reviewTarget.isTeamLeaderSubmission ? ' (Team Leader)' : ''}
               </p>
               <p className="mt-2 text-sm text-navy-900 whitespace-pre-line">{reviewTarget.summary}</p>
+              <SubmissionResources submission={reviewTarget} />
             </div>
 
             <div>

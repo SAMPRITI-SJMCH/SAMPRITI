@@ -1,3 +1,5 @@
+import { SubmissionDraftControls } from '@/components/tasks/SubmissionDraftControls';
+import { SubmissionResources } from '@/components/tasks/SubmissionResources';
 import React, { useEffect, useMemo, useState } from 'react';
 import { Link, useSearchParams } from 'react-router-dom';
 import {
@@ -8,7 +10,6 @@ import {
   ClipboardCheck,
   Clock,
   Columns3,
-  ExternalLink,
   FileUp,
   FolderKanban,
   Info,
@@ -1644,21 +1645,7 @@ export const MyWorkPage: React.FC = () => {
                         </span>
                       </div>
                       <p className="text-slate-700">{sub.summary}</p>
-                      {sub.externalLinks && sub.externalLinks.length > 0 && (
-                        <div className="flex flex-wrap gap-2">
-                          {sub.externalLinks.map((lnk, i) => (
-                            <a
-                              key={i}
-                              href={lnk}
-                              target="_blank"
-                              rel="noreferrer"
-                              className="inline-flex items-center gap-1 rounded bg-white px-2 py-1 text-[11px] font-semibold text-navy-800 underline"
-                            >
-                              <ExternalLink className="h-3 w-3" /> Link {i + 1}
-                            </a>
-                          ))}
-                        </div>
-                      )}
+                      <SubmissionResources submission={sub} />
                       {sub.reviewNotes && (
                         <div className="rounded-lg border border-beige-300 bg-white p-2.5">
                           <p className="font-semibold text-navy-900">
@@ -1836,6 +1823,18 @@ export const MyWorkPage: React.FC = () => {
               )}
             </div>
 
+            <SubmissionDraftControls
+              key={`${uid}:${submitTaskTarget.id}`}
+              uid={uid}
+              taskId={submitTaskTarget.id}
+              value={{ summary: submissionSummary, links: submissionLinks, checklistAcknowledged: checklistAcknowledged }}
+              onRestore={(draft) => {
+                setSubmissionSummary(draft.summary);
+                setSubmissionLinks(draft.links);
+                setChecklistAcknowledged(draft.checklistAcknowledged);
+              }}
+              disabled={submitting}
+            />
             <div className="flex justify-end gap-2 pt-2">
               <button
                 type="button"

@@ -145,6 +145,37 @@ beforeEach(async () => {
   });
 });
 
+describe('Private submission drafts', () => {
+  it('allows an assigned active member to save, restore and discard a draft', async () => {
+    const db = testEnv.authenticatedContext('mem1').firestore();
+    const ref = doc(db, 'members', 'mem1', 'submission_drafts', 'task1');
+    const draft = { summary: 'Draft notes', links: '', checklistAcknowledged: false };
+    await assertSucceeds(setDoc(ref, draft));
+    expect((await assertSucceeds(getDoc(ref))).data()).toEqual(draft);
+    await assertFails(setDoc(ref, { ...draft, bytes: 'binary data' }));
+    await assertFails(setDoc(doc(db, 'members', 'mem1', 'submission_drafts', 'missing'), draft));
+    await assertSucceeds(deleteDoc(ref));
+  });
+
+  it('denies cross-account and suspended access, including stale elevated claims', async () => {
+    const owner = testEnv.authenticatedContext('mem1').firestore();
+    const draft = { summary: 'Private notes', links: '', checklistAcknowledged: false };
+    await assertSucceeds(setDoc(doc(owner, 'members', 'mem1', 'submission_drafts', 'task1'), draft));
+    for (const uid of ['mem2', 'admin1', 'susp1']) {
+      const db = testEnv.authenticatedContext(uid, { role: 'super_admin' }).firestore();
+      const ref = doc(db, 'members', 'mem1', 'submission_drafts', 'task1');
+      await assertFails(getDoc(ref));
+      await assertFails(deleteDoc(ref));
+    }
+    await testEnv.withSecurityRulesDisabled(async (ctx) => {
+      await updateDoc(doc(ctx.firestore(), 'members', 'mem1'), { status: 'suspended' });
+    });
+    const revoked = doc(owner, 'members', 'mem1', 'submission_drafts', 'task1');
+    await assertFails(getDoc(revoked));
+    await assertFails(setDoc(revoked, draft));
+  });
+});
+
 describe('1. Stale Claims Rejection, Unauthorized Access & Enrollment', () => {
   it('denies privileged and member access when an active members/{uid} doc is absent even with super_admin custom claims', async () => {
     const stalePhantomAdmin = testEnv
