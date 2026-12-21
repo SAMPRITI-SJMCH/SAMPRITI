@@ -56,7 +56,12 @@ function mapProjectDoc(id: string, data: Record<string, unknown>): SocietyProjec
     startDate: toIsoString(data.startDate),
     deadline: toIsoString(data.deadline),
     coordinatorUids: Array.isArray(data.coordinatorUids) ? (data.coordinatorUids as string[]) : [],
-    teams: Array.isArray(data.teams) ? (data.teams as SocietyProject['teams']) : [],
+    teams: Array.isArray(data.teams)
+      ? (data.teams as SocietyProject['teams']).map((team) => ({
+          ...team,
+          memberUids: Array.isArray(team.memberUids) ? team.memberUids : [],
+        }))
+      : [],
     leaderUids: Array.isArray(data.leaderUids) ? (data.leaderUids as string[]) : [],
     participantMemberUids: Array.isArray(data.participantMemberUids)
       ? (data.participantMemberUids as string[])
@@ -607,7 +612,7 @@ export async function syncProjectProgressSummaryTransactional(params: {
       if (latestData.status === 'archived') return 'archived';
       const rawLatestSummary = latestData.progressSummary as { revision?: number } | undefined;
       const latestRevision = Number(rawLatestSummary?.revision || 0);
-      if (latestRevision !== expectedRevision) {
+      if (latestRevision !== expectedRevision || toIsoString(latestData.updatedAt) !== projData.updatedAt) {
         return 'retry';
       }
       tx.update(projRef, {

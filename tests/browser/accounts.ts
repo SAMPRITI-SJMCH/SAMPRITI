@@ -2,9 +2,14 @@ import { test as base, expect, type Page } from '@playwright/test';
 
 export const accounts = ['superadmin','secretary','coordinator','member','scoped_reviewer','reviewer','ordinary','suspended','applicant'] as const;
 export type Account = typeof accounts[number];
-export const test = base.extend<{ guard: void }>({
-  guard: [async ({ context, page }, use) => {
+const commitUrl = 'http://127.0.0.1:8080/v1/projects/demo-sampriti-local-test/databases/(default)/documents:commit';
+export const test = base.extend<{ guard: void; expectedFirestoreCommitDenials: string[] }>({
+  expectedFirestoreCommitDenials: async ({}, use) => {
+    await use([]);
+  },
+  guard: [async ({ context, page, expectedFirestoreCommitDenials }, use) => {
     const errors: string[] = [];
+    const deniedCollections: string[] = [];
     await context.routeWebSocket('**/*', socket => {
       if (new URL(socket.url()).origin === 'ws://127.0.0.1:5198') socket.connectToServer();
       else { errors.push('External socket blocked'); socket.close(); }
@@ -20,7 +25,21 @@ export const test = base.extend<{ guard: void }>({
     });
     page.on('pageerror', e => errors.push(e.message));
     page.on('console', m => { if (m.type() === 'error') errors.push(m.text() + ' ' + m.location().url.split('?')[0]); });
+    page.on('response', response => {
+      if (response.status() !== 403 || response.url().split('?')[0] !== commitUrl) return;
+      const body = response.request().postDataJSON() as { writes?: Array<{ update?: { name: string } }> };
+      const documentName = body?.writes?.[0]?.update?.name;
+      const collection = documentName?.split('/documents/')[1]?.split('/')[0];
+      if (collection && body.writes?.length === 1) deniedCollections.push(collection);
+    });
     await use();
+    expect(deniedCollections.sort()).toEqual(expectedFirestoreCommitDenials.sort());
+    // Chromium emits a console error for each expected HTTP denial. Application
+    // errors and any extra transport denials must still fail the test.
+    for (let i = 0; i < deniedCollections.length; i++) {
+      const index = errors.indexOf(`Failed to load resource: the server responded with a status of 403 (Forbidden) ${commitUrl}`);
+      if (index >= 0) errors.splice(index, 1);
+    }
     expect(errors).toEqual([]);
   }, { auto: true }],
 });

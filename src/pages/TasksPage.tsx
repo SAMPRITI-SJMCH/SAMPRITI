@@ -1,4 +1,4 @@
-import React, { useMemo, useState } from 'react';
+import React, { useMemo, useRef, useState } from 'react';
 import {
   CheckCircle2,
   ClipboardCheck,
@@ -23,6 +23,7 @@ import {
   uploadTaskSubmissionAttachment,
 } from '@/services/storage/storage.service';
 import { MemberAvatar, PriorityBadge, TaskStatusBadge } from '@/components/ui/Badges';
+import { SaveFeedback, type SaveFeedbackMessage } from '@/components/ui/SaveFeedback';
 import type {
   AttachmentRef,
   SocietyTask,
@@ -111,6 +112,8 @@ export const TasksPage: React.FC = () => {
 
   const [busy, setBusy] = useState(false);
   const [error, setError] = useState<string | null>(null);
+  const [saveFeedback, setSaveFeedback] = useState<SaveFeedbackMessage | null>(null);
+  const savingTask = useRef(false);
 
   const pendingSubmissions = useMemo(
     () => submissions.filter((s) => s.status === 'submitted' || s.status === 'under_review'),
@@ -193,6 +196,8 @@ export const TasksPage: React.FC = () => {
   };
 
   const openCreateTaskModal = (presetTeam?: SocietyTeam) => {
+    if (busy) return;
+    savingTask.current = false;
     setError(null);
     setEditingTaskId(undefined);
     setTitle('');
@@ -220,6 +225,8 @@ export const TasksPage: React.FC = () => {
   };
 
   const openEditTaskModal = (task: SocietyTask) => {
+    if (busy) return;
+    savingTask.current = false;
     setError(null);
     setEditingTaskId(task.id);
     setTitle(task.title);
@@ -260,9 +267,10 @@ export const TasksPage: React.FC = () => {
   const handleSaveTeam = async (e: React.FormEvent) => {
     e.preventDefault();
     setError(null);
+    setSaveFeedback(null);
     setBusy(true);
     try {
-      await backendApi.createOrUpdateTeam({
+      const result = await backendApi.createOrUpdateTeam({
         teamId: editingTeamId,
         name: teamFormName,
         description: teamFormDesc,
@@ -270,6 +278,7 @@ export const TasksPage: React.FC = () => {
         memberUids: teamFormMembers,
       });
       setShowTeamModal(false);
+      setSaveFeedback({ message: 'Team saved successfully.', warnings: result.warnings });
     } catch (err) {
       setError(err instanceof Error ? err.message : 'Unable to save team.');
     } finally {
@@ -278,6 +287,7 @@ export const TasksPage: React.FC = () => {
   };
 
   const handleQuickRemoveTeamMember = async (team: SocietyTeam, removeUid: string) => {
+    setSaveFeedback(null);
     const remaining = team.memberUids.filter((id) => id !== removeUid);
     if (remaining.length === 0) {
       setError('A team must have at least one member. Delete the team instead if no longer needed.');
@@ -286,13 +296,14 @@ export const TasksPage: React.FC = () => {
     setError(null);
     try {
       const nextLeader = team.leaderUid === removeUid ? remaining[0] : team.leaderUid;
-      await backendApi.createOrUpdateTeam({
+      const result = await backendApi.createOrUpdateTeam({
         teamId: team.id,
         name: team.name,
         description: team.description,
         leaderUid: nextLeader,
         memberUids: remaining,
       });
+      setSaveFeedback({ message: 'Team roster updated successfully.', warnings: result.warnings });
     } catch (err) {
       setError(err instanceof Error ? err.message : 'Unable to remove member from team.');
     }
@@ -314,7 +325,10 @@ export const TasksPage: React.FC = () => {
 
   const handleCreateOrUpdateTask = async (e: React.FormEvent) => {
     e.preventDefault();
+    if (savingTask.current) return;
+    savingTask.current = true;
     setError(null);
+    setSaveFeedback(null);
     setBusy(true);
     try {
       const result = await backendApi.createOrUpdateTask({
@@ -336,10 +350,9 @@ export const TasksPage: React.FC = () => {
       });
       setShowCreateModal(false);
       setEditingTaskId(undefined);
-      if (result.notificationWarning) {
-        setError('Task saved, but some assignment notifications could not be sent. Please notify the team directly.');
-      }
+      setSaveFeedback({ message: 'Task saved successfully.', warnings: result.warnings });
     } catch (err) {
+      savingTask.current = false;
       setError(err instanceof Error ? err.message : 'Unable to save task.');
     } finally {
       setBusy(false);
@@ -548,6 +561,7 @@ export const TasksPage: React.FC = () => {
           {error}
         </div>
       )}
+      {saveFeedback && <SaveFeedback {...saveFeedback} />}
 
       {/* Teams Management View (Staff & Team Leaders) */}
       {viewMode === 'teams' && canAccessTeamsTab && (
@@ -1108,6 +1122,7 @@ export const TasksPage: React.FC = () => {
               </h2>
               <button
                 type="button"
+                disabled={busy}
                 onClick={() => setShowCreateModal(false)}
                 className="rounded-lg p-1.5 text-slate-500 hover:bg-beige-100"
               >
@@ -1374,6 +1389,7 @@ export const TasksPage: React.FC = () => {
               <div className="flex gap-2">
                 <button
                   type="button"
+                  disabled={busy}
                   onClick={() => setShowCreateModal(false)}
                   className="btn-ghost"
                 >

@@ -8,6 +8,7 @@ import { stage26Api } from '@/services/functions/stage26Api';
 import { stage5cProjectsApi } from '@/services/functions/stage5cProjectsApi';
 import { stage5d2bCalendarApi } from '@/services/functions/stage5d2bCalendarApi';
 import * as stage5d2cMeetingApi from '@/services/functions/stage5d2cMeetingApi';
+import type { SaveFollowUp } from '@/services/functions/saveFollowUps';
 import type {
   AttachmentRef,
   CreditPolicySettings,
@@ -140,7 +141,7 @@ const cloudFunctionsApi = {
     description?: string;
     leaderUid: string;
     memberUids: string[];
-  }) => callBackend<typeof payload, { teamId: string }>('createOrUpdateTeam', payload),
+  }) => callBackend<typeof payload, { teamId: string; warnings?: SaveFollowUp[] }>('createOrUpdateTeam', payload),
 
   deleteTeam: (payload: { teamId: string }) =>
     callBackend<typeof payload, { success: boolean }>('deleteTeam', payload),
@@ -173,7 +174,11 @@ const cloudFunctionsApi = {
     creditValue: number;
     workflowVersionId?: string;
     attachments?: AttachmentRef[];
-  }) => callBackend<typeof payload, { taskId: string; notificationWarning?: boolean }>('createOrUpdateTask', payload),
+  }) => callBackend<typeof payload, {
+    taskId: string;
+    notificationWarning?: boolean;
+    warnings?: SaveFollowUp[];
+  }>('createOrUpdateTask', payload),
 
   deleteTask: (payload: { taskId: string }) =>
     callBackend<typeof payload, { success: boolean }>('deleteTask', payload),

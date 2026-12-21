@@ -4,6 +4,7 @@ import {
   deleteDoc,
   doc,
   getDoc,
+  getDocFromServer,
   getDocs,
   query,
   runTransaction,
@@ -15,7 +16,6 @@ import {
 } from 'firebase/firestore';
 import { getFirebaseClient } from '@/services/firebase/client';
 import { COLLECTIONS } from '@/services/db/collections';
-import { DEFAULT_CREDIT_POLICY } from '@/services/db/admin.repo';
 import {
   SAMPRITI_SOCIETY_ID,
   createInitialDraftFromPublished,
@@ -55,6 +55,7 @@ import {
   sanitizeInternalRoute,
 } from '@/utils/notificationEngine';
 import { assertRoleStatusChangeAllowed } from '@/services/functions/governanceGuards';
+import { collectSaveWarnings } from '@/services/functions/saveFollowUps';
 import type {
   AcademicSession,
   AcademicSessionRolloverState,
@@ -243,9 +244,10 @@ export async function writeAudit(params: {
   | 'project';
   targetId: string;
   details: Record<string, unknown>;
-}) {
+}, options?: { throwOnFailure: boolean }) {
   const { db } = getFirebaseClient();
-  await addDoc(collection(db, COLLECTIONS.AUDIT_LOGS), {
+  const logs = collection(db, COLLECTIONS.AUDIT_LOGS);
+  const entry = {
     actorUid: params.actorUid,
     actorEmail: params.actorEmail || '',
     actorRole: params.actorRole,
@@ -254,9 +256,27 @@ export async function writeAudit(params: {
     targetId: params.targetId,
     details: params.details,
     createdAt: new Date().toISOString(),
-  }).catch(() => {
-    // Non-fatal if audit log write is restricted
-  });
+  };
+  if (!options?.throwOnFailure) {
+    await addDoc(logs, entry).catch(() => {});
+    return;
+  }
+
+  const ref = doc(logs);
+  try {
+    await runTransaction(db, async (tx) => {
+      tx.set(ref, entry);
+    });
+  } catch (error) {
+    // The audit rule rejects overwrites. Confirm a previously committed
+    // record when a repeated commit reports an error after the first commit.
+    if (params.actorRole === 'super_admin') {
+      const saved = (await getDocFromServer(ref).catch(() => null))?.data();
+      if (saved?.actorUid === entry.actorUid && saved.action === entry.action &&
+          saved.targetId === entry.targetId && saved.createdAt === entry.createdAt) return;
+    }
+    throw error;
+  }
 }
 
 export async function dispatchInAppNotifications(params: {
@@ -290,8 +310,9 @@ export async function dispatchInAppNotifications(params: {
   });
   const safeRoute = sanitizeInternalRoute(params.actionRoute, '/');
 
-  for (let i = 0; i < unique.length; i += 400) {
-    const chunk = unique.slice(i, i + 400);
+  // Rules read the active membership of the sender and each recipient.
+  for (let i = 0; i < unique.length; i += 10) {
+    const chunk = unique.slice(i, i + 10);
     const batch = writeBatch(db);
     for (const uid of chunk) {
       const ref = params.dedupeKey
@@ -327,66 +348,27 @@ async function recalculateMemberStatsSpark(uid: string, actorRole: UserRole): Pr
 
   const { db } = getFirebaseClient();
   const memberRef = doc(db, COLLECTIONS.MEMBERS, uid);
-  const [memberSnap, tasksSnap, eventsSnap, policySnap] = await Promise.all([
-    getDoc(memberRef),
-    getDocs(query(collection(db, COLLECTIONS.TASKS), where('assignedTo', 'array-contains', uid))),
-    getDocs(query(collection(db, COLLECTIONS.EVENTS), where('organizerUids', 'array-contains', uid))),
-    getDoc(doc(db, COLLECTIONS.SYSTEM_SETTINGS, 'credit_policy')),
-  ]);
-
-  if (!memberSnap.exists()) return;
-  const currentStats = (memberSnap.data().stats || {}) as Record<string, unknown>;
-  const existingTotalCredits = Math.max(0, Number(currentStats.totalCredits || 0));
-  const existingLastCreditTxId = currentStats.lastCreditTxId
-    ? String(currentStats.lastCreditTxId)
-    : undefined;
-
-  const nowMs = Date.now();
-  const taskMetrics = computeMemberTaskMetrics(
-    tasksSnap.docs.map((d) => d.data() as Pick<SocietyTask, 'assignedTo' | 'assigneeStates' | 'deadline'>),
-    uid,
-    nowMs,
-  );
-  const { completedTasks, pendingTasks, overdueTasks, completionRate } = taskMetrics;
-
-  const policy = policySnap.exists()
-    ? { ...DEFAULT_CREDIT_POLICY, ...(policySnap.data() as Partial<CreditPolicySettings>) }
-    : DEFAULT_CREDIT_POLICY;
-
-  const existingAchievements = Array.isArray(memberSnap.data().achievements)
-    ? [...memberSnap.data().achievements]
-    : [];
-  const existingCodes = new Set(existingAchievements.map((a) => String(a.badgeCode)));
-  const nowIso = new Date().toISOString();
-
-  for (const milestone of policy.achievementMilestones || []) {
-    if (existingCodes.has(milestone.badgeCode)) continue;
-    const meetsCredits = milestone.minCredits !== undefined && existingTotalCredits >= milestone.minCredits;
-    const meetsTasks =
-      milestone.minCompletedTasks !== undefined && completedTasks >= milestone.minCompletedTasks;
-    if (meetsCredits || meetsTasks) {
-      existingAchievements.push({
-        id: `${milestone.badgeCode}_${Date.now()}`,
-        badgeCode: milestone.badgeCode,
-        title: milestone.title,
-        description: milestone.description,
-        earnedAt: nowIso,
-      });
-    }
-  }
-
-  await updateDoc(memberRef, {
-    stats: {
-      totalCredits: existingTotalCredits,
-      completedTasks,
-      pendingTasks,
-      overdueTasks,
-      completionRate,
-      eventsParticipated: eventsSnap.size,
-      ...(existingLastCreditTxId ? { lastCreditTxId: existingLastCreditTxId } : {}),
-    },
-    achievements: existingAchievements,
-    updatedAt: nowIso,
+  await runTransaction(db, async (tx) => {
+    const memberSnap = await tx.get(memberRef);
+    if (!memberSnap.exists()) throw new Error('Assigned member record is missing.');
+    // Read the inputs again after a transaction retry so competing saves cannot
+    // overwrite newer metrics with a snapshot taken before the retry.
+    const [tasksSnap, eventsSnap] = await Promise.all([
+      getDocs(query(collection(db, COLLECTIONS.TASKS), where('assignedTo', 'array-contains', uid))),
+      getDocs(query(collection(db, COLLECTIONS.EVENTS), where('organizerUids', 'array-contains', uid))),
+    ]);
+    const metrics = computeMemberTaskMetrics(
+      tasksSnap.docs.map((task) => task.data() as Pick<SocietyTask, 'assignedTo' | 'assigneeStates' | 'deadline'>),
+      uid,
+    );
+    tx.update(memberRef, {
+      'stats.completedTasks': metrics.completedTasks,
+      'stats.pendingTasks': metrics.pendingTasks,
+      'stats.overdueTasks': metrics.overdueTasks,
+      'stats.completionRate': metrics.completionRate,
+      'stats.eventsParticipated': eventsSnap.size,
+      updatedAt: new Date().toISOString(),
+    });
   });
 }
 
@@ -394,6 +376,7 @@ async function syncProjectAggregateSpark(
   projectId: string,
   callerUid: string,
   hasGlobalProjectTaskAccess: boolean,
+  reportFailure = false,
 ): Promise<void> {
   try {
     const outcome = await syncProjectProgressSummaryTransactional({
@@ -403,12 +386,15 @@ async function syncProjectAggregateSpark(
     });
     if (
       !outcome.synced &&
-      outcome.reason !== 'insufficient_project_wide_task_visibility' &&
-      outcome.reason !== 'project_archived'
+      (reportFailure || (
+        outcome.reason !== 'insufficient_project_wide_task_visibility' &&
+        outcome.reason !== 'project_archived'
+      ))
     ) {
-      console.error('[SAMPRITI Project Aggregate Sync]', projectId, outcome.reason);
+      throw new Error(`Project progress could not be refreshed: ${outcome.reason}.`);
     }
   } catch (err) {
+    if (reportFailure) throw err;
     console.error('[SAMPRITI Project Aggregate Sync]', projectId, err);
   }
 }
@@ -1353,13 +1339,14 @@ export const sparkBackendApi = {
           leaderUid: effectiveLeader,
           memberUids,
           updatedAt: now,
-          createdByUid: existing?.exists() ? existing.data().createdByUid : user.uid,
-          createdAt: existing?.exists() ? existing.data().createdAt : now,
+          createdByUid: existing?.data()?.createdByUid || user.uid,
+          createdAt: existing?.data()?.createdAt || now,
         },
       );
     }
 
-    await writeAudit({
+    const followUps = collectSaveWarnings(ref.id);
+    await followUps.run('audit', () => writeAudit({
       actorUid: user.uid,
       actorEmail: user.email,
       actorRole: callerRole,
@@ -1367,9 +1354,9 @@ export const sparkBackendApi = {
       targetType: 'task',
       targetId: ref.id,
       details: { name: payload.name, leaderUid: effectiveLeader, memberCount: memberUids.length },
-    });
+    }, { throwOnFailure: true }));
 
-    return { teamId: ref.id };
+    return { teamId: ref.id, warnings: followUps.warnings };
   },
 
   async deleteTeam(payload: { teamId: string }) {
@@ -1431,25 +1418,31 @@ export const sparkBackendApi = {
     const existing = payload.taskId ? await getDoc(ref) : null;
     const existingData = existing?.data();
     const effectiveProjectId = payload.projectId?.trim() || String(existingData?.projectId || '');
-    let projectCoordinatorUids: string[] = [];
+    let projectData: Record<string, unknown> | undefined;
+    let projectCoordinatorUids: string[] | undefined;
     if (effectiveProjectId) {
       const pSnap = await getDoc(doc(db, COLLECTIONS.PROJECTS, effectiveProjectId));
       if (!pSnap.exists()) {
         throw new Error('Selected parent project does not exist.');
       }
-      const pData = pSnap.data();
-      if (pData.status === 'archived') {
+      projectData = pSnap.data();
+      if (projectData.status === 'archived') {
         throw new Error('Tasks cannot be added or modified in an archived project.');
       }
-      projectCoordinatorUids = Array.isArray(pData.coordinatorUids)
-        ? (pData.coordinatorUids as string[])
-        : [];
+      if (Array.isArray(projectData.coordinatorUids)) {
+        projectCoordinatorUids = projectData.coordinatorUids as string[];
+      }
     }
-    const isScopedCoordinator = projectCoordinatorUids.includes(user.uid);
+    const isScopedCoordinator = projectCoordinatorUids?.includes(user.uid);
     if (!callerCtx.permissions['tasks.manage'] && !isScopedCoordinator) {
       throw new Error('Task management permission or assigned Project Coordinator authority is required.');
     }
     const callerRole = callerCtx.role;
+    const hasGlobalProjectTaskAccess = Boolean(
+      callerCtx.permissions['projects.manage'] ||
+      callerCtx.permissions['tasks.manage'] ||
+      callerCtx.permissions['tasks.view_all'],
+    );
     if (!Number.isFinite(payload.creditValue) || payload.creditValue < 0 || payload.creditValue > 1000) {
       throw new Error('Credit value must be between 0 and 1000.');
     }
@@ -1498,7 +1491,7 @@ export const sparkBackendApi = {
       ),
     );
     if (dependsOnTaskIds.length > 0 && effectiveProjectId) {
-      const siblingTasksQuery = isScopedCoordinator
+      const siblingTasksQuery = !hasGlobalProjectTaskAccess
         ? query(
             collection(db, COLLECTIONS.TASKS),
             where('projectId', '==', effectiveProjectId),
@@ -1538,15 +1531,19 @@ export const sparkBackendApi = {
     let initialStage: { id?: string; label?: string } = {};
 
     if (existingData?.workflowVersionId) {
+      const {
+        workflowTemplateId, workflowTemplateName, workflowVersionId,
+        workflowVersionNumber, workflowSnapshot,
+      } = existingData;
       workflowBinding = {
-        workflowTemplateId: String(existingData.workflowTemplateId || ''),
-        workflowTemplateName: String(existingData.workflowTemplateName || ''),
-        workflowVersionId: String(existingData.workflowVersionId),
-        workflowVersionNumber: Number(existingData.workflowVersionNumber || 1),
-        workflowSnapshot: existingData.workflowSnapshot as WorkflowTemplateDefinition,
+        workflowVersionId,
+        ...(workflowTemplateId !== undefined ? { workflowTemplateId } : {}),
+        ...(workflowTemplateName !== undefined ? { workflowTemplateName } : {}),
+        ...(workflowVersionNumber !== undefined ? { workflowVersionNumber } : {}),
+        ...(workflowSnapshot !== undefined ? { workflowSnapshot } : {}),
       };
-      if (workflowBinding.workflowSnapshot) {
-        const st = getInitialStage(workflowBinding.workflowSnapshot);
+      if (workflowSnapshot) {
+        const st = getInitialStage(workflowSnapshot);
         initialStage = { id: st.id, label: st.label };
       }
     } else if (!existingData && payload.workflowVersionId) {
@@ -1571,13 +1568,10 @@ export const sparkBackendApi = {
       : [];
     const existingStates = (existingData?.assigneeStates || {}) as Record<string, unknown>;
     const assigneeStates: Record<string, unknown> = { ...existingStates };
-    const newlyAssigned: string[] = [];
+    const newlyAssigned = assignedTo.filter((uid) => !previousAssigned.includes(uid));
 
     for (const uid of assignedTo) {
-      if (existingStates[uid]) {
-        assigneeStates[uid] = existingStates[uid];
-      } else {
-        newlyAssigned.push(uid);
+      if (!existingStates[uid]) {
         assigneeStates[uid] = {
           uid,
           status: 'assigned',
@@ -1598,12 +1592,17 @@ export const sparkBackendApi = {
 
     const removedUids = previousAssigned.filter((u) => !assignedTo.includes(u));
 
+    const sessionId = existingData ? existingData.sessionId
+      : projectData ? projectData.sessionId : activeContext.sessionId;
+    const sessionLabel = existingData ? existingData.sessionLabel
+      : projectData ? projectData.sessionLabel : activeContext.sessionLabel;
     await setDoc(ref, {
       title: payload.title.trim(),
       description: payload.description.trim(),
       instructions: payload.instructions?.trim() || '',
       eventId: payload.eventId || '',
-      ...(effectiveProjectId ? { projectId: effectiveProjectId, projectCoordinatorUids } : {}),
+      ...(effectiveProjectId ? { projectId: effectiveProjectId } : {}),
+      ...(projectCoordinatorUids ? { projectCoordinatorUids } : {}),
       ...(payload.milestoneId !== undefined
         ? { milestoneId: payload.milestoneId || '' }
         : existingData?.milestoneId
@@ -1628,12 +1627,8 @@ export const sparkBackendApi = {
       attachments: payload.attachments || [],
       assigneeStates,
       ...(workflowBinding.workflowVersionId ? workflowBinding : {}),
-      ...(existingData?.sessionId || activeContext.sessionId
-        ? { sessionId: String(existingData?.sessionId || activeContext.sessionId) }
-        : {}),
-      ...(existingData?.sessionLabel || activeContext.sessionLabel
-        ? { sessionLabel: String(existingData?.sessionLabel || activeContext.sessionLabel) }
-        : {}),
+      ...(sessionId ? { sessionId } : {}),
+      ...(sessionLabel ? { sessionLabel } : {}),
       ...(existingData?.carriedFromSessionId ? { carriedFromSessionId: existingData.carriedFromSessionId } : {}),
       ...(existingData?.configVersionId || activeContext.configVersionId
         ? { configVersionId: String(existingData?.configVersionId || activeContext.configVersionId) }
@@ -1648,9 +1643,11 @@ export const sparkBackendApi = {
       createdAt: existingData?.createdAt || now,
     });
 
+    const followUps = collectSaveWarnings(ref.id);
     const impactedUids = Array.from(new Set([...assignedTo, ...removedUids]));
-    await Promise.all(impactedUids.map((u) => recalculateMemberStatsSpark(u, callerRole)));
-    let notificationWarning = false;
+    await Promise.all(impactedUids.map((uid) => followUps.run(
+      'memberStats', () => recalculateMemberStatsSpark(uid, callerRole), uid,
+    )));
     const notificationPermissions = [
       'tasks.manage',
       'submissions.review',
@@ -1673,16 +1670,12 @@ export const sparkBackendApi = {
       notification: Parameters<typeof dispatchInAppNotifications>[0],
     ) => {
       if (notification.recipientUids.every((uid) => !uid || uid === notification.excludeUid)) return;
-      if (!canDispatchNotifications) {
-        notificationWarning = true;
-        return;
-      }
-      try {
+      await followUps.run('notifications', async () => {
+        if (!canDispatchNotifications) {
+          throw new Error('Assignment notification dispatch requires staff or an eligible role.');
+        }
         await dispatchInAppNotifications(notification);
-      } catch (err) {
-        notificationWarning = true;
-        console.warn('[SAMPRITI Task Notification]', ref.id, err);
-      }
+      });
     };
     if (newlyAssigned.length > 0) {
       const nonLeaders = newlyAssigned.filter((u) => u !== leaderUid);
@@ -1735,7 +1728,7 @@ export const sparkBackendApi = {
         actionRoute: effectiveProjectId ? `/projects/${effectiveProjectId}` : '/my-work',
       });
     }
-    await writeAudit({
+    await followUps.run('audit', () => writeAudit({
       actorUid: user.uid,
       actorEmail: user.email,
       actorRole: callerRole,
@@ -1743,19 +1736,20 @@ export const sparkBackendApi = {
       targetType: 'task',
       targetId: ref.id,
       details: { title: payload.title, assignedTo, removedUids, teamName, leaderUid },
-    });
-    const hasGlobalProjAccess = Boolean(
-      callerCtx.permissions['projects.manage'] ||
-      callerCtx.permissions['tasks.manage'] ||
-      callerCtx.permissions['tasks.view_all'],
-    );
+    }, { throwOnFailure: true }));
     const projectIdsToSync = Array.from(
       new Set([effectiveProjectId, String(existingData?.projectId || '')].filter(Boolean)),
     );
     await Promise.all(
-      projectIdsToSync.map((pid) => syncProjectAggregateSpark(pid, user.uid, hasGlobalProjAccess)),
+      projectIdsToSync.map((pid) => followUps.run(
+        'projectProgress', () => syncProjectAggregateSpark(pid, user.uid, hasGlobalProjectTaskAccess, true), pid,
+      )),
     );
-    return { taskId: ref.id, notificationWarning };
+    return {
+      taskId: ref.id,
+      notificationWarning: followUps.warnings.includes('notifications'),
+      warnings: followUps.warnings,
+    };
   },
 
   async deleteTask(payload: { taskId: string }) {

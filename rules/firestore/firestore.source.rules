@@ -1238,6 +1238,22 @@ service cloud.firestore {
 
     // Members directory documents & private subcollections
     match /members/{uid} {
+      function validMemberMetricsRefresh(before, after) {
+        let stats = after.get('stats', {});
+        return after.diff(before).affectedKeys().hasOnly(['stats', 'updatedAt'])
+          && isSuperAdmin()
+          && after.updatedAt is string
+          && stats is map
+          && stats.diff(before.get('stats', {})).affectedKeys().hasOnly([
+            'completedTasks', 'pendingTasks', 'overdueTasks', 'completionRate', 'eventsParticipated'
+          ])
+          && stats.completedTasks is int && stats.completedTasks >= 0
+          && stats.pendingTasks is int && stats.pendingTasks >= 0
+          && stats.overdueTasks is int && stats.overdueTasks >= 0 && stats.overdueTasks <= stats.pendingTasks
+          && stats.completionRate is int && stats.completionRate >= 0 && stats.completionRate <= 100
+          && stats.eventsParticipated is int && stats.eventsParticipated >= 0;
+      }
+
       allow read: if isActiveMember() || (isSignedIn() && request.auth.uid == uid);
 
       allow create: if validNewMember(request.resource.data, uid) && ((
@@ -1267,100 +1283,104 @@ service cloud.firestore {
         )
       ));
 
-      allow update: if (
-        // Super Admin updates (checked first), with rule-enforced custody protection on bootstrap custodian
-        isSuperAdmin() && adminMemberEdit(resource.data, request.resource.data)
-        && !(
-          resource.data.role == 'super_admin'
-          && isCustodianUid(uid)
-          && (request.resource.data.role != 'super_admin' || request.resource.data.status != 'active')
-        )
-      ) || (
-        // Self editable profile fields (cannot touch role, customRole, status, stats, or write PII phone to public doc)
-        isSignedIn()
-        && request.auth.uid == uid
-        && isActiveMember()
-        && request.resource.data.diff(resource.data).affectedKeys().hasOnly([
-          'name','preferredName','designation','batchOrDepartment','bio','avatarUrl',
-          'avatarStoragePath','notificationPrefs','workspacePrefs','updatedAt','phone'
-        ])
-        && validProfile(request.resource.data)
-        && (!request.resource.data.diff(resource.data).affectedKeys().hasAny(['workspacePrefs'])
-          || (request.resource.data.workspacePrefs is map &&
-            request.resource.data.workspacePrefs.keys().hasOnly(['preferredMyWorkLayout','preferredDashboardTab',
-              'preferredCalendarView','preferredCalendarScope','preferredCalendarFirstDay','updatedAt'])))
-        && (
-          !request.resource.data.diff(resource.data).affectedKeys().hasAny(['phone'])
-          || !('phone' in request.resource.data)
-        )
-        && (
-          !request.resource.data.diff(resource.data).affectedKeys().hasAny(['notificationPrefs'])
-          || (
-            request.resource.data.notificationPrefs is map
-            && request.resource.data.notificationPrefs.keys().hasOnly([
-              'taskUpdates',
-              'projectDiscussions',
-              'mentions',
-              'eventUpdates',
-              'creditUpdates',
-              'generalAnnouncements',
-              'updatedAt'
-            ])
+      // Profile and custody edits never alter stats. Keep stats-only writes on
+      // their own authorization path so denials stay within the expression budget.
+      allow update: if request.resource.data.diff(resource.data).affectedKeys().hasAny(['stats'])
+        ? (validMemberMetricsRefresh(resource.data, request.resource.data) || (
+          isActiveMember()
+          && request.resource.data.stats.totalCredits != resource.data.stats.totalCredits
+          && validMemberStatsUpdate(resource.data, request.resource.data, uid)
+          && request.resource.data.stats.diff(resource.data.stats).affectedKeys().hasOnly([
+            'totalCredits','completedTasks','pendingTasks','overdueTasks','completionRate','eventsParticipated','lastCreditTxId'])
+          && (
+            hasAnyPerm2('submissions.review', 'credits.award')
+            || (
+              ('lastCreditTxId' in request.resource.data.stats)
+              && request.resource.data.stats.lastCreditTxId is string
+              && existsAfter(/databases/$(database)/documents/credit_transactions/$(request.resource.data.stats.lastCreditTxId))
+              && getAfter(/databases/$(database)/documents/credit_transactions/$(request.resource.data.stats.lastCreditTxId)).data.type == 'task_reward'
+              && ('taskId' in getAfter(/databases/$(database)/documents/credit_transactions/$(request.resource.data.stats.lastCreditTxId)).data)
+              && exists(/databases/$(database)/documents/tasks/$(getAfter(/databases/$(database)/documents/credit_transactions/$(request.resource.data.stats.lastCreditTxId)).data.taskId))
+              && isTaskAssignedReviewer(get(/databases/$(database)/documents/tasks/$(getAfter(/databases/$(database)/documents/credit_transactions/$(request.resource.data.stats.lastCreditTxId)).data.taskId)).data)
+            )
           )
-        )
-      ) || (
-        // One-time claim of pre-approved invite or unlocked bootstrap Super Admin after email verification.
-        // Blocked for previously demoted/stepped-down staff (roleRevokedAt set) and never grants super_admin via invite.
-        isSignedIn()
-        && request.auth.uid == uid
-        && isActiveMember()
-        && isEmailVerified()
-        && resource.data.role == 'member'
-        && !('roleRevokedAt' in resource.data && resource.data.roleRevokedAt != null)
-        && request.resource.data.diff(resource.data).affectedKeys().hasOnly(['role', 'designation', 'updatedAt'])
-        && (
-          (request.resource.data.role == 'super_admin' && atomicBootstrap())
-          || validUnclaimedInviteForSelf(request.resource.data.role)
-        )
-      ) || (
-        // Atomic verified succession acceptance (for incoming nominee OR outgoing admin step-down)
-        hasValidPendingSuccessionForCaller()
-        && getAfter(/databases/$(database)/documents/system_settings/succession).data.status == 'completed'
-        && getAfter(/databases/$(database)/documents/system_settings/bootstrap).data.claimedByUid == request.auth.uid
-        && getAfter(/databases/$(database)/documents/system_settings/bootstrap).data.bootstrapLocked == true
-        && (
-          (
-            request.auth.uid == uid
-            && request.resource.data.diff(resource.data).affectedKeys().hasOnly(['role', 'status', 'updatedAt'])
-            && request.resource.data.role == 'super_admin'
-            && request.resource.data.status == 'active'
-          ) || (
-            successionData().outgoingUid == uid
-            && successionData().demoteOutgoingTo in ['secretary', 'member']
-            && request.resource.data.diff(resource.data).affectedKeys().hasOnly(['role', 'roleRevokedAt', 'updatedAt'])
-            && request.resource.data.role == successionData().demoteOutgoingTo
-            && getAfter(/databases/$(database)/documents/members/$(request.auth.uid)).data.role == 'super_admin'
+        ))
+        : ((
+          // Super Admin updates (checked first), with rule-enforced custody protection on bootstrap custodian
+          isSuperAdmin() && adminMemberEdit(resource.data, request.resource.data)
+          && !(
+            resource.data.role == 'super_admin'
+            && isCustodianUid(uid)
+            && (request.resource.data.role != 'super_admin' || request.resource.data.status != 'active')
           )
-        )
-      ) || (
-        isActiveMember()
-        && validMemberStatsUpdate(resource.data, request.resource.data, uid)
-        && request.resource.data.stats.diff(resource.data.stats).affectedKeys().hasOnly([
-          'totalCredits','completedTasks','pendingTasks','overdueTasks','completionRate','eventsParticipated','lastCreditTxId'])
-        && request.resource.data.stats.totalCredits != resource.data.stats.totalCredits
-        && (
-          hasAnyPerm2('submissions.review', 'credits.award')
-          || (
-            ('lastCreditTxId' in request.resource.data.stats)
-            && request.resource.data.stats.lastCreditTxId is string
-            && existsAfter(/databases/$(database)/documents/credit_transactions/$(request.resource.data.stats.lastCreditTxId))
-            && getAfter(/databases/$(database)/documents/credit_transactions/$(request.resource.data.stats.lastCreditTxId)).data.type == 'task_reward'
-            && ('taskId' in getAfter(/databases/$(database)/documents/credit_transactions/$(request.resource.data.stats.lastCreditTxId)).data)
-            && exists(/databases/$(database)/documents/tasks/$(getAfter(/databases/$(database)/documents/credit_transactions/$(request.resource.data.stats.lastCreditTxId)).data.taskId))
-            && isTaskAssignedReviewer(get(/databases/$(database)/documents/tasks/$(getAfter(/databases/$(database)/documents/credit_transactions/$(request.resource.data.stats.lastCreditTxId)).data.taskId)).data)
+        ) || (
+          // Self editable profile fields (cannot touch role, customRole, status, stats, or write PII phone to public doc)
+          isSignedIn()
+          && request.auth.uid == uid
+          && isActiveMember()
+          && request.resource.data.diff(resource.data).affectedKeys().hasOnly([
+            'name','preferredName','designation','batchOrDepartment','bio','avatarUrl',
+            'avatarStoragePath','notificationPrefs','workspacePrefs','updatedAt','phone'
+          ])
+          && validProfile(request.resource.data)
+          && (!request.resource.data.diff(resource.data).affectedKeys().hasAny(['workspacePrefs'])
+            || (request.resource.data.workspacePrefs is map &&
+              request.resource.data.workspacePrefs.keys().hasOnly(['preferredMyWorkLayout','preferredDashboardTab',
+                'preferredCalendarView','preferredCalendarScope','preferredCalendarFirstDay','updatedAt'])))
+          && (
+            !request.resource.data.diff(resource.data).affectedKeys().hasAny(['phone'])
+            || !('phone' in request.resource.data)
           )
-        )
-      );
+          && (
+            !request.resource.data.diff(resource.data).affectedKeys().hasAny(['notificationPrefs'])
+            || (
+              request.resource.data.notificationPrefs is map
+              && request.resource.data.notificationPrefs.keys().hasOnly([
+                'taskUpdates',
+                'projectDiscussions',
+                'mentions',
+                'eventUpdates',
+                'creditUpdates',
+                'generalAnnouncements',
+                'updatedAt'
+              ])
+            )
+          )
+        ) || (
+          // One-time claim of pre-approved invite or unlocked bootstrap Super Admin after email verification.
+          // Blocked for previously demoted/stepped-down staff (roleRevokedAt set) and never grants super_admin via invite.
+          isSignedIn()
+          && request.auth.uid == uid
+          && isActiveMember()
+          && isEmailVerified()
+          && resource.data.role == 'member'
+          && !('roleRevokedAt' in resource.data && resource.data.roleRevokedAt != null)
+          && request.resource.data.diff(resource.data).affectedKeys().hasOnly(['role', 'designation', 'updatedAt'])
+          && (
+            (request.resource.data.role == 'super_admin' && atomicBootstrap())
+            || validUnclaimedInviteForSelf(request.resource.data.role)
+          )
+        ) || (
+          // Atomic verified succession acceptance (for incoming nominee OR outgoing admin step-down)
+          hasValidPendingSuccessionForCaller()
+          && getAfter(/databases/$(database)/documents/system_settings/succession).data.status == 'completed'
+          && getAfter(/databases/$(database)/documents/system_settings/bootstrap).data.claimedByUid == request.auth.uid
+          && getAfter(/databases/$(database)/documents/system_settings/bootstrap).data.bootstrapLocked == true
+          && (
+            (
+              request.auth.uid == uid
+              && request.resource.data.diff(resource.data).affectedKeys().hasOnly(['role', 'status', 'updatedAt'])
+              && request.resource.data.role == 'super_admin'
+              && request.resource.data.status == 'active'
+            ) || (
+              successionData().outgoingUid == uid
+              && successionData().demoteOutgoingTo in ['secretary', 'member']
+              && request.resource.data.diff(resource.data).affectedKeys().hasOnly(['role', 'roleRevokedAt', 'updatedAt'])
+              && request.resource.data.role == successionData().demoteOutgoingTo
+              && getAfter(/databases/$(database)/documents/members/$(request.auth.uid)).data.role == 'super_admin'
+            )
+          )
+        ));
 
       allow delete: if false;
 

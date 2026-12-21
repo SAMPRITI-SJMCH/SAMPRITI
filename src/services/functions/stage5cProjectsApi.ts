@@ -32,6 +32,7 @@ import {
   sparkBackendApi,
   writeAudit,
 } from '@/services/functions/sparkFallback';
+import { collectSaveWarnings } from '@/services/functions/saveFollowUps';
 import { diffNewMentionUids } from '@/utils/notificationEngine';
 import type {
   ProjectLifecycleStatus,
@@ -60,7 +61,7 @@ function deriveProjectParticipantLists(
     new Set([
       ...coordinatorUids.filter(Boolean),
       ...leaderUids,
-      ...teams.flatMap((t) => t.memberUids.filter(Boolean)),
+      ...teams.flatMap((t) => (t.memberUids || []).filter(Boolean)),
     ]),
   );
   return { leaderUids, participantMemberUids };
@@ -98,7 +99,7 @@ function projectTeamRosterSignature(teams: ProjectTeamAllocation[]): string {
       .map((team) => ({
         teamId: team.teamId,
         leaderUid: team.leaderUid,
-        memberUids: [...team.memberUids].sort(),
+        memberUids: [...(team.memberUids || [])].sort(),
       }))
       .sort((a, b) => a.teamId.localeCompare(b.teamId)),
   );
@@ -401,7 +402,7 @@ export const stage5cProjectsApi = {
       ? Array.from(new Set((payload.coordinatorUids || [user.uid]).filter(Boolean)))
       : (existingData!.coordinatorUids as string[]);
     const cleanTeams: ProjectTeamAllocation[] = (payload.teams || []).map((t) => {
-      const leaderUid = t.leaderUid?.trim() || t.memberUids[0] || user.uid;
+      const leaderUid = t.leaderUid?.trim() || t.memberUids?.[0] || user.uid;
       return {
         teamId: t.teamId || `pteam_${Math.random().toString(36).slice(2, 8)}`,
         teamName: t.teamName.trim(),
@@ -650,12 +651,13 @@ export const stage5cProjectsApi = {
           ),
         });
       });
-      await syncProjectProgressSummary(ref.id).catch((err) => {
-        console.error('[SAMPRITI Project Aggregate Sync]', ref.id, err);
-      });
     }
 
-    await writeAudit({
+    const followUps = collectSaveWarnings(ref.id);
+    if (existingData) {
+      await followUps.run('projectProgress', () => syncProjectProgressSummary(ref.id));
+    }
+    await followUps.run('audit', () => writeAudit({
       actorUid: user.uid,
       actorEmail: user.email,
       actorRole: callerCtx.role,
@@ -667,16 +669,21 @@ export const stage5cProjectsApi = {
       targetType: 'project',
       targetId: ref.id,
       details: { title: payload.title, status: payload.status, teamCount: cleanTeams.length },
-    });
+    }, { throwOnFailure: true }));
     const prevStatus = existingData ? String(existingData.status || '') : '';
     const prevParticipants = new Set<string>(
       Array.isArray(existingData?.participantMemberUids)
         ? (existingData!.participantMemberUids as string[])
-        : [],
+        : existingData
+          ? deriveProjectParticipantLists(
+              Array.isArray(existingData.coordinatorUids) ? existingData.coordinatorUids : [],
+              Array.isArray(existingData.teams) ? existingData.teams : [],
+            ).participantMemberUids
+          : [],
     );
     const newlyJoined = participantMemberUids.filter((u) => !prevParticipants.has(u));
     if (newlyJoined.length > 0 && hasGlobalManage) {
-      await dispatchInAppNotifications({
+      await followUps.run('notifications', () => dispatchInAppNotifications({
         recipientUids: newlyJoined,
         type: 'project_team_assigned',
         category: 'projects',
@@ -689,10 +696,10 @@ export const stage5cProjectsApi = {
         title: !existingData ? `Added to Project: ${payload.title}` : `Assigned to Project Team: ${payload.title}`,
         body: `You are now listed in "${payload.title}" (${cleanTeams.length} team(s)).`,
         actionRoute: `/projects/${ref.id}`,
-      }).catch(() => {});
+      }));
     }
     if (existingData && prevStatus !== payload.status && hasGlobalManage) {
-      await dispatchInAppNotifications({
+      await followUps.run('notifications', () => dispatchInAppNotifications({
         recipientUids: participantMemberUids,
         type: 'project_status_changed',
         category: 'projects',
@@ -705,9 +712,9 @@ export const stage5cProjectsApi = {
         title: `Project Status Updated: ${payload.title}`,
         body: `Lifecycle moved from ${prevStatus.replace(/_/g, ' ')} to ${payload.status.replace(/_/g, ' ')}.`,
         actionRoute: `/projects/${ref.id}`,
-      }).catch(() => {});
+      }));
     }
-    return { projectId: ref.id };
+    return { projectId: ref.id, warnings: followUps.warnings };
   },
 
   async launchProjectFromTemplate(payload: {
@@ -892,7 +899,8 @@ export const stage5cProjectsApi = {
     });
 
     await batch.commit();
-    await writeAudit({
+    const followUps = collectSaveWarnings(projectRef.id);
+    await followUps.run('audit', () => writeAudit({
       actorUid: user.uid,
       actorEmail: user.email,
       actorRole: callerCtx.role,
@@ -900,8 +908,8 @@ export const stage5cProjectsApi = {
       targetType: 'project',
       targetId: projectRef.id,
       details: { title: payload.title, templateId: tpl.id, taskCount: tpl.taskBlueprints.length },
-    });
-    return { projectId: projectRef.id };
+    }, { throwOnFailure: true }));
+    return { projectId: projectRef.id, warnings: followUps.warnings };
   },
 
   async saveProjectMilestone(payload: {

@@ -1,4 +1,4 @@
-import { expect, type Page } from '@playwright/test';
+import { expect, type APIRequestContext, type Page } from '@playwright/test';
 import { login, signIn, test, type Account } from './accounts';
 
 async function switchAccount(page: Page, account: Account, path: string) {
@@ -119,8 +119,11 @@ test('a task-wide reviewer retains participant-scoped projects and milestones', 
   }
 });
 
-test('a scoped Coordinator can add dependent tasks and sync complete project progress', async ({ page }) => {
+test('a scoped Coordinator can add dependent tasks and sync complete project progress', { tag: '@save-regression' }, async ({
+  page, expectedFirestoreCommitDenials,
+}) => {
   test.setTimeout(120000);
+  expectedFirestoreCommitDenials.push('audit_logs', 'audit_logs');
   await login(page, 'secretary', '/projects');
   await expect(page.getByRole('heading', { name: 'Projects & Editions' })).toBeVisible();
   const title = `Scoped Newsletter Progress (${Date.now()})`;
@@ -158,6 +161,7 @@ test('a scoped Coordinator can add dependent tasks and sync complete project pro
     });
   }, projectId);
   expect(firstTask.notificationWarning).toBe(true);
+  expect(firstTask.warnings).toEqual(['notifications', 'audit']);
 
   const dependentTask = await page.evaluate(async ({ project, prerequisite }) => {
     const { backendApi } = await import('/src/services/functions/backendApi.ts');
@@ -658,4 +662,169 @@ test('Winter Newsletter progresses from assignment to independent review and rea
     await backendApi.archiveProject({ projectId: id });
   }, projectId);
   await expect(page.getByRole('button', { name: 'Save Project Settings' })).toHaveCount(0);
+});
+
+const demoDocuments = 'http://127.0.0.1:8080/v1/projects/demo-sampriti-local-test/databases/(default)/documents';
+const emulatorOwner = { Authorization: 'Bearer owner' };
+
+async function queryDemoDocuments(request: APIRequestContext, collectionId: string, fieldPath: string, value: string) {
+  const response = await request.post(`${demoDocuments}:runQuery`, {
+    headers: emulatorOwner,
+    data: { structuredQuery: {
+      from: [{ collectionId }],
+      where: { fieldFilter: { field: { fieldPath }, op: 'EQUAL', value: { stringValue: value } } },
+    } },
+  });
+  expect(response.ok()).toBe(true);
+  return (await response.json()).flatMap((row: { document?: unknown }) => row.document ? [row.document] : []);
+}
+
+async function readDemoDocument(request: APIRequestContext, path: string) {
+  const response = await request.get(`${demoDocuments}/${path}`, { headers: emulatorOwner });
+  expect(response.ok()).toBe(true);
+  return (await response.json()).fields;
+}
+
+async function submitProjectTaskTwice(page: Page, title: string) {
+  await page.getByRole('button', { name: 'Add Project Task' }).click();
+  const form = page.locator('form').filter({
+    has: page.getByRole('heading', { name: 'Add Project Task & Subtasks' }),
+  });
+  await form.locator('input[required][type="datetime-local"]').fill('2030-06-01T12:00');
+  await form.locator('input[required]:not([type])').fill(title);
+  await form.locator('textarea[required]').fill('Verify task creation and post-save effects.');
+  await form.evaluate((element: HTMLFormElement) => {
+    element.requestSubmit();
+    element.requestSubmit();
+  });
+  return form;
+}
+
+test('Super Admin task creation completes once and survives a full reload', { tag: '@save-regression' }, async ({ page, request }, info) => {
+  const projectId = 'proj_winter_newsletter_2026';
+  await login(page, 'superadmin', `/projects/${projectId}`);
+  const title = `Save regression: archive editorial proofs (${info.project.name})`;
+  const form = await submitProjectTaskTwice(page, title);
+  await expect(page.getByText('Task linked to project successfully.')).toBeVisible();
+  await expect(page.getByText(/could not be/)).toHaveCount(0);
+  await expect(form).toHaveCount(0);
+  await page.reload();
+  await expect(page.getByRole('heading', { name: 'Winter Edition Newsletter 2026' })).toBeVisible();
+  await openSection(page, 'tasks', /Tasks/);
+  await expect(page.getByText(title, { exact: true })).toHaveCount(1);
+  const createdTasks = await queryDemoDocuments(request, 'tasks', 'title', title);
+  expect(createdTasks).toHaveLength(1);
+  const [created] = createdTasks;
+  const taskId = created.name.split('/').pop();
+  const recipients = created.fields.assignedTo.arrayValue.values.map((entry: { stringValue: string }) => entry.stringValue);
+  const projectTasks = await queryDemoDocuments(request, 'tasks', 'projectId', projectId);
+  const project = await readDemoDocument(request, `projects/${projectId}`);
+  expect(Number(project.progressSummary.mapValue.fields.totalTasks.integerValue)).toBe(projectTasks.length);
+  expect(created.fields.sessionId?.stringValue).toBe(project.sessionId?.stringValue);
+  const notices = await queryDemoDocuments(request, 'notifications', 'sourceId', taskId);
+  expect(notices.map((notice: typeof created) => notice.fields.recipientUid.stringValue).sort())
+    .toEqual(recipients.filter((uid: string) => uid !== 'demo_super_admin_1').sort());
+  const audit = await queryDemoDocuments(request, 'audit_logs', 'targetId', taskId);
+  expect(audit.map((entry: typeof created) => entry.fields.action.stringValue)).toEqual(['task.created']);
+
+  const memberBefore = await readDemoDocument(request, `members/${recipients[0]}`);
+  const edited = await page.evaluate(async ({ taskId, title, projectId, uid }) => {
+    const { backendApi } = await import('/src/services/functions/backendApi.ts');
+    return backendApi.createOrUpdateTask({
+      taskId, projectId, title: `${title} (revised)`,
+      description: 'Verify reassignment and deadline updates.',
+      teamId: 'pteam_sub_collection', teamName: 'Submission Collection',
+      leaderUid: uid, assignedTo: [uid], priority: 'medium', creditValue: 2,
+      deadline: '2030-06-03T12:00:00.000Z',
+    });
+  }, { taskId, title, projectId, uid: 'demo_coordinator_1' });
+  expect(edited).toMatchObject({ taskId, warnings: [] });
+  const memberAfter = await readDemoDocument(request, `members/${recipients[0]}`);
+  expect(Number(memberAfter.stats.mapValue.fields.pendingTasks.integerValue))
+    .toBe(Number(memberBefore.stats.mapValue.fields.pendingTasks.integerValue) - 1);
+  expect(memberAfter.stats.mapValue.fields.totalCredits).toEqual(memberBefore.stats.mapValue.fields.totalCredits);
+  expect(memberAfter.achievements).toEqual(memberBefore.achievements);
+  const editNotices = await queryDemoDocuments(request, 'notifications', 'sourceId', taskId);
+  expect(editNotices.filter((notice: typeof created) => notice.fields.recipientUid.stringValue === 'demo_coordinator_1')
+    .map((notice: typeof created) => notice.fields.type.stringValue).sort())
+    .toEqual(['deadline_changed', 'task_reassigned']);
+  const editedAudit = await queryDemoDocuments(request, 'audit_logs', 'targetId', taskId);
+  expect(editedAudit.map((entry: typeof created) => entry.fields.action.stringValue).sort())
+    .toEqual(['task.created', 'task.updated']);
+  await page.reload();
+  await expect(page.getByRole('heading', { name: 'Winter Edition Newsletter 2026' })).toBeVisible();
+  await openSection(page, 'tasks', /Tasks/);
+  await expect(page.getByText(`${title} (revised)`, { exact: true })).toHaveCount(1);
+});
+
+test('a legacy project task stays saved when follow-ups fail', { tag: '@save-regression' }, async ({
+  page, request, expectedFirestoreCommitDenials,
+}, info) => {
+  expectedFirestoreCommitDenials.push('projects');
+  await login(page, 'superadmin', '/projects');
+  await page.getByRole('button', { name: 'New Blank Project' }).click();
+  const projectTitle = `Legacy Society Archive (${info.project.name})`;
+  const wizard = page.locator('form').filter({ has: page.getByRole('heading', { name: 'Create Blank Project' }) });
+  await wizard.getByPlaceholder('e.g., Winter Edition Newsletter 2026').fill(projectTitle);
+  await wizard.locator('textarea[required]').fill('Synthetic record for legacy project saves.');
+  await wizard.getByPlaceholder('Team name').fill('Archive');
+  await wizard.getByRole('combobox').selectOption('demo_member_1');
+  await wizard.getByRole('button', { name: 'Create Project' }).click();
+  await expect(page.getByText('Project created successfully.')).toBeVisible();
+  const projectId = new URL(page.url()).pathname.split('/').pop()!;
+  const assigned = await queryDemoDocuments(request, 'notifications', 'sourceId', projectId);
+  expect(assigned.map((entry: typeof assigned[number]) => entry.fields.recipientUid.stringValue))
+    .toEqual(['demo_member_1']);
+
+  const projectUrl = `${demoDocuments}/projects/${projectId}`;
+  const originalProject = await readDemoDocument(request, `projects/${projectId}`);
+  const orphanedUid = { stringValue: 'deleted-legacy-member' };
+  originalProject.teams.arrayValue.values[0].mapValue.fields.memberUids.arrayValue.values.push(orphanedUid);
+  originalProject.participantMemberUids.arrayValue.values.push(orphanedUid);
+  const legacyProject = await request.patch(projectUrl, {
+    headers: emulatorOwner,
+    params: new URLSearchParams(['progressSummary', 'leaderUids', 'sessionId', 'sessionLabel', 'teams', 'participantMemberUids']
+      .map((field) => ['updateMask.fieldPaths', field])),
+    data: { fields: { teams: originalProject.teams, participantMemberUids: originalProject.participantMemberUids } },
+  });
+  expect(legacyProject.ok()).toBe(true);
+  await page.reload();
+  const title = `Save regression: do not repeat partial save (${info.project.name})`;
+  const form = await submitProjectTaskTwice(page, title);
+  await expect(page.getByText('Task linked to project successfully.')).toBeVisible();
+  await expect(page.getByText('Some member statistics could not be updated.')).toBeVisible();
+  await expect(page.getByText('Project progress could not be refreshed.')).toBeVisible();
+  await expect(page.getByText('Some notifications could not be sent.')).toBeVisible();
+  await expect(page.getByText(/You do not have permission for this specific item/)).toHaveCount(0);
+  await expect(form).toHaveCount(0);
+  await page.reload();
+  await expect(page.getByRole('heading', { name: projectTitle })).toBeVisible();
+  await openSection(page, 'tasks', /Tasks/);
+  await expect(page.getByText(title, { exact: true })).toHaveCount(1);
+  const saved = await queryDemoDocuments(request, 'tasks', 'title', title);
+  expect(saved).toHaveLength(1);
+  expect(saved[0].fields.sessionId).toBeUndefined();
+  const taskId = saved[0].name.split('/').pop();
+  const audit = await queryDemoDocuments(request, 'audit_logs', 'targetId', taskId);
+  expect(audit.map((entry: typeof saved[number]) => entry.fields.action.stringValue)).toEqual(['task.created']);
+  const sent = await queryDemoDocuments(request, 'notifications', 'sourceId', taskId);
+  expect(sent.map((entry: typeof saved[number]) => entry.fields.recipientUid.stringValue)).toEqual(['demo_member_1']);
+
+  await page.getByRole('button', { name: 'Edit Project' }).click();
+  const addedMember = await readDemoDocument(request, 'members/demo_coordinator_1');
+  await page.getByTestId('project-team-editor-pteam_1')
+    .getByRole('checkbox', { name: addedMember.name.stringValue, exact: true }).check();
+  await page.getByRole('button', { name: 'Save Project Settings' }).click();
+  await expect(page.getByText('Project details & lifecycle status updated.')).toBeVisible();
+  await page.reload();
+  const repaired = await readDemoDocument(request, `projects/${projectId}`);
+  expect(Number(repaired.progressSummary.mapValue.fields.totalTasks.integerValue)).toBe(1);
+  expect(repaired.sessionId).toBeUndefined();
+  expect(repaired.participantMemberUids.arrayValue.values).toContainEqual({ stringValue: 'demo_coordinator_1' });
+  const rosterNotifications = await queryDemoDocuments(request, 'notifications', 'sourceId', projectId);
+  expect(rosterNotifications.map((entry: typeof rosterNotifications[number]) => entry.fields.recipientUid.stringValue).sort())
+    .toEqual(['demo_coordinator_1', 'demo_member_1']);
+  const projectAudit = await queryDemoDocuments(request, 'audit_logs', 'targetId', projectId);
+  expect(projectAudit.map((entry: typeof repaired) => entry.fields.action.stringValue).sort())
+    .toEqual(['project.created', 'project.updated']);
 });

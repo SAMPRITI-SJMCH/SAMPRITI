@@ -3070,6 +3070,48 @@ describe('16. Phase 5B Governance Correction — Designation-Agnostic Super Admi
   });
 });
 
+describe('Member metrics after a task save', () => {
+  const metrics = {
+    'stats.completedTasks': 1,
+    'stats.pendingTasks': 2,
+    'stats.overdueTasks': 1,
+    'stats.completionRate': 33,
+    'stats.eventsParticipated': 2,
+    updatedAt: '2026-12-21T09:00:00.000Z',
+  };
+
+  it('refreshes only derived counters for active Super Admins and preserves ledger data', async () => {
+    await testEnv.withSecurityRulesDisabled(async (ctx) => {
+      await updateDoc(doc(ctx.firestore(), 'members', 'mem1'), {
+        'stats.totalCredits': 7,
+        'stats.lastCreditTxId': 'existing-credit',
+        achievements: [{ badgeCode: 'existing-badge' }],
+      });
+      await updateDoc(doc(ctx.firestore(), 'members', 'mem2'), { stats: {} });
+    });
+    const admin = testEnv.authenticatedContext('admin1', { email_verified: true }).firestore();
+    const member = doc(admin, 'members', 'mem1');
+    await assertSucceeds(updateDoc(member, metrics));
+    await assertSucceeds(updateDoc(doc(admin, 'members', 'mem2'), metrics));
+    expect((await getDoc(member)).data()).toMatchObject({
+      stats: { totalCredits: 7, lastCreditTxId: 'existing-credit', pendingTasks: 2, completionRate: 33 },
+      achievements: [{ badgeCode: 'existing-badge' }],
+    });
+    await assertFails(updateDoc(member, { ...metrics, 'stats.totalCredits': 9 }));
+    await assertFails(updateDoc(member, { ...metrics, 'stats.lastCreditTxId': 'forged-credit' }));
+    await assertFails(updateDoc(member, { ...metrics, achievements: [{ badgeCode: 'forged-badge' }] }));
+    await assertFails(updateDoc(member, { ...metrics, phone: 'private-data' }));
+    await assertFails(updateDoc(member, { ...metrics, 'stats.overdueTasks': 3 }));
+  });
+
+  it('rejects metrics writes with demoted, missing, or suspended membership', async () => {
+    for (const uid of ['sec1', 'mem1', 'missing-admin', 'susp1']) {
+      const db = testEnv.authenticatedContext(uid, { role: 'super_admin', email_verified: true }).firestore();
+      await assertFails(updateDoc(doc(db, 'members', 'mem2'), metrics));
+    }
+  });
+});
+
 describe('17. Phase 5C Multi-Team Projects, Scoped Coordinators, Dependencies, Visibility & Archival', () => {
   it('enforces scoped project coordinator access, update visibility, shallow prerequisite dependency lock, duplicate credit guard, and project archive lock', async () => {
     const admin1Db = testEnv

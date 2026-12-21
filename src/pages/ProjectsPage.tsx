@@ -15,6 +15,7 @@ import { usePortalData } from '@/contexts/PortalDataContext';
 import { BUILTIN_PROJECT_TEMPLATES } from '@/config/defaultProjectTemplates';
 import { computeProjectProgress } from '@/services/db/projects.repo';
 import { backendApi } from '@/services/functions/backendApi';
+import type { SaveFeedbackMessage } from '@/components/ui/SaveFeedback';
 import { ProjectStatusBadge } from '@/components/projects/ProjectWorkspaceTabs';
 import { formatDisplayDate } from '@/utils/dateFormat';
 import { formatFriendlyError, type FormattedErrorDetail } from '@/utils/errorMessages';
@@ -123,9 +124,9 @@ export const ProjectsPage: React.FC = () => {
     setError(null);
     setBusy(true);
     try {
-      let projectId = '';
+      let result: Awaited<ReturnType<typeof backendApi.createOrUpdateProject>>;
       if (createMode === 'template' && selectedTemplate) {
-        const res = await backendApi.launchProjectFromTemplate({
+        result = await backendApi.launchProjectFromTemplate({
           templateId: selectedTemplate.id,
           title,
           description,
@@ -142,9 +143,8 @@ export const ProjectsPage: React.FC = () => {
             };
           }),
         });
-        projectId = res.projectId;
       } else {
-        const res = await backendApi.createOrUpdateProject({
+        result = await backendApi.createOrUpdateProject({
           title,
           description,
           objectives: objectivesText.split('\n').map((s) => s.trim()).filter(Boolean),
@@ -155,10 +155,13 @@ export const ProjectsPage: React.FC = () => {
           coordinatorUids,
           teams: blankTeams,
         });
-        projectId = res.projectId;
       }
       setShowCreateModal(false);
-      navigate(`/projects/${projectId}`);
+      const projectSaveFeedback: SaveFeedbackMessage = {
+        message: 'Project created successfully.',
+        warnings: result.warnings,
+      };
+      navigate(`/projects/${result.projectId}`, { state: { projectSaveFeedback } });
     } catch (err) {
       setError(formatFriendlyError(err, 'Unable to create project.', 'ProjectsPage'));
     } finally {

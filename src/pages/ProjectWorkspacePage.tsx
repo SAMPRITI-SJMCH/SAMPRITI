@@ -1,5 +1,5 @@
-import React, { useEffect, useMemo, useState } from 'react';
-import { Link, useNavigate, useParams } from 'react-router-dom';
+import React, { useEffect, useMemo, useRef, useState } from 'react';
+import { Link, useLocation, useNavigate, useParams } from 'react-router-dom';
 import {
   Archive,
   ArrowLeft,
@@ -35,6 +35,7 @@ import {
 } from '@/components/projects/ProjectWorkspaceTabs';
 import { PriorityBadge, TaskStatusBadge } from '@/components/ui/Badges';
 import { ConfirmActionModal } from '@/components/admin/ConfirmActionModal';
+import { SaveFeedback, type SaveFeedbackMessage } from '@/components/ui/SaveFeedback';
 import { formatDisplayDateTime } from '@/utils/dateFormat';
 import { formatFriendlyError, type FormattedErrorDetail } from '@/utils/errorMessages';
 import type {
@@ -62,6 +63,7 @@ type WorkspaceTab =
 export const ProjectWorkspacePage: React.FC = () => {
   const { projectId = '' } = useParams<{ projectId: string }>();
   const navigate = useNavigate();
+  const { pathname, state } = useLocation();
   const { effectiveRole, identity } = useAuth();
   const {
     projects,
@@ -164,7 +166,9 @@ export const ProjectWorkspacePage: React.FC = () => {
 
   const [busy, setBusy] = useState(false);
   const [error, setError] = useState<FormattedErrorDetail | null>(null);
-  const [notice, setNotice] = useState<string | null>(null);
+  const [saveFeedback, setSaveFeedback] = useState<SaveFeedbackMessage | null>(null);
+  const setNotice = (message: string | null) => setSaveFeedback(message ? { message } : null);
+  const savingTask = useRef(false);
   const [projectionReview, setProjectionReview] = useState<{
     projectTitle: string;
     coordinatorUids: string[];
@@ -178,7 +182,14 @@ export const ProjectWorkspacePage: React.FC = () => {
 
   useEffect(() => {
     window.scrollTo({ top: 0, behavior: 'auto' });
+    setSaveFeedback(null);
   }, [projectId]);
+
+  useEffect(() => {
+    if (!state?.projectSaveFeedback) return;
+    setSaveFeedback(state.projectSaveFeedback);
+    navigate(pathname, { replace: true });
+  }, [navigate, pathname, state]);
 
   useEffect(() => {
     if (!projectId) return;
@@ -267,6 +278,8 @@ export const ProjectWorkspacePage: React.FC = () => {
   ];
 
   const openAddTask = () => {
+    if (busy) return;
+    savingTask.current = false;
     setError(null);
     setTaskTitle('');
     setTaskDesc('');
@@ -285,8 +298,11 @@ export const ProjectWorkspacePage: React.FC = () => {
 
   const handleAddTask = async (e: React.FormEvent) => {
     e.preventDefault();
+    if (savingTask.current) return;
+    savingTask.current = true;
     setBusy(true);
     setError(null);
+    setSaveFeedback(null);
     try {
       const team = project.teams.find((t) => t.teamId === taskTeamId);
       const subtasks = taskSubtasksText
@@ -315,10 +331,9 @@ export const ProjectWorkspacePage: React.FC = () => {
         workflowVersionId: taskWorkflowVerId || undefined,
       });
       setShowAddTaskModal(false);
-      setNotice(result.notificationWarning
-        ? 'Task linked to project. Some assignment notifications could not be sent; please notify the team directly.'
-        : 'Task linked to project successfully.');
+      setSaveFeedback({ message: 'Task linked to project successfully.', warnings: result.warnings });
     } catch (err) {
+      savingTask.current = false;
       setError(formatFriendlyError(err, 'Unable to create project task.', 'ProjectWorkspace.addTask'));
     } finally {
       setBusy(false);
@@ -435,11 +450,7 @@ export const ProjectWorkspacePage: React.FC = () => {
         </div>
       )}
 
-      {notice && (
-        <div className="rounded-xl border border-emerald-200 bg-emerald-50 p-3 text-xs text-emerald-900">
-          {notice}
-        </div>
-      )}
+      {saveFeedback && <SaveFeedback {...saveFeedback} />}
       {error && (
         <div className="rounded-xl border border-rose-200 bg-rose-50 p-3.5 text-xs text-rose-900 flex flex-wrap items-start justify-between gap-3">
           <div className="space-y-1 min-w-0">
@@ -862,8 +873,9 @@ export const ProjectWorkspacePage: React.FC = () => {
               e.preventDefault();
               setBusy(true);
               setError(null);
+              setSaveFeedback(null);
               try {
-                await backendApi.createOrUpdateProject({
+                const result = await backendApi.createOrUpdateProject({
                   projectId: project.id,
                   title: settingsTitle,
                   description: settingsDesc,
@@ -875,7 +887,7 @@ export const ProjectWorkspacePage: React.FC = () => {
                   coordinatorUids: settingsCoordinatorUids,
                   teams: settingsTeams,
                 });
-                setNotice('Project details & lifecycle status updated.');
+                setSaveFeedback({ message: 'Project details & lifecycle status updated.', warnings: result.warnings });
               } catch (err) {
                 setError(formatFriendlyError(err, 'Unable to save project settings.', 'ProjectWorkspace.settings'));
               } finally {
@@ -1347,7 +1359,7 @@ export const ProjectWorkspacePage: React.FC = () => {
           >
             <div className="flex items-center justify-between">
               <h2 className="font-serif text-xl font-bold text-navy-900">Add Project Task &amp; Subtasks</h2>
-              <button type="button" onClick={() => setShowAddTaskModal(false)} className="p-1 text-slate-500">
+              <button type="button" disabled={busy} onClick={() => setShowAddTaskModal(false)} className="p-1 text-slate-500">
                 <X className="h-5 w-5" />
               </button>
             </div>
@@ -1452,7 +1464,7 @@ export const ProjectWorkspacePage: React.FC = () => {
               Required for project completion progress %
             </label>
             <div className="flex justify-end gap-2">
-              <button type="button" onClick={() => setShowAddTaskModal(false)} className="btn-ghost text-xs">Cancel</button>
+              <button type="button" disabled={busy} onClick={() => setShowAddTaskModal(false)} className="btn-ghost text-xs">Cancel</button>
               <button type="submit" disabled={busy} className="btn-primary text-xs">{busy ? 'Saving...' : 'Create Task'}</button>
             </div>
           </form>
