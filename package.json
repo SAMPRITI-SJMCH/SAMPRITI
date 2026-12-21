@@ -9,7 +9,7 @@
     "build": "tsc -b && vite build",
     "build:release": "tsc -b && vite build --mode release",
     "preview": "vite preview",
-    "typecheck": "tsc --noEmit",
+    "typecheck": "tsc --noEmit && tsc -p submission-storage/tsconfig.json",
     "functions:build": "npm --prefix functions run build",
     "test": "vitest run",
     "test:unit": "vitest run tests/unit",
