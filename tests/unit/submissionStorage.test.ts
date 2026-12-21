@@ -104,6 +104,7 @@ describe('Firebase storage access with mocked HTTP', () => {
       [`members/${uid}`]: { status: string('active') },
       'tasks/task': task,
       'projects/project': { status: string('active') },
+      'config_published/sampriti': {},
       'task_submissions/version': { taskId: string('task'), memberUid: string('member'), taskReviewerUids: members('former') },
       ...data,
     };
@@ -116,7 +117,7 @@ describe('Firebase storage access with mocked HTTP', () => {
       const key = url.split('/documents/')[1];
       return documents[key] ? Response.json({ fields: documents[key] }) : new Response(null, { status: 404 });
     });
-    return { service: new FirebaseSubmissionAccess('demo-storage', 'api-key', request), request };
+    return { service: new FirebaseSubmissionAccess('demo-storage', 'api-key', request, async () => ({ uid, authTime: 100 })), request };
   }
 
   it('requires Firebase authentication and current assignment for uploads', async () => {
@@ -130,6 +131,21 @@ describe('Firebase storage access with mocked HTTP', () => {
     await expect(access('member', {
       'projects/project': { status: string('archived') },
     }).service.authorizeUpload('Bearer demo-token', 'task')).rejects.toThrow('access');
+  });
+
+  it('allows a current global reviewer only when the task has no scoped reviewers', async () => {
+    const records = {
+      'members/global': { status: string('active'), customRoleId: string('global-reviewer') },
+      'role_definitions/global-reviewer': {
+        status: string('active'),
+        permissions: { mapValue: { fields: { 'submissions.review': { booleanValue: true } } } },
+      },
+    };
+    await expect(access('global', {
+      ...records, 'tasks/task': { ...task, reviewerUids: members() },
+    }).service.authorizeScopedDownload('Bearer demo-token', 'task', 'version')).resolves.toMatchObject({ uid: 'global' });
+    await expect(access('global', records).service.authorizeScopedDownload('Bearer demo-token', 'task', 'version'))
+      .rejects.toThrow('access');
   });
 
   it('checks current reviewer scope and rejects revoked membership', async () => {

@@ -887,7 +887,9 @@ service cloud.firestore {
             ? (mData.role == 'super_admin' || CL(tData))
             : BA(mData, 'submissions.review')
         )
-        && !P().hasAny(['taskLeaderUid', 'taskReviewerUids'])
+        && !P().hasAny([
+          'taskLeaderUid', 'taskReviewerUids', 'taskId', 'memberUid', 'attachments', 'submittedAt'
+        ])
         && AP() != H()
         && N() in ['submitted', 'under_review', 'revision_required']
         && K() in ['under_review', 'approved', 'revision_required', 'rejected']
@@ -2144,7 +2146,11 @@ service cloud.firestore {
         && K() == 'submitted'
         && DE() is string
         && exists(/databases/$(database)/documents/tasks/$(DE()))
-        && HZ(get(/databases/$(database)/documents/tasks/$(DE())).data);
+        && HZ(get(/databases/$(database)/documents/tasks/$(DE())).data)
+        && get(/databases/$(database)/documents/tasks/$(DE()))
+          .data.assigneeStates[H()].status in ['assigned', 'in_progress', 'revision_required']
+        && getAfter(/databases/$(database)/documents/tasks/$(DE()))
+          .data.assigneeStates[H()].latestSubmissionId == submissionId;
 
       allow update: if Q()
         && AK()

@@ -197,6 +197,7 @@ const cloudFunctionsApi = {
 
   submitTaskWork: (payload: {
     taskId: string;
+    storageSubmissionId?: string;
     summary: string;
     externalLinks?: string[];
     attachments: AttachmentRef[];

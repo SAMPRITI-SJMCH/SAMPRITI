@@ -1,3 +1,4 @@
+import { SubmissionResources } from '@/components/tasks/SubmissionResources';
 import React, { useEffect, useMemo, useState } from 'react';
 import { Link, useSearchParams } from 'react-router-dom';
 import {
@@ -5,7 +6,6 @@ import {
   CheckCircle2,
   ClipboardCheck,
   Clock,
-  ExternalLink,
   FolderKanban,
   Lock,
   MessageSquare,
@@ -721,36 +721,7 @@ export const ReviewInboxPage: React.FC = () => {
                   </div>
                 </div>
 
-                {/* External Links & Attachments */}
-                {((activeItem.sub.externalLinks && activeItem.sub.externalLinks.length > 0) ||
-                  (activeItem.sub.attachments && activeItem.sub.attachments.length > 0)) && (
-                  <div className="space-y-2 text-xs">
-                    <p className="font-bold uppercase tracking-wider text-navy-800">
-                      Attached References &amp; Deliverables
-                    </p>
-                    <div className="flex flex-wrap gap-2">
-                      {activeItem.sub.externalLinks?.map((lnk, idx) => (
-                        <a
-                          key={idx}
-                          href={lnk}
-                          target="_blank"
-                          rel="noreferrer"
-                          className="inline-flex items-center gap-1 rounded-lg border border-navy-200 bg-navy-50 px-2.5 py-1.5 font-semibold text-navy-900 hover:bg-navy-100"
-                        >
-                          <ExternalLink className="h-3.5 w-3.5" /> {lnk}
-                        </a>
-                      ))}
-                      {activeItem.sub.attachments?.map((att, idx) => (
-                        <span
-                          key={idx}
-                          className="inline-flex items-center gap-1 rounded-lg border border-beige-300 bg-beige-50 px-2.5 py-1.5 font-medium text-navy-900"
-                        >
-                          File: {att.name}
-                        </span>
-                      ))}
-                    </div>
-                  </div>
-                )}
+                <SubmissionResources submission={activeItem.sub} />
 
                 {/* Previous Revision History */}
                 {activeItem.pairHistory.length > 1 && (
@@ -769,6 +740,7 @@ export const ReviewInboxPage: React.FC = () => {
                               {formatDateInTimezone(prev.submittedAt, tz)} •{' '}
                               {prev.status.replace(/_/g, ' ')}
                             </p>
+                            <SubmissionResources submission={prev} />
                             {prev.reviewNotes && (
                               <p className="mt-0.5 text-slate-600">Feedback: {prev.reviewNotes}</p>
                             )}

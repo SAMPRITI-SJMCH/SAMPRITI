@@ -199,6 +199,16 @@ export class DriveStorageProvider implements BinaryStorageProvider {
     return { id: metadata.id, name: metadata.name, contentType: metadata.mimeType, sizeBytes };
   }
 
+  async requirePrivate(id: string, folder = false) {
+    const response = await this.send(`${DRIVE_API}files/${encodeURIComponent(id)}?fields=shared,ownedByMe,trashed,mimeType`);
+    await this.requireSuccess(response);
+    const data = await response.json() as { shared?: boolean; ownedByMe?: boolean; trashed?: boolean; mimeType?: string };
+    if (data.shared !== false || data.ownedByMe !== true || data.trashed !== false ||
+        (folder && data.mimeType !== FOLDER_TYPE)) {
+      throw new StorageError('unavailable', 'Storage privacy could not be confirmed.');
+    }
+  }
+
   async download(id: string) {
     const response = await this.send(`${DRIVE_API}files/${encodeURIComponent(id)}?alt=media`);
     await this.requireSuccess(response);

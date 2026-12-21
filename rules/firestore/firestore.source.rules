@@ -720,7 +720,9 @@ service cloud.firestore {
             ? (mData.role == 'super_admin' || isTaskAssignedReviewer(tData))
             : memberHasPerm(mData, 'submissions.review')
         )
-        && !request.resource.data.diff(resource.data).affectedKeys().hasAny(['taskLeaderUid', 'taskReviewerUids'])
+        && !request.resource.data.diff(resource.data).affectedKeys().hasAny([
+          'taskLeaderUid', 'taskReviewerUids', 'taskId', 'memberUid', 'attachments', 'submittedAt'
+        ])
         && resource.data.memberUid != request.auth.uid
         && resource.data.status in ['submitted', 'under_review', 'revision_required']
         && request.resource.data.status in ['under_review', 'approved', 'revision_required', 'rejected']
@@ -1935,7 +1937,11 @@ service cloud.firestore {
         && request.resource.data.status == 'submitted'
         && request.resource.data.taskId is string
         && exists(/databases/$(database)/documents/tasks/$(request.resource.data.taskId))
-        && canSubmitToTask(get(/databases/$(database)/documents/tasks/$(request.resource.data.taskId)).data);
+        && canSubmitToTask(get(/databases/$(database)/documents/tasks/$(request.resource.data.taskId)).data)
+        && get(/databases/$(database)/documents/tasks/$(request.resource.data.taskId))
+          .data.assigneeStates[request.auth.uid].status in ['assigned', 'in_progress', 'revision_required']
+        && getAfter(/databases/$(database)/documents/tasks/$(request.resource.data.taskId))
+          .data.assigneeStates[request.auth.uid].latestSubmissionId == submissionId;
 
       allow update: if isSignedIn()
         && memberDocExists(request.auth.uid)

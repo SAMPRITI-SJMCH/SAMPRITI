@@ -80,3 +80,11 @@ The team-management hotfix adds a direct **Edit Project** action to the workspac
 | Scoped Coordinator progress | The prerequisite/dependent-task and progress-summary regression passed on desktop and mobile. The complete Projects browser suite passed 14/14, including PJ-05 projection repair, PJ-06 roster management and the newsletter rehearsal. |
 | Full portal browser run | 77 of 78 passed. The single failure was the mobile Meetings test waiting for a transient confirmation while the agenda suggestion was already visible. After the test was changed to assert the persisted suggestion, the targeted desktop/mobile rerun passed 2/2; the full suite has not been rerun. |
 | Production evidence | Local candidate digest comes from the supplied artifact and retained deployment worktree. Current Firebase revision ID, live data coverage, index readiness and OAuth are release-window checks. |
+
+## Google Drive Storage Integration, Part 1
+
+The development candidate adds private files to task submissions in Tasks, My Work and project workspaces. Members retain notes, draft text, reference links and revision history. Reviewers download through the Review Inbox. Firebase Spark authorization and the existing credit workflow remain in use.
+
+The candidate starts from `f32dc70` with the existing storage-provider and submission-draft commits retained. Local verification passed 102 unit tests, 68 Rules tests and the desktop and mobile attachment rehearsals. Deployment and the published upload setting remain pending release authorization. The operations guide covers custodian reconciliation of abandoned uploads and release checks for the existing Worker and Drive connection.
+
+[Implementation specification](docs/DRIVE_SUBMISSIONS_SPEC.md) · [Local verification](docs/DRIVE_SUBMISSIONS_VERIFICATION.md) · [Deployment and handover](docs/DRIVE_SUBMISSIONS_HANDOVER.md)

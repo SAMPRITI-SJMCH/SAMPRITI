@@ -290,6 +290,7 @@ export interface EventCreditPolicy {
 }
 
 export interface AttachmentRef {
+  provider?: 'drive';
   name: string;
   storagePath: string;
   url: string;
@@ -861,6 +862,7 @@ export interface InstitutionalDesignationConfig {
 }
 
 export interface PublishedPortalConfiguration {
+  submissionStorage?: { enabled: boolean; maxFileBytes: number; maxFiles: number; formats: string[] };
   schemaVersion: number;
   societyId: string;
   publishedVersionId: string;

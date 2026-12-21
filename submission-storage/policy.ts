@@ -1,7 +1,7 @@
 import { StorageError } from './provider';
 
 const MiB = 1024 * 1024;
-const MAX_BYTES = 25 * MiB;
+const MAX_BYTES = 20 * MiB;
 const MAX_FILES = 5;
 
 export const FORMATS = {
@@ -9,12 +9,8 @@ export const FORMATS = {
   docx: 'application/vnd.openxmlformats-officedocument.wordprocessingml.document',
   pptx: 'application/vnd.openxmlformats-officedocument.presentationml.presentation',
   xlsx: 'application/vnd.openxmlformats-officedocument.spreadsheetml.sheet',
-  txt: 'text/plain',
   jpg: 'image/jpeg',
   png: 'image/png',
-  webp: 'image/webp',
-  mp4: 'video/mp4',
-  psd: 'image/vnd.adobe.photoshop',
 } as const;
 
 type Format = keyof typeof FORMATS;
@@ -29,8 +25,8 @@ export interface SubmissionStoragePolicy {
 export function readStoragePolicy(value: unknown): SubmissionStoragePolicy {
   const defaults = {
     enabled: false,
-    maxFileBytes: 10 * MiB,
-    maxFiles: 3,
+    maxFileBytes: MAX_BYTES,
+    maxFiles: MAX_FILES,
     formats: Object.keys(FORMATS) as Format[],
   };
   if (!value || typeof value !== 'object') return defaults;
@@ -79,21 +75,50 @@ export function validateFilePrefix(format: Format, bytes: Uint8Array) {
     case 'pdf': valid = ascii('%PDF-'); break;
     case 'jpg': valid = matches([0xff, 0xd8, 0xff]); break;
     case 'png': valid = matches([0x89, 0x50, 0x4e, 0x47, 0x0d, 0x0a, 0x1a, 0x0a]); break;
-    case 'webp': valid = ascii('RIFF') && ascii('WEBP', 8); break;
-    case 'mp4': valid = bytes.length >= 16 && ascii('ftyp', 4); break;
-    case 'psd': valid = ascii('8BPS') && matches([0, 1], 4); break;
-    case 'txt': {
-      try {
-        const prefix = new TextDecoder('utf-8', { fatal: true }).decode(bytes, { stream: true });
-        valid = bytes.length > 0 && !/[\u0000-\u0008\u000b\u000c\u000e-\u001f\u007f]/u.test(prefix);
-      } catch {
-        valid = false;
-      }
-      break;
-    }
     case 'docx':
     case 'pptx':
     case 'xlsx': valid = matches([0x50, 0x4b, 0x03, 0x04]); break;
   }
   if (!valid) throw new StorageError('invalid', 'File content does not match the selected format.');
+}
+
+const officeMainPart = {
+  docx: 'word/document.xml',
+  pptx: 'ppt/presentation.xml',
+  xlsx: 'xl/workbook.xml',
+} as const;
+
+// Read the ZIP directory without decompressing any member.
+export function validateOfficePackage(format: Format, bytes: Uint8Array) {
+  if (format !== 'docx' && format !== 'pptx' && format !== 'xlsx') return;
+  const invalid = () => new StorageError('invalid', 'File is not a supported Office document.');
+  const view = new DataView(bytes.buffer, bytes.byteOffset, bytes.byteLength);
+  const endMin = Math.max(0, bytes.length - 65_557);
+  let end = bytes.length - 22;
+  for (; end >= endMin; end--) {
+    if (view.getUint32(end, true) === 0x06054b50 && end + 22 + view.getUint16(end + 20, true) === bytes.length) break;
+  }
+  if (end < endMin || view.getUint32(end + 4, true) !== 0) throw invalid();
+  const entries = view.getUint16(end + 10, true);
+  let offset = view.getUint32(end + 16, true);
+  if (!entries || entries > 4096 || entries !== view.getUint16(end + 8, true) ||
+      offset + view.getUint32(end + 12, true) !== end) throw invalid();
+  let expanded = 0;
+  let hasContentTypes = false;
+  let hasMain = false;
+  const decoder = new TextDecoder();
+  for (let index = 0; index < entries; index++) {
+    if (offset + 46 > end || view.getUint32(offset, true) !== 0x02014b50 ||
+        (view.getUint16(offset + 8, true) & 1)) throw invalid();
+    const nameLength = view.getUint16(offset + 28, true);
+    const next = offset + 46 + nameLength + view.getUint16(offset + 30, true) + view.getUint16(offset + 32, true);
+    expanded += view.getUint32(offset + 24, true);
+    if (next > end || expanded > 200 * MiB) throw invalid();
+    const name = decoder.decode(bytes.subarray(offset + 46, offset + 46 + nameLength));
+    if (/vbaProject\.bin$/i.test(name)) throw invalid();
+    if (name === '[Content_Types].xml') hasContentTypes = true;
+    if (name === officeMainPart[format]) hasMain = true;
+    offset = next;
+  }
+  if (offset !== end || !hasContentTypes || !hasMain) throw invalid();
 }

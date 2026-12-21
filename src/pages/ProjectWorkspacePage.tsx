@@ -1,3 +1,4 @@
+import { SubmissionUploadControls, useSubmissionUploads } from '@/components/tasks/SubmissionUploads';
 import React, { useEffect, useMemo, useRef, useState } from 'react';
 import { Link, useLocation, useNavigate, useParams } from 'react-router-dom';
 import {
@@ -143,6 +144,7 @@ export const ProjectWorkspacePage: React.FC = () => {
   const [msDeps, setMsDeps] = useState<string[]>([]);
 
   const [submitTaskTarget, setSubmitTaskTarget] = useState<SocietyTask | null>(null);
+  const uploads = useSubmissionUploads(submitTaskTarget?.id);
   const [subSummary, setSubSummary] = useState('');
   const [subLinks, setSubLinks] = useState('');
   const [subChecklistAck, setSubChecklistAck] = useState(false);
@@ -378,11 +380,13 @@ export const ProjectWorkspacePage: React.FC = () => {
     setBusy(true);
     setError(null);
     try {
+      if (uploads.blocked) throw new Error('Finish uploading or clear the selected files before submitting.');
       await backendApi.submitTaskWork({
         taskId: submitTaskTarget.id,
         summary: subSummary,
         externalLinks: subLinks.split('\n').map((l) => l.trim()).filter(Boolean),
-        attachments: [],
+        attachments: uploads.attachments.length ? uploads.attachments : [],
+        ...(uploads.attachments.length && { storageSubmissionId: uploads.version }),
         checklistAcknowledged: subChecklistAck,
       });
       setSubmitTaskTarget(null);
@@ -1565,6 +1569,7 @@ export const ProjectWorkspacePage: React.FC = () => {
                 <span>{submitTaskTarget.workflowSnapshot.submissionRequirements.checklistPrompt}</span>
               </label>
             )}
+            <SubmissionUploadControls uploads={uploads} disabled={busy} />
             <SubmissionDraftControls
               key={`${uid}:${submitTaskTarget.id}`}
               uid={uid}
@@ -1579,7 +1584,7 @@ export const ProjectWorkspacePage: React.FC = () => {
             />
             <div className="flex justify-end gap-2">
               <button type="button" onClick={() => setSubmitTaskTarget(null)} className="btn-ghost text-xs">Cancel</button>
-              <button type="submit" disabled={busy} className="btn-primary text-xs">Submit for Review</button>
+              <button type="submit" disabled={busy || uploads.blocked} className="btn-primary text-xs">Submit for Review</button>
             </div>
           </form>
         </div>

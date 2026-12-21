@@ -795,6 +795,13 @@ describe('5. Outgoing Secretary Revocation, PII, Tasks, Credit Ledger & Audit In
     });
     await assertSucceeds(submitBatch.commit());
 
+    await assertFails(setDoc(doc(mem1Db, 'task_submissions', 'duplicate_task1_mem1'), {
+      taskId: 'task1',
+      memberUid: 'mem1',
+      status: 'submitted',
+      summary: 'Duplicate of the same assignment attempt.',
+    }));
+
     const approveBatch = writeBatch(secDb);
     approveBatch.update(doc(secDb, 'task_submissions', 'sub_task1_mem1'), {
       status: 'approved',

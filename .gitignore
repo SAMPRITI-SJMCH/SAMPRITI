@@ -23,3 +23,8 @@ service-account*.json
 /playwright/.auth/
 /.browser-tmp/
 *-debug.log
+
+# Local Cloudflare account bindings for task submission storage
+/submission-storage/wrangler.local.toml
+/submission-storage/.dev.vars*
+/submission-storage/.wrangler/

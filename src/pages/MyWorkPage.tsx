@@ -1,3 +1,4 @@
+import { SubmissionUploadControls, useSubmissionUploads } from '@/components/tasks/SubmissionUploads';
 import { SubmissionDraftControls } from '@/components/tasks/SubmissionDraftControls';
 import { SubmissionResources } from '@/components/tasks/SubmissionResources';
 import React, { useEffect, useMemo, useState } from 'react';
@@ -184,6 +185,7 @@ export const MyWorkPage: React.FC = () => {
   // Task inspector & submit modal
   const [inspectedTaskId, setInspectedTaskId] = useState<string | null>(() => searchParams.get('task'));
   const [submitTaskTarget, setSubmitTaskTarget] = useState<SocietyTask | null>(null);
+  const uploads = useSubmissionUploads(submitTaskTarget?.id);
   const [submissionSummary, setSubmissionSummary] = useState('');
   const [submissionLinks, setSubmissionLinks] = useState('');
   const [submissionFiles, setSubmissionFiles] = useState<AttachmentRef[]>([]);
@@ -647,11 +649,13 @@ export const MyWorkPage: React.FC = () => {
         .split('\n')
         .map((line) => line.trim())
         .filter(Boolean);
+      if (uploads.blocked) throw new Error('Finish uploading or clear the selected files before submitting.');
       await backendApi.submitTaskWork({
         taskId: submitTaskTarget.id,
         summary: submissionSummary,
         externalLinks: links,
-        attachments: submissionFiles,
+        attachments: uploads.attachments.length ? uploads.attachments : submissionFiles,
+        ...(uploads.attachments.length && { storageSubmissionId: uploads.version }),
         checklistAcknowledged,
       });
       const submittedTitle = submitTaskTarget.title;
@@ -1794,6 +1798,7 @@ export const MyWorkPage: React.FC = () => {
               </label>
             )}
 
+            {!uploads.enabled && !uploads.files.length && (
             <div>
               <label
                 className={`btn-secondary text-xs ${
@@ -1822,7 +1827,9 @@ export const MyWorkPage: React.FC = () => {
                 </ul>
               )}
             </div>
+            )}
 
+            <SubmissionUploadControls uploads={uploads} disabled={submitting} />
             <SubmissionDraftControls
               key={`${uid}:${submitTaskTarget.id}`}
               uid={uid}
@@ -1843,7 +1850,7 @@ export const MyWorkPage: React.FC = () => {
               >
                 Cancel
               </button>
-              <button type="submit" disabled={submitting} className="btn-primary text-xs">
+              <button type="submit" disabled={submitting || uploads.blocked} className="btn-primary text-xs">
                 <ClipboardCheck className="h-4 w-4" />{' '}
                 {submitting ? 'Submitting...' : 'Submit for Review'}
               </button>

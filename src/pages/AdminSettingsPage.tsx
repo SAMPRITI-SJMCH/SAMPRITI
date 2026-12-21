@@ -1,3 +1,4 @@
+import { SubmissionStorageSettings } from '@/components/admin/SubmissionStorageSettings';
 import React, { useEffect, useMemo, useState } from 'react';
 import { Link, useLocation, useNavigate } from 'react-router-dom';
 import {
@@ -1102,11 +1103,15 @@ export const AdminSettingsPage: React.FC = () => {
                   onActionEnd={() => setBusy(false)}
                 />
               ) : (
-                <PolicyLeaderboardTab
-                  draft={localDraft}
-                  isSuperAdmin={isSuperAdmin}
-                  onChangeDraft={updateLocalDraft}
-                />
+                <div className="space-y-4">
+                  <PolicyLeaderboardTab
+                    draft={localDraft}
+                    isSuperAdmin={isSuperAdmin}
+                    onChangeDraft={updateLocalDraft}
+                  />
+                  {isSuperAdmin && <SubmissionStorageSettings draft={localDraft} onChange={(submissionStorage) =>
+                    updateLocalDraft((draft) => ({ ...draft, submissionStorage }), 'submissionStorage')} />}
+                </div>
               )}
             </div>
           )}

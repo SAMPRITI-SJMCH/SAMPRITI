@@ -3,6 +3,7 @@ import { spawnSync } from 'node:child_process';
 import { mkdirSync, writeFileSync } from 'node:fs';
 import { resolve } from 'node:path';
 import { createServer } from 'vite';
+import { installSubmissionStorage } from './submissionStorageLocal.mjs';
 import { createRequire } from 'node:module';
 
 import { project, endpoints } from './preflight.mjs';
@@ -23,13 +24,30 @@ Object.assign(process.env, {
   VITE_FIREBASE_MESSAGING_SENDER_ID: '12345', VITE_FIREBASE_APP_ID: 'demo-app',
   SAMPRITI_BROWSER: 'isolated',
 });
+if (process.argv.some((arg) => arg.includes('submissionFiles.spec.ts'))) {
+  process.env.SAMPRITI_SUBMISSION_BROWSER = 'isolated';
+  process.env.VITE_LOCAL_SUBMISSION_WORKER = 'http://127.0.0.1:5198';
+}
 function run(...args) {
   const result = spawnSync(process.execPath, args, { stdio: 'inherit' });
   if (result.status !== 0) throw Error('Browser setup or acceptance failed: ' + args[0]);
 }
 run('scripts/seed-emulator-demo.mjs');
 Object.assign(process.env, { TEMP: localTmpDir, TMP: localTmpDir, TMPDIR: localTmpDir });
-const server = await createServer({ envDir: false, base: '/', server: { watch: null, host: '127.0.0.1', port: 5198, strictPort: true } });
+let storage;
+const server = await createServer({
+  envDir: false, base: '/', server: { watch: null, host: '127.0.0.1', port: 5198, strictPort: true },
+  plugins: [{
+    name: 'isolated-submission-storage',
+    configureServer(vite) {
+      vite.middlewares.use((req, res, next) => {
+        if (storage) return storage.middleware(req, res, next);
+        next();
+      });
+    },
+  }],
+});
+storage = await installSubmissionStorage(server, project, endpoints);
 await server.listen();
 try {
   if (preview) {
@@ -52,4 +70,4 @@ try {
       { stdio: 'inherit' });
     process.exitCode = await new Promise(resolve => child.on('exit', code => resolve(code ?? 1)));
   }
-} finally { await server.close(); }
+} finally { await server.close(); storage?.close(); }

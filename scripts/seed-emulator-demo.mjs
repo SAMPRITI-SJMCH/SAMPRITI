@@ -1052,6 +1052,20 @@ async function run() {
     updatedAt: now,
   });
 
+  if (process.env.SAMPRITI_SUBMISSION_BROWSER === 'isolated') {
+    await db.collection('config_published').doc('sampriti').update({
+      submissionStorage: { enabled: true, maxFileBytes: 20 * 1024 * 1024, maxFiles: 5, formats: ['pdf'] },
+    });
+    const template = (await db.collection('tasks').doc('demo_task_1').get()).data();
+    for (const viewport of ['desktop', 'mobile']) {
+      const { workflowSnapshot, workflowTemplateId, workflowTemplateName, workflowVersionId, workflowVersionNumber, ...task } = template;
+      await db.collection('tasks').doc('storage_' + viewport).set({
+        ...task, title: 'Private file rehearsal ' + viewport, assignedTo: [member1.uid],
+        assigneeStates: { [member1.uid]: task.assigneeStates[member1.uid] }, reviewerUids: [secretary.uid],
+      });
+    }
+  }
+
   await db.collection('announcements').doc('demo_ann_hist_1').set({
     title: 'Volume 3 Archive Published',
     body: 'All Volume 3 editorial credits and manuscripts from 2025–2026 are archived cleanly.',

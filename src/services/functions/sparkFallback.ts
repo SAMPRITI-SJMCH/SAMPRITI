@@ -1903,6 +1903,7 @@ export const sparkBackendApi = {
 
   async submitTaskWork(payload: {
     taskId: string;
+    storageSubmissionId?: string;
     summary: string;
     externalLinks?: string[];
     attachments: AttachmentRef[];
@@ -1912,7 +1913,12 @@ export const sparkBackendApi = {
     const { db } = getFirebaseClient();
     const taskRef = doc(db, COLLECTIONS.TASKS, payload.taskId);
     const memberRef = doc(db, COLLECTIONS.MEMBERS, user.uid);
-    const subRef = doc(collection(db, COLLECTIONS.TASK_SUBMISSIONS));
+    const version = payload.storageSubmissionId;
+    if (version && !/^[0-9a-f]{8}-[0-9a-f]{4}-4[0-9a-f]{3}-[89ab][0-9a-f]{3}-[0-9a-f]{12}$/.test(version)) {
+      throw new Error('Invalid submission version.');
+    }
+    const subRef = version ? doc(db, COLLECTIONS.TASK_SUBMISSIONS, version) :
+      doc(collection(db, COLLECTIONS.TASK_SUBMISSIONS));
     // Take a display-name snapshot without contending with background profile sync.
     const memberSnap = await getDoc(memberRef);
     const memberName = memberSnap.exists() ? String(memberSnap.data().name) : user.email || 'Member';
@@ -1953,8 +1959,9 @@ export const sparkBackendApi = {
       }
       const state = (taskData.assigneeStates || {})[user.uid];
       if (!state) throw new Error('Not assigned to this task.');
-      if (state.status === 'approved' || state.status === 'rejected') {
-        throw new Error('This assignment is already finalized.');
+      if (version && state.latestSubmissionId === version) return null;
+      if (!['assigned', 'in_progress', 'revision_required'].includes(state.status)) {
+        throw new Error('This assignment has already been submitted or finalized.');
       }
 
       const wfSnapshot = taskData.workflowSnapshot as WorkflowTemplateDefinition | undefined;
@@ -2042,12 +2049,14 @@ export const sparkBackendApi = {
       };
     });
 
+    if (!submitResult) return { submissionId: subRef.id };
+
     const staffSnap = await getDocs(
       query(collection(db, COLLECTIONS.MEMBERS), where('role', 'in', ['super_admin', 'secretary'])),
-    );
+    ).catch(() => null);
     const submissionRecipients = Array.from(
       new Set([
-        ...staffSnap.docs.map((d) => d.id),
+        ...(staffSnap?.docs.map((d) => d.id) ?? []),
         ...submitResult.reviewerUids,
         ...(submitResult.leaderUid ? [submitResult.leaderUid] : []),
         ...submitResult.coordinatorUids,
@@ -2823,6 +2832,7 @@ export const sparkBackendApi = {
       taxonomy: payload.draft.taxonomy,
       rolesAndPermissions: payload.draft.rolesAndPermissions,
       workflowAndCredits: payload.draft.workflowAndCredits,
+      ...(payload.draft.submissionStorage && { submissionStorage: payload.draft.submissionStorage }),
       navigation: payload.draft.navigation,
     };
 

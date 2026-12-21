@@ -1,3 +1,4 @@
+import { SubmissionUploadControls, useSubmissionUploads } from '@/components/tasks/SubmissionUploads';
 import React, { useMemo, useRef, useState } from 'react';
 import {
   CheckCircle2,
@@ -72,6 +73,7 @@ export const TasksPage: React.FC = () => {
   const [showCreateModal, setShowCreateModal] = useState(false);
   const [showTeamModal, setShowTeamModal] = useState(false);
   const [submitTaskTarget, setSubmitTaskTarget] = useState<SocietyTask | null>(null);
+  const uploads = useSubmissionUploads(submitTaskTarget?.id);
   const [reviewTarget, setReviewTarget] = useState<TaskSubmission | null>(null);
   const [historyTask, setHistoryTask] = useState<SocietyTask | null>(null);
 
@@ -427,11 +429,13 @@ export const TasksPage: React.FC = () => {
         .split('\n')
         .map((l) => l.trim())
         .filter(Boolean);
+      if (uploads.blocked) throw new Error('Finish uploading or clear the selected files before submitting.');
       await backendApi.submitTaskWork({
         taskId: submitTaskTarget.id,
         summary: submissionSummary,
         externalLinks: links,
-        attachments: submissionFiles,
+        attachments: uploads.attachments.length ? uploads.attachments : submissionFiles,
+        ...(uploads.attachments.length && { storageSubmissionId: uploads.version }),
         checklistAcknowledged,
       });
       setSubmitTaskTarget(null);
@@ -1483,6 +1487,7 @@ export const TasksPage: React.FC = () => {
               </label>
             )}
 
+            {!uploads.enabled && !uploads.files.length && (
             <div>
               <label
                 className={`btn-secondary text-xs ${
@@ -1511,7 +1516,9 @@ export const TasksPage: React.FC = () => {
                 </ul>
               )}
             </div>
+            )}
 
+            <SubmissionUploadControls uploads={uploads} disabled={busy} />
             <SubmissionDraftControls
               key={`${uid}:${submitTaskTarget.id}`}
               uid={uid}
@@ -1532,7 +1539,7 @@ export const TasksPage: React.FC = () => {
               >
                 Cancel
               </button>
-              <button type="submit" disabled={busy} className="btn-primary">
+              <button type="submit" disabled={busy || uploads.blocked} className="btn-primary">
                 {busy ? 'Submitting...' : 'Submit for Review'}
               </button>
             </div>
