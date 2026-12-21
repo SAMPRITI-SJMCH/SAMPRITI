@@ -31,7 +31,7 @@ export type SubmissionAttachmentLocation =
   | { provider: 'external'; url: string }
   | { provider: 'drive' | 'mock' | 'firebase'; attachmentId: string };
 
-export const CHUNK_BYTES = 2 * 1024 * 1024;
+export const CHUNK_BYTES = 5 * 1024 * 1024;
 const DRIVE_ALIGNMENT = 256 * 1024;
 
 export class StorageError extends Error {

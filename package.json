@@ -7,6 +7,7 @@
   "scripts": {
     "dev": "vite",
     "build": "tsc -b && vite build",
+    "build:staging": "tsc -b && vite build --mode staging",
     "build:release": "tsc -b && vite build --mode release",
     "preview": "vite preview",
     "typecheck": "tsc --noEmit && tsc -p submission-storage/tsconfig.json",

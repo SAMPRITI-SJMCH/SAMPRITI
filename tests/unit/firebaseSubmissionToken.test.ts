@@ -13,6 +13,7 @@ it('requires the Firebase issuer, audience, live expiry, and a valid RS256 signa
       .setAudience(audience).setIssuedAt(now - 5).setExpirationTime(expiry).sign(key);
   const verify = (token: string) => verifyFirebaseToken(token, project, async () => publicKey);
   await expect(verify(await issue())).resolves.toEqual({ uid: 'member', authTime: now - 30 });
+  await expect(verifyFirebaseToken(await issue(), 'sampriti-stage-test', async () => publicKey)).rejects.toThrow();
   await expect(verify(await issue('wrong-issuer'))).rejects.toThrow();
   await expect(verify(await issue(project, 'wrong-audience'))).rejects.toThrow();
   await expect(verify(await issue(project, project, now - 1))).rejects.toThrow();

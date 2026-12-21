@@ -2,3 +2,10 @@ name = "sampriti-cms-storage"
 main = "worker.ts"
 compatibility_date = "2026-01-01"
 keep_vars = true
+
+[vars]
+STORAGE_PROFILE = "production"
+FIREBASE_PROJECT_ID = "union-management-system-e455e"
+WORKER_ORIGIN = "https://sampriti-cms-storage.editorialteamsampriti.workers.dev"
+FRONTEND_ORIGINS = "https://portal.sampriti.live,https://union-management-system-e455e.web.app,https://union-management-system-e455e.firebaseapp.com"
+OAUTH_CALLBACK_URL = "https://sampriti-cms-storage.editorialteamsampriti.workers.dev/oauth/callback"

@@ -199,6 +199,15 @@ export class DriveStorageProvider implements BinaryStorageProvider {
     return { id: metadata.id, name: metadata.name, contentType: metadata.mimeType, sizeBytes };
   }
 
+  async requireOwner(owner: string) {
+    const response = await this.send(DRIVE_API + 'about?fields=user(emailAddress)');
+    await this.requireSuccess(response);
+    const data = await response.json() as { user?: { emailAddress?: string } };
+    if (data.user?.emailAddress?.toLowerCase() !== owner) {
+      throw new StorageError('unavailable', 'Storage account could not be confirmed.');
+    }
+  }
+
   async requirePrivate(id: string, folder = false) {
     const response = await this.send(`${DRIVE_API}files/${encodeURIComponent(id)}?fields=shared,ownedByMe,trashed,mimeType`);
     await this.requireSuccess(response);

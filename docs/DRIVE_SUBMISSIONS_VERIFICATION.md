@@ -1,6 +1,6 @@
 # Local verification of Drive task submissions
 
-The implementation was verified from the existing `develop/v1.1.0` line. It retains `c6fed9e` and `77b60b3` above the requested `f32dc70` baseline. All application data used in verification was synthetic. The browser harness uses the isolated Firebase Auth, Firestore and Storage emulators, a local SQLite D1 adapter and a mock Drive provider. The original Worker public handler matched the supplied file byte for byte in the working tree.
+The implementation was verified from the existing `develop/v1.1.0` line. It retains `c6fed9e` and `77b60b3` above the requested `f32dc70` baseline. All application data used in verification was synthetic. The browser harness uses the isolated Firebase Auth, Firestore and Storage emulators, a local SQLite D1 adapter and a mock Drive provider. The original Worker public handler matched the supplied file byte for byte at the initial checkpoint. The staging changes preserve its production public routes and verification response.
 
 | Verification | Evidence |
 | --- | --- |
@@ -18,4 +18,4 @@ firebase emulators:exec --only auth,firestore,storage --project demo-sampriti-lo
 firebase emulators:exec --only firestore,storage --project demo-sampriti-rules-test 'npm run test:rules'
 ```
 
-The project is ready for an authorized staging rehearsal of the existing OAuth connection, private folder policy, deployed route behavior and Free-plan limits at maximum upload size. This local verification used no production member records, credentials, Cloudflare or Drive bindings. The published upload setting stays off unless a Super Admin enables it.
+The [staging runbook](DRIVE_SUBMISSIONS_STAGING.md) covers an authorized rehearsal of the existing OAuth connection, private folder policy, deployed route behavior and Free-plan limits at maximum upload size. This local verification used no production member records, credentials, Cloudflare or Drive bindings. The published upload setting stays off unless a Super Admin enables it.

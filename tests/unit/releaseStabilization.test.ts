@@ -1,5 +1,7 @@
 import { describe, expect, it } from 'vitest';
 import { assertFirebaseTarget, DEMO_PROJECT, PORTAL_PROJECT } from '@/config/firebaseTarget';
+import { submissionProfile } from '../../shared/submissionProfile';
+import { validateStagingFirebaseConfig } from '@/config/firebase.config';
 import { readActiveSessionIdentity } from '@/services/db/sessions.repo';
 
 describe('v1 release boundaries', () => {
@@ -20,4 +22,22 @@ describe('v1 release boundaries', () => {
     expect(readActiveSessionIdentity({ ...legacy, sessionId: 123, academicCycle: ' ' }))
       .toEqual(readActiveSessionIdentity(legacy));
   });
+});
+
+it('rejects production Firebase browser configuration and origins in staging', () => {
+  const project = 'sampriti-stage-test';
+  const worker = 'https://sampriti-cms-storage-staging.test.workers.dev';
+  const origins = 'https://' + project + '.web.app,https://' + project + '.firebaseapp.com';
+  const profile = submissionProfile('staging', project, worker, origins, worker + '/oauth/callback');
+  expect(() => assertFirebaseTarget(project, false, false, 'https://' + project + '.web.app', profile)).not.toThrow();
+  expect(() => assertFirebaseTarget(project, false, false, 'https://portal.sampriti.live', profile)).toThrow();
+  expect(() => assertFirebaseTarget(project, false, false, 'http://localhost:5173', profile)).toThrow();
+  const config = {
+    projectId: project, authDomain: project + '.firebaseapp.com', apiKey: 'synthetic',
+    messagingSenderId: '12345', appId: '1:12345:web:synthetic',
+  };
+  expect(validateStagingFirebaseConfig(project, config)).toMatchObject({ projectId: project, storageBucket: '' });
+  expect(() => validateStagingFirebaseConfig(project, { ...config, projectId: PORTAL_PROJECT })).toThrow();
+  expect(() => validateStagingFirebaseConfig(project, { ...config, authDomain: PORTAL_PROJECT + '.firebaseapp.com' })).toThrow();
+  expect(() => validateStagingFirebaseConfig(project, { ...config, storageBucket: PORTAL_PROJECT + '.appspot.com' })).toThrow();
 });

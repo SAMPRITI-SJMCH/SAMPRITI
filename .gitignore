@@ -28,3 +28,5 @@ service-account*.json
 /submission-storage/wrangler.local.toml
 /submission-storage/.dev.vars*
 /submission-storage/.wrangler/
+/submission-storage/wrangler.staging.local.toml
+/dist-staging/

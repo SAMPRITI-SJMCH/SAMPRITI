@@ -1,15 +1,14 @@
 import { useEffect, useRef, useState } from 'react';
 import { useConfiguration } from '@/contexts/ConfigurationContext';
-import { USE_CLOUD_FUNCTIONS, USE_FIREBASE_EMULATORS } from '@/config/firebase.config';
+import { SUBMISSION_WORKER_ORIGIN, USE_CLOUD_FUNCTIONS, USE_FIREBASE_EMULATORS } from '@/config/firebase.config';
 import { getFirebaseClient } from '@/services/firebase/client';
 import type { AttachmentRef } from '@/types/domain';
 import { readStoragePolicy, validateFileDeclaration } from '../../../submission-storage/policy';
 
-const WORKER = 'https://sampriti-cms-storage.editorialteamsampriti.workers.dev';
 const localWorker = import.meta.env.VITE_LOCAL_SUBMISSION_WORKER;
 
 function endpoint(task: string, version: string, id: string) {
-  const origin = USE_FIREBASE_EMULATORS ? localWorker : WORKER;
+  const origin = USE_FIREBASE_EMULATORS ? localWorker : SUBMISSION_WORKER_ORIGIN;
   if (!origin || (USE_FIREBASE_EMULATORS && !/^http:\/\/(127\.0\.0\.1|localhost):\d+$/.test(origin))) {
     throw new Error('Local submission storage is unavailable.');
   }

@@ -31,6 +31,7 @@ import {
   FIREBASE_DATABASE_ID,
   FIREBASE_FUNCTIONS_REGION,
   USE_FIREBASE_EMULATORS,
+  STAGING_SUBMISSIONS,
   getFirebaseWebConfig,
   isFirebaseConfigured,
 } from '@/config/firebase.config';
@@ -60,9 +61,10 @@ export function getFirebaseClient(): FirebaseClientBundle {
 
   const config = getFirebaseWebConfig();
   assertFirebaseTarget(config.projectId, USE_FIREBASE_EMULATORS,
-    import.meta.env.PROD && import.meta.env.MODE === 'release', window.location.origin);
+    import.meta.env.PROD && import.meta.env.MODE === 'release', window.location.origin, STAGING_SUBMISSIONS);
   const existing = getApps().find((candidate) => candidate.name === '[DEFAULT]');
   if (existing && (existing.options.projectId !== config.projectId
+    || existing.options.apiKey !== config.apiKey || existing.options.appId !== config.appId
     || existing.options.authDomain !== config.authDomain || existing.options.storageBucket !== config.storageBucket)) {
     throw new Error('An incompatible Firebase app is already initialized.');
   }

@@ -1,12 +1,32 @@
 import { defineConfig } from 'vite';
 import react from '@vitejs/plugin-react';
 import path from 'path';
+import { PRODUCTION_SUBMISSIONS, submissionProfile } from './shared/submissionProfile';
 import { assertFirebaseTarget, DEMO_PROJECT, PORTAL_PROJECT } from './src/config/firebaseTarget';
 
 export default defineConfig(({ command, mode }) => {
   const release = mode === 'release';
+  const staging = mode === 'staging';
+  const real = release || staging;
   const provided = process.env;
-  const env: Record<string, string> = release ? {} : {
+  const profile = staging ? submissionProfile('staging', provided.SAMPRITI_STAGING_PROJECT,
+    provided.VITE_SUBMISSION_WORKER_ORIGIN, provided.VITE_SUBMISSION_FRONTEND_ORIGINS,
+    provided.VITE_SUBMISSION_WORKER_ORIGIN + '/oauth/callback') : PRODUCTION_SUBMISSIONS;
+  if (staging && (command !== 'build' || provided.SAMPRITI_RELEASE_PROJECT ||
+      provided.SAMPRITI_PRODUCTION_OPERATION || provided.VITE_FIREBASE_PROJECT_ID)) {
+    throw new Error('Staging requires build:staging and a clean staging shell.');
+  }
+  if (real && !/^[0-9a-f]{40}$/.test(provided.VITE_GIT_COMMIT_SHA || '')) {
+    throw new Error('Provider builds require the full reviewed Git SHA in VITE_GIT_COMMIT_SHA.');
+  }
+  const env: Record<string, string> = real ? {
+    VITE_FIREBASE_PROJECT_ID: profile.project,
+    VITE_FIREBASE_API_KEY: '',
+    VITE_FIREBASE_AUTH_DOMAIN: '',
+    VITE_FIREBASE_STORAGE_BUCKET: '',
+    VITE_FIREBASE_APP_ID: '',
+    VITE_FIREBASE_MESSAGING_SENDER_ID: '',
+  } : {
     VITE_FIREBASE_PROJECT_ID: DEMO_PROJECT,
     VITE_FIREBASE_API_KEY: 'demo-only',
     VITE_FIREBASE_AUTH_DOMAIN: '127.0.0.1',
@@ -18,9 +38,6 @@ export default defineConfig(({ command, mode }) => {
   if (release) {
     if (command !== 'build' || provided.SAMPRITI_RELEASE_PROJECT !== PORTAL_PROJECT) {
       throw new Error('Release builds require the explicit SAMPRITI_RELEASE_PROJECT and build:release.');
-    }
-    if (!/^[0-9a-f]{40}$/.test(provided.VITE_GIT_COMMIT_SHA || '')) {
-      throw new Error('Release builds require the full reviewed Git SHA in VITE_GIT_COMMIT_SHA.');
     }
     for (const key of ['PROJECT_ID', 'API_KEY', 'AUTH_DOMAIN', 'STORAGE_BUCKET', 'APP_ID', 'MESSAGING_SENDER_ID']) {
       const name = 'VITE_FIREBASE_' + key;
@@ -34,18 +51,21 @@ export default defineConfig(({ command, mode }) => {
       || !env.VITE_FIREBASE_APP_ID.startsWith('1:560916674912:web:')) {
       throw new Error('Release Firebase settings must belong to the portal project.');
     }
-  } else if ((provided.VITE_FIREBASE_PROJECT_ID && provided.VITE_FIREBASE_PROJECT_ID !== DEMO_PROJECT)
+  } else if (!staging && ((provided.VITE_FIREBASE_PROJECT_ID && provided.VITE_FIREBASE_PROJECT_ID !== DEMO_PROJECT)
     || (provided.VITE_USE_EMULATORS && provided.VITE_USE_EMULATORS !== 'true')
     || (provided.VITE_FIREBASE_AUTH_DOMAIN && provided.VITE_FIREBASE_AUTH_DOMAIN !== '127.0.0.1')
-    || (provided.VITE_FIREBASE_STORAGE_BUCKET && provided.VITE_FIREBASE_STORAGE_BUCKET !== env.VITE_FIREBASE_STORAGE_BUCKET)) {
+    || (provided.VITE_FIREBASE_STORAGE_BUCKET && provided.VITE_FIREBASE_STORAGE_BUCKET !== env.VITE_FIREBASE_STORAGE_BUCKET))) {
     throw new Error('Unsafe Firebase override for a local session.');
   }
   if (provided.VITE_USE_CLOUD_FUNCTIONS === 'true' || provided.VITE_ENABLE_STORAGE_UPLOADS === 'true'
-    || (release && provided.VITE_USE_EMULATORS === 'true')) {
+    || (real && provided.VITE_USE_EMULATORS === 'true')) {
     throw new Error('The v1 Spark profile prohibits Cloud Functions and remote Storage uploads.');
   }
   Object.assign(env, {
-    VITE_USE_EMULATORS: release ? 'false' : 'true',
+    VITE_USE_EMULATORS: real ? 'false' : 'true',
+    VITE_SUBMISSION_WORKER_ORIGIN: real ? profile.workerOrigin : '',
+    VITE_SUBMISSION_FRONTEND_ORIGINS: real ? [...profile.frontendOrigins].join(',') : '',
+    VITE_LOCAL_SUBMISSION_WORKER: real ? '' : provided.VITE_LOCAL_SUBMISSION_WORKER || '',
     VITE_USE_CLOUD_FUNCTIONS: 'false',
     VITE_ENABLE_STORAGE_UPLOADS: 'false',
     VITE_FIREBASE_VAPID_KEY: '',
@@ -57,19 +77,19 @@ export default defineConfig(({ command, mode }) => {
     VITE_MAIN_SITE_LOGIN_URL: '',
     VITE_GIT_COMMIT_SHA: provided.VITE_GIT_COMMIT_SHA || '',
   });
-  assertFirebaseTarget(env.VITE_FIREBASE_PROJECT_ID, !release, release);
+  assertFirebaseTarget(env.VITE_FIREBASE_PROJECT_ID, !real, release, undefined, staging ? profile : undefined);
 
   return {
     base: '/',
     envDir: false,
     define: Object.fromEntries(Object.entries(env).map(([key, value]) => ['import.meta.env.' + key, JSON.stringify(value)])),
-    plugins: [react(), ...(release ? [{
+    plugins: [react(), ...(real ? [{
       name: 'sampriti-release-profile',
       generateBundle(this: import('rollup').PluginContext) {
         this.emitFile({
           type: 'asset',
-          fileName: 'release-profile.json',
-          source: JSON.stringify({ project: PORTAL_PROJECT, gitSha: env.VITE_GIT_COMMIT_SHA, profile: 'spark' }),
+          fileName: release ? 'release-profile.json' : 'staging-profile.json',
+          source: JSON.stringify({ project: profile.project, gitSha: env.VITE_GIT_COMMIT_SHA, profile: release ? 'spark' : 'staging' }),
         });
       },
     }] : [])],
@@ -79,7 +99,7 @@ export default defineConfig(({ command, mode }) => {
       },
     },
     build: {
-      outDir: 'dist',
+      outDir: staging ? 'dist-staging' : 'dist',
       sourcemap: false,
       rollupOptions: {
         output: {

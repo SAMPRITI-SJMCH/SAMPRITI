@@ -1,6 +1,5 @@
 // Cloudflare Worker ES module. Custodian setup only. No upload API.
-const host='https://sampriti-cms-storage.editorialteamsampriti.workers.dev';
-const callback=host+'/oauth/callback',scope='https://www.googleapis.com/auth/drive.file';
+const scope='https://www.googleapis.com/auth/drive.file';
 const enc=new TextEncoder(), bytes=s=>enc.encode(s);
 const b64=b=>btoa(String.fromCharCode(...new Uint8Array(b)));
 const rand=()=>b64(crypto.getRandomValues(new Uint8Array(32))).replaceAll('+','-').replaceAll('/','_').replaceAll('=','');
@@ -16,7 +15,8 @@ async function api(url,init){
  if(!r.ok)throw new HttpFailure(r.status);
  return r.json();
 }
-export default {async fetch(req,e){
+export default {async fetch(req,e,profile){
+ const {workerOrigin:host,callback}=profile,staging=profile.name==='staging';
  let step='01 configuration';
  try{
  const u=new URL(req.url),db=e.STORAGE_DB;
@@ -25,7 +25,7 @@ export default {async fetch(req,e){
  const verification='google9c1370eac62a0719.html';
  if(['GET','HEAD'].includes(req.method)){
  const send=body=>new Response(req.method==='HEAD'?null:body,{headers:{'Content-Type':'text/html; charset=utf-8','Cache-Control':'no-store','Content-Security-Policy':"default-src 'none'; style-src 'unsafe-inline'; frame-ancestors 'none'; base-uri 'none'; form-action 'none'",'Referrer-Policy':'no-referrer','X-Content-Type-Options':'nosniff'}});
- if(u.pathname==='/'+verification)return send('google-site-verification: '+verification);
+ if(!staging&&u.pathname==='/'+verification)return send('google-site-verification: '+verification);
  const pages=new Map([
  ['/', ['SAMPRITI CMS Storage',`<p>This service connects the Journal Society’s Google Drive to SAMPRITI CMS for editorial work at Shri Jagannath Medical College &amp; Hospital, Puri.</p>
  <h2>Who connects the account?</h2><p>The designated society officer authorizes the dedicated storage account. Members do not need to connect their personal Google Drive accounts.</p>
@@ -47,7 +47,7 @@ export default {async fetch(req,e){
  <nav><a href="/">SAMPRITI CMS Storage</a><a href="/privacy">Privacy Policy</a><a href="/terms">Terms of Service</a></nav><main><h1>${title}</h1>${body}</main><footer>Journal Society · SJMCH Puri<br><a href="mailto:contact@example.org">contact@example.org</a></footer></html>`);
  }
  }
- if(req.method==='GET'&&u.pathname==='/setup')return page('<form method="post" action="/start"><label>Reconnect code <input required type="password" autocomplete="off" name="code"></label> <button>Reconnect Google Drive</button></form>');
+ if(req.method==='GET'&&u.pathname==='/setup')return page('<form method="post" action="/start"><label>Reconnect code <input required type="password" autocomplete="off" name="code"></label> <button>'+(staging?'Connect staging Drive':'Reconnect Google Drive')+'</button></form>');
  const start=req.method==='POST'&&u.pathname==='/start';
  if(!start&&!(req.method==='GET'&&u.pathname==='/oauth/callback'))return page('Unavailable',404);
  if(!db?.prepare||!e.GOOGLE_CLIENT_ID||!e.GOOGLE_CLIENT_SECRET||!e.DRIVE_OWNER_EMAIL||!e.RECONNECT_CODE||e.RECONNECT_CODE.length<32||!e.DRIVE_KEY||e.DRIVE_KEY===e.RECONNECT_CODE)return page('Setup disabled or configuration missing.',503);
@@ -67,7 +67,7 @@ export default {async fetch(req,e){
  step='04 database initialization';
  await db.prepare('CREATE TABLE IF NOT EXISTS drive_reauth (state TEXT PRIMARY KEY, browser TEXT NOT NULL, expires INTEGER NOT NULL)').run();
  await db.prepare('CREATE TABLE IF NOT EXISTS drive_connection (id INTEGER PRIMARY KEY CHECK(id=1), iv TEXT NOT NULL, ciphertext TEXT NOT NULL, connected INTEGER NOT NULL)').run();
- if(!await db.prepare('SELECT id FROM drive_connection WHERE id=1').first())return page('No existing connection.',409);
+ if(!staging&&!await db.prepare('SELECT id FROM drive_connection WHERE id=1').first())return page('No existing connection.',409);
  await sql('DELETE FROM drive_reauth WHERE expires<=?',Date.now()).run();
  const state=rand(),browser=rand();
  await sql('INSERT INTO drive_reauth VALUES(?,?,?)',state,b64(await digest(browser)),Date.now()+600000).run();
@@ -94,25 +94,53 @@ export default {async fetch(req,e){
  step='09 existing connection';
  const old=await db.prepare('SELECT iv,ciphertext FROM drive_connection WHERE id=1').first();
  const decode=s=>Uint8Array.from(atob(s),c=>c.charCodeAt(0));
+ let saved;
+ if(old){
  const plain=await crypto.subtle.decrypt({name:'AES-GCM',iv:decode(old.iv),additionalData:bytes(host+'|'+owner)},key,decode(old.ciphertext));
- const saved=JSON.parse(new TextDecoder().decode(plain));
- if(!saved.rootId||saved.refreshToken===t.refresh_token||t.refresh_token_expires_in!=null)return page('No fresh unrestricted-duration credential received. Check publishing status.',409);
- const tag='sampriti_root_v1';
+ saved=JSON.parse(new TextDecoder().decode(plain));
+ }
+ if((!staging&&!saved?.rootId)||saved?.refreshToken===t.refresh_token||(!staging&&t.refresh_token_expires_in!=null))return page(staging?'No fresh credential received. Check publishing status.':'No fresh unrestricted-duration credential received. Check publishing status.',409);
+ const tag=staging?'sampriti_staging_root_v1':'sampriti_root_v1';
  const query=new URLSearchParams({q:"trashed=false and 'root' in parents and mimeType='application/vnd.google-apps.folder' and appProperties has { key='purpose' and value='"+tag+"' }",fields:'nextPageToken,files(id,shared,ownedByMe)'});
  step='09 folder search';
  const list=await drive('files?'+query);
  step='10 multiple folder check';
  if(list.nextPageToken||list.files.length>1)throw Error();
- const folder=list.files[0];
- if(!folder||folder.id!==saved.rootId)return page('Original folder not found. Connection unchanged.',409);
+ let folder=list.files[0];
+ if(staging){
+ const identity=()=>db.prepare('SELECT root_id FROM staging_identity WHERE id=1').first();
+ let reserved=(await identity())?.root_id;
+ if(!reserved&&!old&&!folder){
+ const {ids}=await drive('files/generateIds?count=1&space=drive');
+ if(!ids?.[0]||!/^[\w-]+$/.test(ids[0]))throw Error();
+ await sql('UPDATE staging_identity SET root_id=? WHERE id=1 AND root_id IS NULL',ids[0]).run();
+ reserved=(await identity())?.root_id;
+ }
+ if(!reserved||(folder&&folder.id!==reserved))throw Error();
+ if(!old&&!folder){
+ try{
+ folder=await drive('files?fields=id,shared,ownedByMe',{method:'POST',body:JSON.stringify({
+ id:reserved,name:'SAMPRITI CMS Staging',mimeType:'application/vnd.google-apps.folder',appProperties:{purpose:tag},
+ })});
+ }catch(err){
+ if(!(err instanceof HttpFailure)||err.status!==409)throw err;
+ const retry=await drive('files?'+query);
+ if(retry.nextPageToken||retry.files.length!==1)throw Error();
+ folder=retry.files[0];
+ }
+ if(folder?.id!==reserved)throw Error();
+ }
+ }
+ if(!folder||(old&&folder.id!==saved?.rootId))return page('Original folder not found. Connection unchanged.',409);
  step='12 folder privacy check';
  if(!folder.id||folder.shared!==false||folder.ownedByMe!==true)throw Error();
  step='13 encryption';
  const iv=crypto.getRandomValues(new Uint8Array(12));
  const sealed=await crypto.subtle.encrypt({name:'AES-GCM',iv,additionalData:bytes(host+'|'+owner)},key,bytes(JSON.stringify({refreshToken:t.refresh_token,rootId:folder.id})));
  step='14 database save';
- const result=await sql('UPDATE drive_connection SET iv=?, ciphertext=?, connected=? WHERE id=1 AND iv=? AND ciphertext=?',b64(iv),b64(sealed),Date.now(),old.iv,old.ciphertext).run();
+ const result=old?await sql('UPDATE drive_connection SET iv=?, ciphertext=?, connected=? WHERE id=1 AND iv=? AND ciphertext=?',b64(iv),b64(sealed),Date.now(),old.iv,old.ciphertext).run():
+ await sql('INSERT OR IGNORE INTO drive_connection VALUES(1,?,?,?)',b64(iv),b64(sealed),Date.now()).run();
  if(result.meta.changes!==1)return page('Concurrent change. Check connection.',409);
- return page('Reconnected to the same private folder. Remove RECONNECT_CODE from the Worker.',200,'__Host-drive=; Path=/; Secure; HttpOnly; SameSite=Lax; Max-Age=0');
+ return page(staging?'Staging Drive connected. Remove STAGING_RECONNECT_CODE from the Worker.':'Reconnected to the same private folder. Remove RECONNECT_CODE from the Worker.',200,'__Host-drive=; Path=/; Secure; HttpOnly; SameSite=Lax; Max-Age=0');
  }catch(err){return page('Setup stopped at '+step+(err instanceof HttpFailure?' (HTTP '+Number(err.status)+')':''),502)}
 }};

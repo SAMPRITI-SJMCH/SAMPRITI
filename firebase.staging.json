@@ -1,0 +1,13 @@
+{
+  "firestore": {
+    "predeploy": ["node scripts/firebase-staging-guard.mjs firestore"],
+    "rules": "firestore.rules",
+    "indexes": "firestore.indexes.json"
+  },
+  "hosting": {
+    "predeploy": ["node scripts/firebase-staging-guard.mjs hosting"],
+    "public": "dist-staging",
+    "ignore": ["**/.*", "**/node_modules/**"],
+    "rewrites": [{ "source": "**", "destination": "/index.html" }]
+  }
+}

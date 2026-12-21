@@ -1,6 +1,9 @@
 /// <reference types="vite/client" />
 
 interface ImportMetaEnv {
+  readonly VITE_SUBMISSION_WORKER_ORIGIN?: string;
+  readonly VITE_SUBMISSION_FRONTEND_ORIGINS?: string;
+  readonly VITE_LOCAL_SUBMISSION_WORKER?: string;
   readonly VITE_FIREBASE_API_KEY?: string;
   readonly VITE_FIREBASE_AUTH_DOMAIN?: string;
   readonly VITE_FIREBASE_PROJECT_ID?: string;

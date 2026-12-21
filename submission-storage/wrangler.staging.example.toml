@@ -1,0 +1,22 @@
+name = "sampriti-cms-storage-staging"
+main = "worker.ts"
+compatibility_date = "2026-01-01"
+workers_dev = true
+preview_urls = false
+
+[vars]
+STORAGE_PROFILE = "staging"
+FIREBASE_PROJECT_ID = "sampriti-stage-example"
+WORKER_ORIGIN = "https://sampriti-cms-storage-staging.example.workers.dev"
+FRONTEND_ORIGINS = "https://sampriti-stage-example.web.app,https://sampriti-stage-example.firebaseapp.com"
+OAUTH_CALLBACK_URL = "https://sampriti-cms-storage-staging.example.workers.dev/oauth/callback"
+
+[[d1_databases]]
+binding = "STAGING_STORAGE_DB"
+database_name = "sampriti-cms-storage-staging"
+database_id = "00000000-0000-0000-0000-000000000000"
+
+# Secret names only. Provide dedicated staging values through Cloudflare.
+# STAGING_FIREBASE_WEB_API_KEY, STAGING_DRIVE_KEY, STAGING_DRIVE_OWNER_EMAIL
+# STAGING_GOOGLE_CLIENT_ID, STAGING_GOOGLE_CLIENT_SECRET
+# STAGING_RECONNECT_CODE (only while connecting Drive)

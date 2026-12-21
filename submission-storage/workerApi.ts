@@ -3,12 +3,8 @@ import { FirebaseSubmissionAccess } from './firebaseAccess';
 import { readStoragePolicy, validateFileDeclaration, validateFilePrefix, validateOfficePackage } from './policy';
 import { CHUNK_BYTES, StorageError, submissionFolderNames, type BinaryStorageProvider } from './provider';
 import type { StorageEnvironment } from './environment';
+import type { SubmissionProfile } from '../shared/submissionProfile';
 
-export const STORAGE_HOST = 'https://sampriti-cms-storage.editorialteamsampriti.workers.dev';
-const PROJECT = 'union-management-system-e455e';
-const origins = new Set([
-  'https://portal.sampriti.live', `https://${PROJECT}.web.app`, `https://${PROJECT}.firebaseapp.com`,
-]);
 const UUID = /^[0-9a-f]{8}-[0-9a-f]{4}-4[0-9a-f]{3}-[89ab][0-9a-f]{3}-[0-9a-f]{12}$/;
 const LEASE_MS = 10 * 60_000;
 let activeUploadBuffers = 0;
@@ -47,7 +43,7 @@ class RequestFailure extends Error {
   constructor(readonly status: number, message: string) { super(message); }
 }
 
-async function connect(environment: StorageEnvironment) {
+export async function connect(environment: StorageEnvironment, profile: SubmissionProfile) {
   const row = await environment.STORAGE_DB.prepare(
     'SELECT iv,ciphertext FROM drive_connection WHERE id=1',
   ).first<{ iv: string; ciphertext: string }>();
@@ -57,16 +53,23 @@ async function connect(environment: StorageEnvironment) {
   const owner = environment.DRIVE_OWNER_EMAIL.trim().toLowerCase();
   const plaintext = await crypto.subtle.decrypt({
     name: 'AES-GCM', iv: decode(row.iv),
-    additionalData: new TextEncoder().encode(STORAGE_HOST + '|' + owner),
+    additionalData: new TextEncoder().encode(profile.workerOrigin + '|' + owner),
   }, key, decode(row.ciphertext));
   const { refreshToken, rootId } = JSON.parse(new TextDecoder().decode(plaintext));
   if (typeof refreshToken !== 'string' || !refreshToken ||
       typeof rootId !== 'string' || !/^[\w-]+$/.test(rootId)) {
     throw new RequestFailure(503, 'Storage connection unavailable.');
   }
+  if (profile.name === 'staging') {
+    const identity = await environment.STORAGE_DB.prepare(
+      'SELECT root_id FROM staging_identity WHERE id=1',
+    ).first<{ root_id: string | null }>();
+    if (identity?.root_id !== rootId) throw new RequestFailure(503, 'Storage connection unavailable.');
+  }
   const provider = new DriveStorageProvider({
     clientId: environment.GOOGLE_CLIENT_ID, clientSecret: environment.GOOGLE_CLIENT_SECRET, refreshToken,
   });
+  if (profile.name === 'staging') await provider.requireOwner(owner);
   await provider.requirePrivate(rootId, true);
   return { provider, rootId, requirePrivate: (id: string) => provider.requirePrivate(id) };
 }
@@ -95,12 +98,15 @@ async function readBody(request: Request, size: number) {
 export async function handleSubmissionRequest(
   request: Request,
   environment: StorageEnvironment,
-  access: Access = new FirebaseSubmissionAccess(PROJECT, environment.FIREBASE_WEB_API_KEY ?? ''),
-  openStorage: (env: StorageEnvironment) => Promise<{
+  profile: SubmissionProfile,
+  access?: Access,
+  openStorage?: (env: StorageEnvironment) => Promise<{
     provider: BinaryStorageProvider; rootId: string; requirePrivate: (id: string) => Promise<void>;
-  }> = connect,
-  allowedOrigins: ReadonlySet<string> = origins,
+  }>,
 ): Promise<Response> {
+  const allowedOrigins = profile.frontendOrigins;
+  access ??= new FirebaseSubmissionAccess(profile.project, environment.FIREBASE_WEB_API_KEY ?? '');
+  openStorage ??= (env) => connect(env, profile);
   const origin = request.headers.get('Origin');
   const headers = new Headers({
     'Cache-Control': 'private, no-store',
@@ -175,10 +181,12 @@ export async function handleSubmissionRequest(
       provider: 'drive', name: stored.name, sizeBytes: stored.bytes, contentType: stored.mime,
       storagePath: id, url: '', uploadedAt: new Date(stored.created).toISOString(),
     });
-    if (file) {
-      requireMatch(file);
+    if (file) requireMatch(file);
+    const contentLength = request.headers.get('Content-Length');
+    if (contentLength !== null && Number(contentLength) !== declaration.sizeBytes) {
+      throw new RequestFailure(400, 'File size mismatch.');
     }
-    if (activeUploadBuffers >= 3) throw new RequestFailure(429, 'Storage is busy. Retry shortly.');
+    if (activeUploadBuffers >= 2) throw new RequestFailure(429, 'Storage is busy. Retry shortly.');
     activeUploadBuffers++;
     holdingBuffer = true;
     const bytes = await readBody(request, declaration.sizeBytes);
