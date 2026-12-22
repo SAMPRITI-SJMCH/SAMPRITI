@@ -120,10 +120,10 @@ test('a task-wide reviewer retains participant-scoped projects and milestones', 
 });
 
 test('a scoped Coordinator can add dependent tasks and sync complete project progress', { tag: '@save-regression' }, async ({
-  page, expectedFirestoreCommitDenials,
+  page, request,
 }) => {
   test.setTimeout(120000);
-  expectedFirestoreCommitDenials.push('audit_logs', 'audit_logs');
+
   await login(page, 'secretary', '/projects');
   await expect(page.getByRole('heading', { name: 'Projects & Editions' })).toBeVisible();
   const title = `Scoped Newsletter Progress (${Date.now()})`;
@@ -161,7 +161,7 @@ test('a scoped Coordinator can add dependent tasks and sync complete project pro
     });
   }, projectId);
   expect(firstTask.notificationWarning).toBe(true);
-  expect(firstTask.warnings).toEqual(['notifications', 'audit']);
+  expect(firstTask.warnings).toEqual(['notifications']);
 
   const dependentTask = await page.evaluate(async ({ project, prerequisite }) => {
     const { backendApi } = await import('/src/services/functions/backendApi.ts');
@@ -180,6 +180,15 @@ test('a scoped Coordinator can add dependent tasks and sync complete project pro
   }, { project: projectId, prerequisite: firstTask.taskId });
   expect(dependentTask.taskId).toBeTruthy();
   expect(dependentTask.notificationWarning).toBe(true);
+  expect(dependentTask.warnings).toEqual(['notifications']);
+
+  for (const taskId of [firstTask.taskId, dependentTask.taskId]) {
+    const audit = await queryDemoDocuments(request, 'audit_logs', 'targetId', taskId);
+    expect(audit).toHaveLength(1);
+    expect(audit[0].fields.action.stringValue).toBe('task.created');
+    expect(audit[0].fields.actorUid.stringValue).toBe('demo_coordinator_1');
+    expect(audit[0].fields.targetType.stringValue).toBe('task');
+  }
 
   const summary = await page.evaluate(async id => {
     const { getFirebaseClient } = await import('/src/services/firebase/client.ts');
