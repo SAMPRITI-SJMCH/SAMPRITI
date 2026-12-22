@@ -8,9 +8,14 @@ permissions:
 
 jobs:
   acceptance:
-    name: Playwright and Firebase Emulators
+    name: Browser Acceptance (${{ matrix.browser }})
     runs-on: ubuntu-latest
     timeout-minutes: 60
+
+    strategy:
+      fail-fast: false
+      matrix:
+        browser: [desktop, mobile]
 
     steps:
       - uses: actions/checkout@v7
@@ -37,18 +42,23 @@ jobs:
         run: npm install --global firebase-tools@15.37.0
 
       - name: Install Playwright browsers
-        run: npx playwright install --with-deps
+        run: npx playwright install --with-deps chromium
 
       - name: Run browser acceptance tests
-        run: npm run test:browser
+        run: |
+          node tests/browser/preflight.mjs
+          firebase emulators:exec --only auth,firestore,storage --project demo-sampriti-local-test "node tests/browser/local.mjs --project=${{ matrix.browser }}"
 
       - name: Upload browser failure reports
         if: failure()
         uses: actions/upload-artifact@v4
         with:
-          name: playwright-failure-report
+          name: playwright-failure-${{ matrix.browser }}
           path: |
             playwright-report/
             test-results/
+            firestore-debug.log
+            firebase-debug*.log
+            ui-debug.log
           retention-days: 7
           if-no-files-found: ignore
