@@ -444,6 +444,16 @@ service cloud.firestore {
         );
     }
 
+    function canAuditCoordinatedTask(tData) {
+      return ('projectId' in tData)
+        && tData.projectId is string
+        && tData.projectId != ''
+        && BB(tData.projectId)
+        && AM(AL(tData.projectId))
+        && AV(AL(tData.projectId))
+        && (!('sessionId' in tData) || X(tData.sessionId));
+    }
+
     // canWriteAuditEntry
     function HM(mData) {
       return mData.status == 'active'
@@ -476,6 +486,15 @@ service cloud.firestore {
             && exists(/databases/$(database)/documents/task_submissions/$(G().targetId))
             && exists(/databases/$(database)/documents/tasks/$(FQ().taskId))
             && CL(get(/databases/$(database)/documents/tasks/$(FQ().taskId)).data)
+          )
+          || (
+            DD() in ['task.created', 'task.updated']
+            && ('targetType' in G())
+            && G().targetType == 'task'
+            && ('targetId' in G())
+            && G().targetId is string
+            && exists(/databases/$(database)/documents/tasks/$(G().targetId))
+            && canAuditCoordinatedTask(get(/databases/$(database)/documents/tasks/$(G().targetId)).data)
           )
           || (
             DD() in ['project.coordinator_updated', 'project.milestone_updated']

@@ -5804,3 +5804,184 @@ describe('v1 release stabilization', () => {
     await assertFails(updateDoc(doc(admin, 'institutional_reports/legacy'), { status: 'finalized' }));
   });
 });
+
+
+describe('Project-scoped task audit authorization', () => {
+  it('allows scoped coordinators and rejects unauthorized task audits', async () => {
+    await testEnv.withSecurityRulesDisabled(async (ctx) => {
+      const db = ctx.firestore();
+
+      await setDoc(doc(db, 'projects', 'audit_project'), {
+        status: 'active',
+        coordinatorUids: ['mem1'],
+      });
+
+      await setDoc(doc(db, 'projects', 'other_project'), {
+        status: 'active',
+        coordinatorUids: ['mem2'],
+      });
+
+      await setDoc(doc(db, 'projects', 'archived_project'), {
+        status: 'archived',
+        coordinatorUids: ['mem1'],
+      });
+
+      await setDoc(doc(db, 'tasks', 'audit_task'), {
+        projectId: 'audit_project',
+      });
+
+      await setDoc(doc(db, 'tasks', 'other_task'), {
+        projectId: 'other_project',
+        projectCoordinatorUids: ['mem1'],
+      });
+
+      await setDoc(doc(db, 'tasks', 'archived_task'), {
+        projectId: 'archived_project',
+      });
+
+      await setDoc(doc(db, 'tasks', 'orphan_task'), {
+        projectId: 'missing_project',
+      });
+    });
+
+    const coordinator = testEnv.authenticatedContext('mem1', {
+      email: 'mem1@example.org',
+      email_verified: true,
+    }).firestore();
+
+    const outsider = testEnv.authenticatedContext('mem2', {
+      email: 'mem2@example.org',
+      email_verified: true,
+    }).firestore();
+
+    const entry = {
+      actorUid: 'mem1',
+      actorRole: 'member',
+      action: 'task.created',
+      targetType: 'task',
+      targetId: 'audit_task',
+      createdAt: 'now',
+      details: {},
+    };
+
+    const audit = (id: string) =>
+      doc(coordinator, 'audit_logs', id);
+
+    await assertSucceeds(setDoc(audit('scoped_create'), entry));
+
+    await assertSucceeds(setDoc(audit('scoped_update'), {
+      ...entry,
+      action: 'task.updated',
+    }));
+
+    for (const targetId of [
+      'other_task',
+      'archived_task',
+      'orphan_task',
+      'missing_task',
+      'task1',
+    ]) {
+      await assertFails(setDoc(audit('denied_' + targetId), {
+        ...entry,
+        targetId,
+      }));
+    }
+
+    await assertFails(setDoc(audit('wrong_type'), {
+      ...entry,
+      targetType: 'project',
+    }));
+
+    await assertFails(setDoc(audit('forged_uid'), {
+      ...entry,
+      actorUid: 'mem2',
+    }));
+
+    await assertFails(setDoc(audit('forged_role'), {
+      ...entry,
+      actorRole: 'super_admin',
+    }));
+
+    await assertFails(setDoc(
+      doc(outsider, 'audit_logs', 'outsider'),
+      { ...entry, actorUid: 'mem2' }
+    ));
+
+    await assertFails(updateDoc(audit('scoped_create'), {
+      action: 'task.updated',
+    }));
+
+    await assertFails(deleteDoc(audit('scoped_create')));
+
+    await testEnv.withSecurityRulesDisabled(async (ctx) => {
+      await updateDoc(
+        doc(ctx.firestore(), 'projects', 'audit_project'),
+        { coordinatorUids: ['mem2'] }
+      );
+    });
+
+    await assertFails(setDoc(audit('revoked_coordinator'), entry));
+
+    // Verify academic-session archival restrictions.
+    await testEnv.withSecurityRulesDisabled(async (ctx) => {
+      const db = ctx.firestore();
+
+      await setDoc(doc(db, 'academic_sessions', 'audit_session'), {
+        status: 'active',
+      });
+
+      await updateDoc(doc(db, 'projects', 'audit_project'), {
+        coordinatorUids: ['mem1'],
+        sessionId: 'audit_session',
+      });
+
+      await setDoc(doc(db, 'projects', 'independent_audit_project'), {
+        status: 'active',
+        coordinatorUids: ['mem1'],
+      });
+
+      await setDoc(doc(db, 'tasks', 'direct_session_task'), {
+        projectId: 'independent_audit_project',
+        sessionId: 'audit_session',
+      });
+
+      await setDoc(doc(db, 'tasks', 'unaffected_audit_task'), {
+        projectId: 'independent_audit_project',
+      });
+    });
+
+    await assertSucceeds(setDoc(audit('active_project_session'), entry));
+
+    await assertSucceeds(setDoc(audit('active_direct_session'), {
+      ...entry,
+      targetId: 'direct_session_task',
+    }));
+
+    await testEnv.withSecurityRulesDisabled(async (ctx) => {
+      await updateDoc(
+        doc(ctx.firestore(), 'academic_sessions', 'audit_session'),
+        { status: 'archived' }
+      );
+    });
+
+    for (const action of ['task.created', 'task.updated']) {
+      await assertFails(setDoc(audit('archived_project_' + action), {
+        ...entry,
+        action,
+      }));
+
+      await assertFails(setDoc(audit('archived_direct_' + action), {
+        ...entry,
+        action,
+        targetId: 'direct_session_task',
+      }));
+
+      await assertSucceeds(setDoc(audit('unaffected_' + action), {
+        ...entry,
+        action,
+        targetId: 'unaffected_audit_task',
+      }));
+    }
+
+  });
+});

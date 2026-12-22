@@ -308,6 +308,16 @@ service cloud.firestore {
         );
     }
 
+    function canAuditCoordinatedTask(tData) {
+      return ('projectId' in tData)
+        && tData.projectId is string
+        && tData.projectId != ''
+        && projectExists(tData.projectId)
+        && isProjectCoordinatorData(projectData(tData.projectId))
+        && projectNotArchivedData(projectData(tData.projectId))
+        && (!('sessionId' in tData) || sessionNotArchived(tData.sessionId));
+    }
+
     function canWriteAuditEntry(mData) {
       return mData.status == 'active'
         && mData.role in ['super_admin', 'secretary', 'member']
@@ -339,6 +349,15 @@ service cloud.firestore {
             && exists(/databases/$(database)/documents/task_submissions/$(request.resource.data.targetId))
             && exists(/databases/$(database)/documents/tasks/$(get(/databases/$(database)/documents/task_submissions/$(request.resource.data.targetId)).data.taskId))
             && isTaskAssignedReviewer(get(/databases/$(database)/documents/tasks/$(get(/databases/$(database)/documents/task_submissions/$(request.resource.data.targetId)).data.taskId)).data)
+          )
+          || (
+            request.resource.data.action in ['task.created', 'task.updated']
+            && ('targetType' in request.resource.data)
+            && request.resource.data.targetType == 'task'
+            && ('targetId' in request.resource.data)
+            && request.resource.data.targetId is string
+            && exists(/databases/$(database)/documents/tasks/$(request.resource.data.targetId))
+            && canAuditCoordinatedTask(get(/databases/$(database)/documents/tasks/$(request.resource.data.targetId)).data)
           )
           || (
             request.resource.data.action in ['project.coordinator_updated', 'project.milestone_updated']
