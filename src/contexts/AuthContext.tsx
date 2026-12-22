@@ -2,6 +2,7 @@ import React, { createContext, useContext, useEffect, useState, useCallback, use
 import { APP_CONFIG } from '@/config/app.config';
 import {
   FIREBASE_DATABASE_ID,
+  USE_FIREBASE_EMULATORS,
   getFirebaseWebConfig,
   getMissingFirebaseEnvKeys,
   isFirebaseConfigured,
@@ -44,6 +45,8 @@ const AuthContext = createContext<AuthContextValue | null>(null);
 const BACKEND_TIMEOUT_MS = 15000;
 
 async function diagnoseFirestoreConnectivity(uid: string): Promise<string | null> {
+  // Keep local emulator diagnostics isolated from production endpoints.
+  if (USE_FIREBASE_EMULATORS) return null;
   try {
     const { auth } = getFirebaseClient();
     const token = await auth.currentUser?.getIdToken();
