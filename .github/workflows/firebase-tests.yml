@@ -1,0 +1,50 @@
+name: Firebase Rules Tests
+
+on:
+  workflow_dispatch:
+  pull_request:
+    paths:
+      - 'firestore.rules'
+      - 'rules/**'
+      - 'tests/rules/**'
+      - 'firebase.json'
+      - 'package.json'
+      - 'package-lock.json'
+      - '.github/workflows/firebase-tests.yml'
+
+permissions:
+  contents: read
+
+jobs:
+  firestore:
+    name: Firestore Security Rules
+    runs-on: ubuntu-latest
+    timeout-minutes: 20
+
+    steps:
+      - uses: actions/checkout@v7
+        with:
+          persist-credentials: false
+
+      - uses: actions/setup-node@v7
+        with:
+          node-version: '22'
+          cache: npm
+
+      - uses: actions/setup-java@v5
+        with:
+          distribution: temurin
+          java-version: '25'
+
+      - name: Install dependencies
+        run: npm ci
+
+      - name: Install Firebase CLI
+        run: npm install --global firebase-tools
+
+      - name: Test rules using local emulator
+        run: |
+          firebase emulators:exec \
+            --only firestore \
+            --project demo-sampriti-local-test \
+            "npm run test:rules"
