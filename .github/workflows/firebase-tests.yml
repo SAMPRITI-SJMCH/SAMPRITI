@@ -5,6 +5,7 @@ on:
   pull_request:
     paths:
       - 'firestore.rules'
+      - 'storage.rules'
       - 'rules/**'
       - 'tests/rules/**'
       - 'firebase.json'
@@ -17,7 +18,7 @@ permissions:
 
 jobs:
   firestore:
-    name: Firestore Security Rules
+    name: Firestore and Storage Security Rules
     runs-on: ubuntu-latest
     timeout-minutes: 20
 
@@ -28,7 +29,7 @@ jobs:
 
       - uses: actions/setup-node@v7
         with:
-          node-version: '22'
+          node-version: '24'
           cache: npm
 
       - uses: actions/setup-java@v5
@@ -45,6 +46,6 @@ jobs:
       - name: Test rules using local emulator
         run: |
           firebase emulators:exec \
-            --only firestore \
-            --project demo-sampriti-local-test \
+            --only firestore,storage \
+            --project demo-sampriti-rules-test \
             "npm run test:rules"
