@@ -1,0 +1,27 @@
+name: Bug report
+description: Report a reproducible non-security defect
+title: "[Bug]: "
+body:
+  - type: markdown
+    attributes:
+      value: Do not include credentials, private records or security vulnerabilities. See SECURITY.md for private reporting.
+  - type: textarea
+    id: description
+    attributes:
+      label: Problem and expected behavior
+    validations:
+      required: true
+  - type: textarea
+    id: reproduction
+    attributes:
+      label: Steps to reproduce using synthetic data
+    validations:
+      required: true
+  - type: input
+    id: revision
+    attributes:
+      label: Revision and environment
+  - type: textarea
+    id: diagnostics
+    attributes:
+      label: Redacted diagnostics
