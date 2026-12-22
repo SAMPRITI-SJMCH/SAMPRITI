@@ -30,3 +30,9 @@ service-account*.json
 /submission-storage/.wrangler/
 /submission-storage/wrangler.staging.local.toml
 /dist-staging/
+
+# Local SAMPRITI operational artifacts
+/acceptance-artifacts/
+/SAMPRITI-Drive-Public.txt
+/SAMPRITI_PRODUCTION_READINESS_669f735.md
+/ntent .srcconfigfirebaseTarget.ts

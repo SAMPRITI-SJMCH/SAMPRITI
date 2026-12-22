@@ -1,0 +1,12 @@
+title = "SAMPRITI Secret Scanning Configuration"
+
+[extend]
+useDefault = true
+
+[[allowlists]]
+description = "Verified internal project milestone identifier"
+targetRules = ["generic-api-key"]
+condition = "AND"
+paths = ['''(^|[/\\])src[/\\]config[/\\]defaultProjectTemplates\.ts$''']
+regexTarget = "line"
+regexes = ['''^\s*(key|milestoneKey)\s*:\s*["']m3_compilation_approval["'],?\s*$''']
