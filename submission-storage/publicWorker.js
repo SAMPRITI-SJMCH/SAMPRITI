@@ -44,7 +44,7 @@ export default {async fetch(req,e,profile){
  const [title,body]=entry;
  return send(`<!doctype html><html lang="en"><meta charset="utf-8"><meta name="viewport" content="width=device-width,initial-scale=1"><title>${title} | SAMPRITI</title>
  <style>body{margin:auto;max-width:660px;padding:5vh 6vw;background:#fbf8ef;color:#152e45;font:17px/1.65 system-ui}nav,footer{border-block:1px solid #c8b997;padding:16px 0;font-size:15px}nav{display:flex;flex-wrap:wrap;gap:1rem}a{color:#15565a;overflow-wrap:anywhere}h1,h2{font-family:Georgia,serif;line-height:1.15}h1{font-size:clamp(32px,6vw,50px)}h2{font-size:24px;margin-top:32px}footer{margin-top:38px}</style>
- <nav><a href="/">SAMPRITI CMS Storage</a><a href="/privacy">Privacy Policy</a><a href="/terms">Terms of Service</a></nav><main><h1>${title}</h1>${body}</main><footer>Journal Society · SJMCH Puri<br><a href="mailto:contact@example.org">contact@example.org</a></footer></html>`);
+ <nav><a href="/">SAMPRITI CMS Storage</a><a href="/privacy">Privacy Policy</a><a href="/terms">Terms of Service</a></nav><main><h1>${title}</h1>${body}</main><footer>Journal Society · SJMCH Puri<br><a href="https://sampriti.live">Society website</a></footer></html>`);
  }
  }
  if(req.method==='GET'&&u.pathname==='/setup')return page('<form method="post" action="/start"><label>Reconnect code <input required type="password" autocomplete="off" name="code"></label> <button>'+(staging?'Connect staging Drive':'Reconnect Google Drive')+'</button></form>');
