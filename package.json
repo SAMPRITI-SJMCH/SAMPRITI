@@ -18,7 +18,7 @@
     "test:rules": "vitest run tests/rules"
   },
   "dependencies": {
-    "firebase": "^11.3.0",
+    "firebase": "^13.5.1",
     "jose": "^6.3.1",
     "jspdf": "^4.2.1",
     "lucide-react": "^0.475.0",
@@ -29,7 +29,7 @@
     "recharts": "^2.15.1"
   },
   "devDependencies": {
-    "@firebase/rules-unit-testing": "^4.0.1",
+    "@firebase/rules-unit-testing": "^6.0.0",
     "@playwright/test": "^1.66.1",
     "@types/qrcode": "^1.5.6",
     "@types/react": "^18.3.0",
