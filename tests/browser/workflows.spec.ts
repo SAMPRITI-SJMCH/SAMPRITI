@@ -71,7 +71,7 @@ test('simultaneous room bookings: one winner; ordinary agenda suggestion persist
     const outcomes = await Promise.allSettled([api.createOrProposeMeetingSpark(data),
       api.createOrProposeMeetingSpark({...data, startAt: '2030-01-01T10:30:00Z'})]);
     return outcomes.map(r => r.status === 'fulfilled' ? r.value.id : String(r.reason));
-  }, info.project.name);
+  }, `${info.project.name}-${info.repeatEachIndex}`);
   expect(result.filter(x => x.startsWith('mtg_')), JSON.stringify(result)).toHaveLength(1);
   expect(result.some(x => /room slot conflict/i.test(x)),JSON.stringify(result)).toBe(true);
   const route = '/meetings/' + result.find(x => x.startsWith('mtg_'));
