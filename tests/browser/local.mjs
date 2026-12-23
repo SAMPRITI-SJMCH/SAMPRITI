@@ -23,6 +23,9 @@ Object.assign(process.env, {
   VITE_FIREBASE_AUTH_DOMAIN: '127.0.0.1', VITE_FIREBASE_STORAGE_BUCKET: project + '.appspot.com',
   VITE_FIREBASE_MESSAGING_SENDER_ID: '12345', VITE_FIREBASE_APP_ID: 'demo-app',
   SAMPRITI_BROWSER: 'isolated',
+  SAMPRITI_BROWSER_SINGLE_PROJECT: process.argv.slice(2).some(
+    arg => /^--project=(desktop|mobile)$/.test(arg)
+  ) ? 'true' : 'false',
 });
 if (process.argv.some((arg) => arg.includes('submissionFiles.spec.ts'))) {
   process.env.SAMPRITI_SUBMISSION_BROWSER = 'isolated';
