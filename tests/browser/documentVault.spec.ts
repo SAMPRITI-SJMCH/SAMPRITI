@@ -142,8 +142,17 @@ test('new issuance and revocation update authenticated QR status with the snapsh
   await login(page, 'superadmin', '/certificates');
   await page.getByRole('button', { name: /Awaiting Approval/ }).click();
   const heading = page.getByRole('heading', { name: new RegExp(title) });
-  await page.getByRole('button', { name: 'Approve (Officer)' }).click();
+  await expect(heading).toBeVisible();
+  const approvalCard = heading.locator('../../..');
+  await approvalCard.getByRole('button', { name: 'Approve (Officer)', exact: true }).click();
   await expect(page.getByText('Approval recorded.')).toBeVisible();
+
+  await expect.poll(async () => {
+    const saved = await db.collection('certificates').doc(id).get();
+    return saved.data()?.status;
+  }).toBe('approved');
+
+  await expect(heading).toHaveCount(0);
   await page.getByRole('button', { name: /Approved & Ready/ }).click();
   await heading.locator('../..').getByRole('button', { name: 'Issue Official Certificate' }).click();
   await expect(page.getByText(/Issued .+Vault Test Member/)).toBeVisible();
