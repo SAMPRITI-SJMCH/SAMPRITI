@@ -29,6 +29,7 @@ export function validateWorkflowDefinition(definition: WorkflowDefinition): read
   const errors: string[] = [];
   const states = new Set(definition.states);
   if (states.size !== definition.states.length) errors.push('Workflow states must be unique.');
+  if (definition.states.some((state) => !state.trim())) errors.push('Workflow states must be non-empty.');
   if (!states.has(definition.initialState)) errors.push('Initial state must be declared.');
   const transitionKeys = new Set<string>();
   for (const transition of definition.transitions) {
