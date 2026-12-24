@@ -14,6 +14,10 @@ Experimental, unpublished, and not yet integrated into the SAMPRITI application.
 - Deny-overrides semantics and default deny.
 - Last-active-administrator invariant.
 
+## Attribute condition semantics
+
+Attribute paths are flat keys in one of three namespaces: `principal.key`, `resource.key`, or `context.key`. Nested paths are not resolved. `equals` and `not_equals` require an explicitly supplied scalar value and never match a missing attribute. `in` requires an array value and a present attribute. `exists` requires an explicit boolean (`true` for present, `false` for absent); an omitted or malformed value fails closed.
+
 ## Example
 
 ```ts
