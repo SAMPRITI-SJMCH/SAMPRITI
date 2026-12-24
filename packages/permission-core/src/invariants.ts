@@ -9,6 +9,7 @@ export function assertLastActiveAdministratorRetained(params: {
   next: AdministratorState;
   administratorRole?: string;
   activeStatus?: string;
+  activeAdministratorCount: number;
 }): void {
   const administratorRole = params.administratorRole ?? 'admin';
   const activeStatus = params.activeStatus ?? 'active';
