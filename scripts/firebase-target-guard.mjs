@@ -28,7 +28,7 @@ export async function assertDemoHub(project, endpoints, env = process.env) {
     throw new Error('A credential-free Firebase demo emulator process is required.');
   }
   const hub = env.FIREBASE_EMULATOR_HUB;
-  if (!/^127\\.0\\.0\\.1:[0-9]{1,5}$/.test(hub || '')) throw new Error('Missing loopback emulator hub.');
+  if (!/^127\.0\.0\.1:[0-9]{1,5}$/.test(hub || '')) throw new Error('Missing loopback emulator hub.');
   const locator = JSON.parse(readFileSync(join(tmpdir(), `hub-${project}.json`), 'utf8'));
   if (!locator.origins?.includes('http://' + hub)) throw new Error('The hub does not belong to the demo project.');
   const options = { redirect: 'error', signal: AbortSignal.timeout(5000) };
