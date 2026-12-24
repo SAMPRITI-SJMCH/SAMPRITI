@@ -16,6 +16,11 @@ describe('workflow-core', () => {
   it('rejects undeclared states and empty actions', () => {
     expect(validateWorkflowDefinition({ initialState: 'draft', states: ['draft'], transitions: [{ from: 'draft', to: 'x', action: ' ' }] })).toHaveLength(2);
   });
+  it('rejects empty or whitespace-only workflow states', () => {
+    expect(validateWorkflowDefinition({
+      initialState: 'draft', states: ['draft', '  '], transitions: [],
+    })).toContain('Workflow states must be non-empty.');
+  });
   it('rejects empty role allow-lists and duplicate state/action transitions', () => {
     expect(validateWorkflowDefinition({ initialState: 'draft', states: ['draft'], transitions: [
       { from: 'draft', to: 'draft', action: 'go', roles: [] },
