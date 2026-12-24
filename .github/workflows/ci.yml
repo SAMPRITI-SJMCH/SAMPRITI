@@ -48,5 +48,8 @@ jobs:
       - name: Build application
         run: npm run build
 
+      - name: Build reusable core packages
+        run: npm run packages:build
+
       - name: Build Firebase Functions
         run: npm run functions:build
