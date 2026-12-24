@@ -245,6 +245,23 @@ service cloud.firestore {
             && ('type' in request.resource.data)
             && customRoleNotificationTypeAllowed(mData, request.resource.data.type)
           )
+          // Published minutes notices are limited to the finalized meeting audience.
+          || (
+            mData.role in ['super_admin', 'secretary']
+            && request.resource.data.type == 'meeting_minutes_approved'
+            && request.resource.data.sourceType == 'meeting'
+            && request.resource.data.sourceId is string
+            && exists(/databases/$(database)/documents/meetings/$(request.resource.data.sourceId))
+            && get(/databases/$(database)/documents/meetings/$(request.resource.data.sourceId)).data.status == 'finalized'
+            && get(/databases/$(database)/documents/meetings/$(request.resource.data.sourceId)).data.minutesStatus == 'finalized'
+            && (
+              get(/databases/$(database)/documents/meetings/$(request.resource.data.sourceId)).data.visibility == 'all_members'
+              || request.resource.data.recipientUid in get(/databases/$(database)/documents/meetings/$(request.resource.data.sourceId)).data.invitedUids
+            )
+            && exists(/databases/$(database)/documents/meeting_minutes/$(request.resource.data.sourceId))
+            && get(/databases/$(database)/documents/meeting_minutes/$(request.resource.data.sourceId)).data.status == 'finalized'
+            && get(/databases/$(database)/documents/meeting_minutes/$(request.resource.data.sourceId)).data.publishedToAudience == true
+          )
           || (
             request.resource.data.type == 'submission_received'
             && (
