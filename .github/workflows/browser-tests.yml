@@ -18,7 +18,7 @@ jobs:
         include:
           - browser: desktop
             suite: desktop-core
-            args: '--project=desktop --grep-invert workflows\.spec\.ts'
+            args: '--project=desktop --grep-invert workflows\\.spec\\.ts'
           - browser: desktop
             suite: desktop-workflows
             args: 'workflows.spec.ts --project=desktop'
@@ -36,10 +36,11 @@ jobs:
           node-version: '22'
           cache: npm
 
+      # Current Firestore Emulator releases require JDK 25.
       - uses: actions/setup-java@v5
         with:
           distribution: temurin
-          java-version: '21'
+          java-version: '25'
 
       - name: Install dependencies
         run: npm ci
@@ -48,7 +49,7 @@ jobs:
         run: npm ci --prefix functions
 
       - name: Install Firebase CLI
-        run: npm install --global firebase-tools@15.37.0
+        run: npm install --global firebase-tools@15.40.0
 
       - name: Install Playwright browsers
         run: npx playwright install --with-deps chromium
