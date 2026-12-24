@@ -177,7 +177,7 @@ Documentation, accessibility, testing, security and usability are potential area
 
 ## License
 
-The project is undergoing preparation for open-source publication. Licensing and institutional authorization must be finalized before public distribution. No open-source license is granted by this README.
+The software is intended for release under the [Apache License 2.0](LICENSE), subject to final publication authorization. Institutional branding, confidential records, production credentials and member data are not included in the software license.
 
 ---
 
