@@ -24,7 +24,24 @@ export const test = base.extend<{ guard: void; expectedFirestoreCommitDenials: s
       return route.abort();
     });
     page.on('pageerror', e => errors.push(e.message));
-    page.on('console', m => { if (m.type() === 'error') errors.push(m.text() + ' ' + m.location().url.split('?')[0]); });
+    page.on('console', m => {
+      if (m.type() !== 'error') return;
+      const source = m.location().url;
+      // Firestore's WebChannel can return HTTP 400 for its empty TYPE=terminate
+      // cleanup POST when an authenticated client is signed out during a test.
+      // This is transport teardown, not a Firestore document write. Keep every
+      // other Firestore console error visible to the guard.
+      if (source) {
+        try {
+          const url = new URL(source);
+          if (url.origin === 'http://127.0.0.1:8080'
+            && url.pathname === '/google.firestore.v1.Firestore/Write/channel'
+            && url.searchParams.get('TYPE') === 'terminate'
+            && m.text().includes('400 (Bad Request)')) return;
+        } catch { /* retain malformed/unexpected console errors */ }
+      }
+      errors.push(m.text() + ' ' + source.split('?')[0]);
+    });
     page.on('response', response => {
       if (response.status() !== 403 || response.url().split('?')[0] !== commitUrl) return;
       const body = response.request().postDataJSON() as { writes?: Array<{ update?: { name: string } }> };
