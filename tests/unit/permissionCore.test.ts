@@ -40,9 +40,21 @@ describe('permission-core policy evaluation', () => {
     const policy = { id: 'missing', effect: 'allow' as const, roles: ['editor'], actions: ['article.publish'], resourceTypes: ['article'], conditions: [{ path: 'resource.owner', operator: 'not_equals' as const, value: 'u1' }] };
     expect(evaluatePermission([policy], context).allowed).toBe(false);
   });
+  it('does not let an omitted equality value match a missing attribute', () => {
+    const policy = { id: 'missing-equals', effect: 'allow' as const, roles: ['editor'], actions: ['article.publish'], resourceTypes: ['article'], conditions: [{ path: 'resource.owner', operator: 'equals' as const }] };
+    expect(evaluatePermission([policy], context).allowed).toBe(false);
+  });
+  it('requires an explicit boolean for existence checks', () => {
+    const policy = { id: 'invalid-exists', effect: 'allow' as const, roles: ['editor'], actions: ['article.publish'], resourceTypes: ['article'], conditions: [{ path: 'resource.owner', operator: 'exists' as const }] };
+    expect(evaluatePermission([policy], context).allowed).toBe(false);
+  });
   it('supports explicit absence checks', () => {
     const policy = { id: 'absent', effect: 'allow' as const, roles: ['editor'], actions: ['article.publish'], resourceTypes: ['article'], conditions: [{ path: 'resource.owner', operator: 'exists' as const, value: false }] };
     expect(evaluatePermission([policy], context).allowed).toBe(true);
+  });
+  it('does not resolve nested paths from flat attribute bags', () => {
+    const policy = { id: 'nested', effect: 'allow' as const, roles: ['editor'], actions: ['article.publish'], resourceTypes: ['article'], conditions: [{ path: 'resource.owner.id', operator: 'equals' as const, value: 'u1' }] };
+    expect(evaluatePermission([policy], context).allowed).toBe(false);
   });
   it('supports membership conditions', () => {
     const policy = { id: 'env', effect: 'allow' as const, roles: ['editor'], actions: ['article.publish'], resourceTypes: ['article'], conditions: [{ path: 'context.environment', operator: 'in' as const, value: ['test', 'staging'] }] };
@@ -78,4 +90,3 @@ describe('last active administrator invariant', () => {
     })).not.toThrow();
   });
 });
-
