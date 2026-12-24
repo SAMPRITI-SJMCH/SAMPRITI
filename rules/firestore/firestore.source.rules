@@ -235,7 +235,8 @@ service cloud.firestore {
           || validInternalActionRoute(request.resource.data.actionRoute)
         )
         && (
-          mData.role in ['super_admin', 'secretary']
+          (mData.role in ['super_admin', 'secretary']
+            && (!('type' in request.resource.data) || request.resource.data.type != 'meeting_minutes_approved'))
           || (
             mData.role == 'member'
             && ('customRoleId' in mData)
@@ -243,6 +244,7 @@ service cloud.firestore {
             && customRoleExists(mData.customRoleId)
             && roleCanSendNotification(customRoleData(mData.customRoleId))
             && ('type' in request.resource.data)
+            && request.resource.data.type != 'meeting_minutes_approved'
             && customRoleNotificationTypeAllowed(mData, request.resource.data.type)
           )
           // Published minutes notices are limited to the finalized meeting audience.
