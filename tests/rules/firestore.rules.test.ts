@@ -5985,3 +5985,104 @@ describe('Project-scoped task audit authorization', () => {
 
   });
 });
+
+
+describe('Published meeting-minutes notification audience', () => {
+  beforeEach(async () => {
+    await testEnv.withSecurityRulesDisabled(async (ctx) => {
+      const db = ctx.firestore();
+      await setDoc(doc(db, 'meetings', 'mtg_public_minutes'), {
+        id: 'mtg_public_minutes',
+        status: 'finalized',
+        minutesStatus: 'finalized',
+        visibility: 'participants_only',
+        invitedUids: ['mem1'],
+      });
+      await setDoc(doc(db, 'meeting_minutes', 'mtg_public_minutes'), {
+        id: 'mtg_public_minutes',
+        meetingId: 'mtg_public_minutes',
+        status: 'finalized',
+        publishedToAudience: true,
+      });
+    });
+  });
+
+  it('allows staff to notify an invited active member only after minutes are finalized and published', async () => {
+    const secDb = testEnv.authenticatedContext('sec1').firestore();
+    const notification = {
+      recipientUid: 'mem1',
+      type: 'meeting_minutes_approved',
+      category: 'events',
+      priority: 'normal',
+      actorUid: 'sec1',
+      title: 'Minutes Finalized',
+      body: 'Published minutes are available.',
+      actionRoute: '/meetings/mtg_public_minutes',
+      read: false,
+      archived: false,
+      createdAt: 't1',
+      sourceType: 'meeting',
+      sourceId: 'mtg_public_minutes',
+    };
+    await assertSucceeds(setDoc(doc(secDb, 'notifications', 'minutes_notice_valid'), notification));
+  });
+
+  it('rejects notifications to non-invited members for a restricted meeting', async () => {
+    const secDb = testEnv.authenticatedContext('sec1').firestore();
+    await assertFails(setDoc(doc(secDb, 'notifications', 'minutes_notice_outsider'), {
+      recipientUid: 'mem2',
+      type: 'meeting_minutes_approved',
+      category: 'events',
+      priority: 'normal',
+      actorUid: 'sec1',
+      title: 'Minutes Finalized',
+      body: 'Published minutes are available.',
+      actionRoute: '/meetings/mtg_public_minutes',
+      read: false,
+      archived: false,
+      createdAt: 't1',
+      sourceType: 'meeting',
+      sourceId: 'mtg_public_minutes',
+    }));
+  });
+
+  it('rejects notices for unpublished minutes and rejects member senders', async () => {
+    await testEnv.withSecurityRulesDisabled(async (ctx) => {
+      await updateDoc(doc(ctx.firestore(), 'meeting_minutes', 'mtg_public_minutes'), {
+        publishedToAudience: false,
+      });
+    });
+    const secDb = testEnv.authenticatedContext('sec1').firestore();
+    await assertFails(setDoc(doc(secDb, 'notifications', 'minutes_notice_unpublished'), {
+      recipientUid: 'mem1',
+      type: 'meeting_minutes_approved',
+      category: 'events',
+      priority: 'normal',
+      actorUid: 'sec1',
+      title: 'Minutes Finalized',
+      body: 'Not published.',
+      actionRoute: '/meetings/mtg_public_minutes',
+      read: false,
+      archived: false,
+      createdAt: 't1',
+      sourceType: 'meeting',
+      sourceId: 'mtg_public_minutes',
+    }));
+    const memberDb = testEnv.authenticatedContext('mem1').firestore();
+    await assertFails(setDoc(doc(memberDb, 'notifications', 'minutes_notice_forged'), {
+      recipientUid: 'mem1',
+      type: 'meeting_minutes_approved',
+      category: 'events',
+      priority: 'normal',
+      actorUid: 'mem1',
+      title: 'Forged notice',
+      body: 'Not allowed.',
+      actionRoute: '/meetings/mtg_public_minutes',
+      read: false,
+      archived: false,
+      createdAt: 't1',
+      sourceType: 'meeting',
+      sourceId: 'mtg_public_minutes',
+    }));
+  });
+});
