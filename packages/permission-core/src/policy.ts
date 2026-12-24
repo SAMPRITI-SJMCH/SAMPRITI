@@ -66,7 +66,8 @@ function conditionMatches(condition: AttributeCondition, context: PermissionCont
     case 'equals':
       return !Array.isArray(condition.value) && actual === condition.value;
     case 'not_equals':
-      return !Array.isArray(condition.value) && actual !== condition.value;
+      // Missing attributes never satisfy a comparison; use `exists` to test absence.
+      return actual !== undefined && !Array.isArray(condition.value) && actual !== condition.value;
     case 'in':
       return Array.isArray(condition.value) && condition.value.includes(actual as AttributeValue);
   }
