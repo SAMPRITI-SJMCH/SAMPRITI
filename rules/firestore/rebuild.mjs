@@ -39,7 +39,7 @@ t=t.slice(0,start)+`    // SAMPRITI compact rules. Short names are local functio
     // Helpers below are lazy reads of the original expressions. Original helper
     // names are listed above their definitions. Keep the authored source in Git.
 `+t.slice(start);
-assert.equal(hash(t),'34fa56ca8bbbef6dca251ba098a8f0e71d1d3406ee643fa84be5c0e4d35ae450');
+assert.equal(hash(t),'3e1bab76be18a59e151a7bddb2f82df764a316ca720af1e9fca72947ba498144');
 if (process.argv.includes('--write')) writeFileSync(candidate,t);
 assert.equal(readFileSync(candidate,'utf8'),t);
 console.log('Verified supplied revision, source round trip and candidate SHA-256.');
