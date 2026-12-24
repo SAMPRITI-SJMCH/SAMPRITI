@@ -41,6 +41,7 @@ jobs:
       - name: Install dependencies
         run: npm ci
 
+      # Keep the emulator runtime aligned with the supported JDK 25 baseline.
       - name: Install Firebase CLI
         run: npm install --global firebase-tools@15.40.0
 
