@@ -148,8 +148,8 @@ service cloud.firestore {
     // Never trusts stale Firebase Auth custom claims when a membership doc is absent, suspended, or demoted.
     // effectiveRole
     function EA() {
-      return Q() && CJ(request.auth.uid)
-        ? CK(AU(request.auth.uid))
+      return Q() && AK()
+        ? CK(S())
         : null;
     }
 
@@ -370,7 +370,8 @@ service cloud.firestore {
           || GA(G().actionRoute)
         )
         && (
-          mData.role in ['super_admin', 'secretary']
+          (mData.role in ['super_admin', 'secretary']
+            && (!('type' in G()) || G().type != 'meeting_minutes_approved'))
           || (
             mData.role == 'member'
             && ('customRoleId' in mData)
@@ -378,6 +379,7 @@ service cloud.firestore {
             && BI(mData.customRoleId)
             && HG(BJ(mData.customRoleId))
             && ('type' in G())
+            && G().type != 'meeting_minutes_approved'
             && HH(mData, G().type)
           )
           // Published minutes notices are limited to the finalized meeting audience.
