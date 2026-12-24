@@ -33,8 +33,8 @@ test('all eight templates are downloadable PDFs; member cannot export', async ({
 });
 
 test('two accounts sign the seeded minutes; approved version persists', async ({ page }, info) => {
-  // The two projects share one fresh seed. Sign once and verify persistence on mobile.
-  if (info.project.name === 'desktop') {
+  // Approve independently when running a single project; otherwise verify the shared seed on mobile.
+  if ((info.project.name === 'desktop' || process.env.SAMPRITI_BROWSER_SINGLE_PROJECT === 'true')) {
     await login(page, 'secretary', '/meetings/mtg_awaiting_minutes');
     await page.getByText('6. Minutes & Approval').click();
     await page.getByRole('button', { name: 'Approve', exact: true }).click();
@@ -47,7 +47,7 @@ test('two accounts sign the seeded minutes; approved version persists', async ({
   }
   await login(page, 'superadmin', '/meetings/mtg_awaiting_minutes');
   await page.getByText('6. Minutes & Approval').click();
-  if (info.project.name === 'desktop') {
+  if ((info.project.name === 'desktop' || process.env.SAMPRITI_BROWSER_SINGLE_PROJECT === 'true')) {
     await page.getByRole('button', { name: 'Approve', exact: true }).click();
     await expect(page.getByText('Approval slot recorded.')).toBeVisible();
   }
@@ -71,7 +71,7 @@ test('simultaneous room bookings: one winner; ordinary agenda suggestion persist
     const outcomes = await Promise.allSettled([api.createOrProposeMeetingSpark(data),
       api.createOrProposeMeetingSpark({...data, startAt: '2030-01-01T10:30:00Z'})]);
     return outcomes.map(r => r.status === 'fulfilled' ? r.value.id : String(r.reason));
-  }, info.project.name);
+  }, `${info.project.name}-${info.repeatEachIndex}-${info.retry}`);
   expect(result.filter(x => x.startsWith('mtg_')), JSON.stringify(result)).toHaveLength(1);
   expect(result.some(x => /room slot conflict/i.test(x)),JSON.stringify(result)).toBe(true);
   const route = '/meetings/' + result.find(x => x.startsWith('mtg_'));
@@ -99,14 +99,14 @@ test('concurrent conversion yields one task; repeat remains blocked', async ({pa
     const convert = () => api.convertActionItemToTaskSpark({actionItem:{id:'act_seed_winter_1'}, actorName:'Secretary'});
     return (await Promise.allSettled([convert(),convert()])).map(r => r.status === 'fulfilled' ? r.value : String(r.reason));
   });
-  expect(outcomes.filter(x => x === 'task_mtg_act_seed_winter_1'), JSON.stringify(outcomes)).toHaveLength(info.project.name === 'desktop' ? 1 : 0);
+  expect(outcomes.filter(x => x === 'task_mtg_act_seed_winter_1'), JSON.stringify(outcomes)).toHaveLength((info.project.name === 'desktop' || process.env.SAMPRITI_BROWSER_SINGLE_PROJECT === 'true') ? 1 : 0);
   expect(outcomes.some(x => x.includes('already converted'))).toBe(true);
 });
 
 test('attendance release persists once and excludes previously credited members', async ({ page }, info) => {
   await login(page,'superadmin','/meetings/mtg_attendance_credits');
   await page.getByText('5. Attendance & Credits').click();
-  if (info.project.name === 'desktop') {
+  if ((info.project.name === 'desktop' || process.env.SAMPRITI_BROWSER_SINGLE_PROJECT === 'true')) {
     await page.getByRole('button',{name:'Approve & Release Credits (1)'}).click();
     await expect(page.getByText(/Verified awards saved/)).toBeVisible();
   }

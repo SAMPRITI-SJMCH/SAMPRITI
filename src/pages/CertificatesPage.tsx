@@ -162,9 +162,9 @@ export const CertificatesPage: React.FC = () => {
       setHasMoreCerts(certRes.hasMore);
       const validPublished = tplRes.items.filter((t) => t.kind === 'certificate' && t.currentVersion > 0);
       setPublishedTemplates(validPublished);
-      if (validPublished.length > 0 && !templateId) {
-        setTemplateId(validPublished[0].id);
-        setBulkTemplateId(validPublished[0].id);
+      if (validPublished.length > 0) {
+        setTemplateId(current => current || validPublished[0].id);
+        setBulkTemplateId(current => current || validPublished[0].id);
       }
       setBatches(batchRes);
     } catch (err) {
@@ -172,7 +172,7 @@ export const CertificatesPage: React.FC = () => {
     } finally {
       setLoading(false);
     }
-  }, [templateId]);
+  }, []);
 
   useEffect(() => {
     void loadData();
@@ -321,13 +321,16 @@ export const CertificatesPage: React.FC = () => {
   const handleApproveDecision = async (cert: CertificateRecord, slotId: string, decision: 'approved' | 'revision_requested') => {
     setBusyId(cert.id);
     try {
-      await decideCertificateApprovalSlot({
+      const updated = await decideCertificateApprovalSlot({
         certificateId: cert.id,
         slotId,
         decision,
         actorUid: uid,
         actorName,
       });
+      setCertificates(current =>
+        current.map(item => item.id === updated.id ? updated : item)
+      );
       setToast({ kind: 'ok', text: decision === 'approved' ? 'Approval recorded.' : 'Revision requested.' });
       await loadData();
     } catch (err) {

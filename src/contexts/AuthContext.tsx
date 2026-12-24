@@ -99,6 +99,65 @@ function withTimeout<T>(promise: Promise<T>, label: string): Promise<T> {
   });
 }
 
+async function readMemberWithRecovery(
+  uid: string,
+  isCurrent: () => boolean,
+): Promise<MemberProfile | null> {
+  const deadline = Date.now() + 45000;
+  let attempt = 0;
+
+  while (true) {
+    if (!isCurrent()) {
+      throw new Error('Member lookup superseded.');
+    }
+
+    attempt++;
+
+    try {
+      const member = await withTimeout(
+        getMemberByUid(uid),
+        'Firestore member lookup',
+      );
+
+      if (!isCurrent()) {
+        throw new Error('Member lookup superseded.');
+      }
+
+      return member;
+    } catch (error) {
+      const failure = error as {
+        code?: string;
+        message?: string;
+      };
+
+      const transient =
+        failure?.code === 'unavailable' ||
+        failure?.code === 'deadline-exceeded' ||
+        /^Firestore member lookup timed out after /i.test(
+          failure?.message || ''
+        ) ||
+        /client is offline/i.test(failure?.message || '');
+
+      const remaining = deadline - Date.now();
+
+      if (!isCurrent() || !transient || remaining <= 0) {
+        throw error;
+      }
+
+      await new Promise<void>(resolve =>
+        window.setTimeout(
+          resolve,
+          Math.min(attempt * 1000, 3000, remaining),
+        ),
+      );
+
+      if (!isCurrent() || Date.now() >= deadline) {
+        throw error;
+      }
+    }
+  }
+}
+
 export const AuthProvider: React.FC<{ children: React.ReactNode }> = ({ children }) => {
   const configured = isFirebaseConfigured();
   const missingEnvKeys = getMissingFirebaseEnvKeys();
@@ -206,21 +265,16 @@ export const AuthProvider: React.FC<{ children: React.ReactNode }> = ({ children
       setAuthError(null);
       setGateState('loading');
 
-      // Safety guard: never allow Firestore WebChannel hangs to trap the UI on the spinner.
-      loadTimer = window.setTimeout(() => {
-        setAuthError(
-          'Timed out connecting to Cloud Firestore. Ensure Cloud Firestore is created in Firebase Console (Native mode, "(default)" database) and firestore.rules are published.',
-        );
-        setGateState('error');
-      }, BACKEND_TIMEOUT_MS);
+      // Profile recovery is bounded by the per-attempt timeout
+      // and retry limit. Do not publish a competing error state.
 
       let syncedOnce = false;
 
       // Eagerly check/sync once via direct getDoc so we don't wait only on streaming WebChannel
       try {
-        const initialDoc = await withTimeout(
-          getMemberByUid(nextIdentity.uid),
-          'Firestore member lookup',
+        const initialDoc = await readMemberWithRecovery(
+          nextIdentity.uid,
+          () => ticket === generation.current,
         );
         if (ticket !== generation.current) return;
         clearLoadTimer();
