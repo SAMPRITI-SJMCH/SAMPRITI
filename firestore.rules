@@ -504,7 +504,7 @@ service cloud.firestore {
             && G().targetId is string
             && exists(/databases/$(database)/documents/task_submissions/$(G().targetId))
             && exists(/databases/$(database)/documents/tasks/$(FQ().taskId))
-            && CL(get(/databases/$(database)/documents/tasks/$(get(/databases/$(database)/documents/task_submissions/$(request.resource.data.targetId)).data.taskId)).data)
+            && CL(get(/databases/$(database)/documents/tasks/$(FQ().taskId)).data)
           )
           || (
             request.resource.data.action in ['task.created', 'task.updated']
@@ -588,7 +588,7 @@ service cloud.firestore {
 
     // memberCanAdvanceOwnTask
     function HR(oldTask, newTask) {
-      return (H() in oldTask.assignedTo)
+      return (request.auth.uid in oldTask.assignedTo)
         && newTask.diff(oldTask).affectedKeys().hasOnly(['assigneeStates', 'updatedAt'])
         && newTask.assigneeStates.diff(oldTask.assigneeStates).affectedKeys().hasOnly([H()])
         && oldTask.assigneeStates[H()].status in ['assigned', 'in_progress', 'submitted', 'revision_required']
@@ -622,7 +622,7 @@ service cloud.firestore {
           (
             !tData.workflowSnapshot.submissionRequirements.requireSummary
             || (
-              request.resource.data.summary is string
+              G().summary is string
               && request.resource.data.summary.size() >= tData.workflowSnapshot.submissionRequirements.minSummaryLength
             )
           ) && (
@@ -713,9 +713,9 @@ service cloud.firestore {
             mData.role == 'member'
             && (
               (('assignedTo' in tData) && (H() in tData.assignedTo))
-              || (('leaderUid' in tData) && tData.leaderUid == request.auth.uid)
-              || (('reviewerUids' in tData) && (request.auth.uid in tData.reviewerUids))
-              || (('projectCoordinatorUids' in tData) && (H() in tData.projectCoordinatorUids))
+              || (('leaderUid' in tData) && tData.leaderUid == H())
+              || (('reviewerUids' in tData) && (H() in tData.reviewerUids))
+              || (('projectCoordinatorUids' in tData) && (request.auth.uid in tData.projectCoordinatorUids))
             )
           )
         );
@@ -1018,7 +1018,7 @@ service cloud.firestore {
               || (EB(oldTask) && CL(oldTask))
             )
             && newTask.diff(oldTask).affectedKeys().hasOnly(['assigneeStates', 'taskCompleted', 'updatedAt'])
-            && !newTask.assigneeStates.diff(oldTask.assigneeStates).affectedKeys().hasAny([H()])
+            && !newTask.assigneeStates.diff(oldTask.assigneeStates).affectedKeys().hasAny([request.auth.uid])
           ) || (
             HT(oldTask)
             && newTask.diff(oldTask).affectedKeys().hasOnly(['instructions', 'teamName', 'subtasks', 'updatedAt'])
@@ -1503,7 +1503,7 @@ service cloud.firestore {
           && stats.eventsParticipated is int && stats.eventsParticipated >= 0;
       }
 
-      allow read: if J() || (Q() && request.auth.uid == uid);
+      allow read: if J() || (Q() && H() == uid);
 
       allow create: if JA(request.resource.data, uid) && ((
         L()
@@ -1607,7 +1607,7 @@ service cloud.firestore {
           && request.resource.data.diff(resource.data).affectedKeys().hasOnly(['role', 'designation', 'updatedAt'])
           && (
             (request.resource.data.role == 'super_admin' && GI())
-            || GJ(AC())
+            || GJ(request.resource.data.role)
           )
         ) || (
           // Atomic verified succession acceptance (for incoming nominee OR outgoing admin step-down)
@@ -2150,8 +2150,8 @@ service cloud.firestore {
               J()
               && ('projectId' in G())
               && G().projectId is string
-              && BB(request.resource.data.projectId)
-              && AM(AL(request.resource.data.projectId))
+              && CZ()
+              && AM(AN())
             )
           )
           && (request.resource.data.creditValue is int || request.resource.data.creditValue is float)
@@ -2164,10 +2164,10 @@ service cloud.firestore {
       && (
         !('projectCoordinatorUids' in request.resource.data)
         || (
-          ('projectId' in G())
-          && G().projectId is string
-          && CZ()
-          && G().projectCoordinatorUids == AN().coordinatorUids
+          ('projectId' in request.resource.data)
+          && request.resource.data.projectId is string
+          && BB(request.resource.data.projectId)
+          && request.resource.data.projectCoordinatorUids == AN().coordinatorUids
         )
       )
       && (
