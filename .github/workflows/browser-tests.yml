@@ -8,14 +8,23 @@ permissions:
 
 jobs:
   acceptance:
-    name: Browser Acceptance (${{ matrix.browser }})
+    name: Browser Acceptance (${{ matrix.suite }})
     runs-on: ubuntu-latest
     timeout-minutes: 60
 
     strategy:
       fail-fast: false
       matrix:
-        browser: [desktop, mobile]
+        include:
+          - browser: desktop
+            suite: desktop-core
+            args: '--project=desktop --grep-invert workflows\.spec\.ts'
+          - browser: desktop
+            suite: desktop-workflows
+            args: 'workflows.spec.ts --project=desktop'
+          - browser: mobile
+            suite: mobile
+            args: '--project=mobile'
 
     steps:
       - uses: actions/checkout@v7
@@ -47,13 +56,13 @@ jobs:
       - name: Run browser acceptance tests
         run: |
           node tests/browser/preflight.mjs
-          firebase emulators:exec --only auth,firestore,storage --project demo-sampriti-local-test "node tests/browser/local.mjs --project=${{ matrix.browser }}"
+          firebase emulators:exec --only auth,firestore,storage --project demo-sampriti-local-test "node tests/browser/local.mjs ${{ matrix.args }}"
 
       - name: Upload browser failure reports
         if: failure()
         uses: actions/upload-artifact@v4
         with:
-          name: playwright-failure-${{ matrix.browser }}
+          name: playwright-failure-${{ matrix.suite }}
           path: |
             playwright-report/
             test-results/
