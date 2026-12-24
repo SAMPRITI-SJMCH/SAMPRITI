@@ -59,7 +59,6 @@ function resolvePath(path: string, context: PermissionContext): AttributeValue |
   // Attribute bags are data, not prototypes: inherited properties must never satisfy ABAC conditions.
   if (!bag || !Object.hasOwn(bag, key)) return undefined;
   return bag[key];
-  return undefined;
 }
 
 function conditionMatches(condition: AttributeCondition, context: PermissionContext): boolean {
