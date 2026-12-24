@@ -63,6 +63,17 @@ describe('form-core', () => {
     expect(validateForm({ age: 5 }, { age: { minimum: 10, maximum: 2 } }).errors.age).toContain('The minimum value exceeds the maximum value.');
     expect(validateForm({ name: 'x' }, { name: { minLength: -1 } }).valid).toBe(false);
   });
+  it('does not treat inherited properties as submitted form values', () => {
+    const result = validateForm({}, { toString: { required: true } });
+    expect(result.valid).toBe(false);
+    expect(result.errors.toString).toContain('This field is required.');
+  });
+  it('safely reports errors for special object property names', () => {
+    const rules = JSON.parse('{"__proto__":{"required":true}}');
+    const result = validateForm({}, rules);
+    expect(result.valid).toBe(false);
+    expect(result.errors['__proto__']).toContain('This field is required.');
+  });
   it('reports malformed regular expressions instead of throwing', () => {
     expect(validateForm({ value: 'x' }, { value: { pattern: '[' } }).errors.value).toContain('The field has an invalid validation pattern.');
   });
