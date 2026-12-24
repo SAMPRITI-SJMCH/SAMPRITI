@@ -16,6 +16,18 @@ describe('workflow-core', () => {
   it('rejects undeclared states and empty actions', () => {
     expect(validateWorkflowDefinition({ initialState: 'draft', states: ['draft'], transitions: [{ from: 'draft', to: 'x', action: ' ' }] })).toHaveLength(2);
   });
+  it('rejects empty role allow-lists and duplicate state/action transitions', () => {
+    expect(validateWorkflowDefinition({ initialState: 'draft', states: ['draft'], transitions: [
+      { from: 'draft', to: 'draft', action: 'go', roles: [] },
+      { from: 'draft', to: 'draft', action: 'go' },
+    ] })).toHaveLength(2);
+  });
+  it('fails closed when evaluating an invalid definition', () => {
+    expect(evaluateWorkflowTransition(
+      { initialState: 'draft', states: ['draft'], transitions: [{ from: 'draft', to: 'draft', action: 'go', roles: [] }] },
+      { currentState: 'draft', action: 'go', actor: { id: 'u1', roles: [] } },
+    )).toEqual({ allowed: false, reason: 'invalid_definition' });
+  });
   it('evaluates a permitted transition', () => {
     expect(evaluateWorkflowTransition(definition, { currentState: 'submitted', action: 'approve', actor: { id: 'r1', roles: ['reviewer'] } })).toEqual({ allowed: true, from: 'submitted', to: 'approved', action: 'approve' });
   });
@@ -42,6 +54,14 @@ describe('form-core', () => {
     expect(validateForm({ name: 'Aaliya', age: 21, status: 'active' }, {
       name: { required: true, minLength: 3, maxLength: 20 }, age: { minimum: 18, maximum: 100 }, status: { oneOf: ['active', 'inactive'] },
     }).valid).toBe(true);
+  });
+  it('rejects non-finite numeric values', () => {
+    expect(validateForm({ age: Number.NaN }, { age: { minimum: 0 } }).errors.age).toContain('The value must be a finite number.');
+    expect(validateForm({ age: Number.POSITIVE_INFINITY }, { age: { maximum: 100 } }).valid).toBe(false);
+  });
+  it('rejects invalid rule configurations', () => {
+    expect(validateForm({ age: 5 }, { age: { minimum: 10, maximum: 2 } }).errors.age).toContain('The minimum value exceeds the maximum value.');
+    expect(validateForm({ name: 'x' }, { name: { minLength: -1 } }).valid).toBe(false);
   });
   it('reports malformed regular expressions instead of throwing', () => {
     expect(validateForm({ value: 'x' }, { value: { pattern: '[' } }).errors.value).toContain('The field has an invalid validation pattern.');
