@@ -1,5 +1,5 @@
 import { describe, expect, it } from 'vitest';
-import { assertLastActiveAdministratorRetained, evaluatePermission, policiesFromRoleGrants } from '../packages/permission-core/src/index';
+import { assertLastActiveAdministratorRetained, evaluatePermission, policiesFromRoleGrants } from '../../packages/permission-core/src/index';
 
 const context = {
   principal: { id: 'u1', roles: ['editor'], attributes: { department: 'journal' } },
@@ -70,3 +70,4 @@ describe('last active administrator invariant', () => {
     })).not.toThrow();
   });
 });
+
