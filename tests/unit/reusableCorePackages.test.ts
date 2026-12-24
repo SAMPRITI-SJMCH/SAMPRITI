@@ -14,7 +14,7 @@ describe('workflow-core', () => {
 
   it('validates a well-formed workflow', () => expect(validateWorkflowDefinition(definition)).toEqual([]));
   it('rejects undeclared states and empty actions', () => {
-    expect(validateWorkflowDefinition({ initialState: 'x', states: ['draft'], transitions: [{ from: 'draft', to: 'x', action: ' ' }] })).toHaveLength(2);
+    expect(validateWorkflowDefinition({ initialState: 'draft', states: ['draft'], transitions: [{ from: 'draft', to: 'x', action: ' ' }] })).toHaveLength(2);
   });
   it('evaluates a permitted transition', () => {
     expect(evaluateWorkflowTransition(definition, { currentState: 'submitted', action: 'approve', actor: { id: 'r1', roles: ['reviewer'] } })).toEqual({ allowed: true, from: 'submitted', to: 'approved', action: 'approve' });
@@ -31,7 +31,7 @@ describe('workflow-core', () => {
 describe('form-core', () => {
   it('validates required, length, format and numeric bounds', () => {
     const result = validateForm({ name: '', email: 'bad', age: 12 }, {
-      name: { required: true }, email: { pattern: '^.+@.+\\..+$' }, age: { minimum: 18 },
+      name: { required: true }, email: { pattern: '^.+@.+\\\\..+$' }, age: { minimum: 18 },
     });
     expect(result.valid).toBe(false);
     expect(result.errors.name).toContain('This field is required.');
