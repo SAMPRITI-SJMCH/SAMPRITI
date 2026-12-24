@@ -107,37 +107,30 @@ service cloud.firestore {
     function S() { return AU(H()); }
     function AK() { return CJ(H()); }
 
-    // isSignedIn
     function Q() {
       return request.auth != null;
     }
 
-    // hasEmail
     function CI() {
       return Q() && ('email' in request.auth.token) && request.auth.token.email is string;
     }
 
-    // emailLower
     function AZ() {
       return CI() ? request.auth.token.email.lower() : '';
     }
 
-    // isEmailVerified
     function DI() {
       return Q() && ('email_verified' in request.auth.token) && request.auth.token.email_verified == true;
     }
 
-    // memberDocExists
     function CJ(uid) {
       return exists(/databases/$(database)/documents/members/$(uid));
     }
 
-    // memberDocData
     function AU(uid) {
       return get(/databases/$(database)/documents/members/$(uid)).data;
     }
 
-    // activeRoleFromData
     function CK(data) {
       return data.status == 'active' && data.role in ['super_admin', 'secretary', 'member']
         ? data.role
@@ -146,44 +139,36 @@ service cloud.firestore {
 
     // Strict active membership authorization: requires an active members/{uid} document.
     // Never trusts stale Firebase Auth custom claims when a membership doc is absent, suspended, or demoted.
-    // effectiveRole
     function EA() {
       return Q() && CJ(request.auth.uid)
         ? CK(AU(request.auth.uid))
         : null;
     }
 
-    // isSuperAdmin
     function L() {
       return EA() == 'super_admin';
     }
 
-    // isSecretary
     function HD() {
       return EA() == 'secretary';
     }
 
-    // isStaff
     function FY() {
       return EA() in ['super_admin', 'secretary'];
     }
 
-    // isActiveMember
     function J() {
       return EA() != null;
     }
 
-    // customRoleExists
     function BI(roleId) {
       return exists(/databases/$(database)/documents/role_definitions/$(roleId));
     }
 
-    // customRoleData
     function BJ(roleId) {
       return get(/databases/$(database)/documents/role_definitions/$(roleId)).data;
     }
 
-    // roleHasPerm
     function HE(rData, perm) {
       return rData.status == 'active'
         && ('permissions' in rData)
@@ -191,7 +176,6 @@ service cloud.firestore {
         && rData.permissions[perm] == true;
     }
 
-    // isRestrictedBuiltInPerm
     function FB(perm) {
       return perm in [
         'cms.publish',
@@ -210,7 +194,6 @@ service cloud.firestore {
       ];
     }
 
-    // memberHasPerm
     function BA(mData, perm) {
       return mData.status == 'active'
         && (
@@ -225,7 +208,6 @@ service cloud.firestore {
         );
     }
 
-    // roleHasAnyCmsPerm
     function FZ(rData) {
       return rData.status == 'active'
         && ('permissions' in rData)
@@ -239,7 +221,6 @@ service cloud.firestore {
         );
     }
 
-    // hasAnyCmsPerm
     function DJ() {
       return Q()
         && AK()
@@ -255,14 +236,12 @@ service cloud.firestore {
         );
     }
 
-    // hasPermission
     function O(perm) {
       return Q()
         && AK()
         && BA(S(), perm);
     }
 
-    // roleHasPerm2
     function HF(rData, p1, p2) {
       return rData.status == 'active'
         && ('permissions' in rData)
@@ -272,7 +251,6 @@ service cloud.firestore {
         );
     }
 
-    // memberHasAnyPerm2
     function W(mData, p1, p2) {
       return mData.status == 'active'
         && (
@@ -287,14 +265,12 @@ service cloud.firestore {
         );
     }
 
-    // hasAnyPerm2
     function R(p1, p2) {
       return Q()
         && CJ(request.auth.uid)
         && W(AU(request.auth.uid), p1, p2);
     }
 
-    // roleCanSendNotification
     function HG(rData) {
       return rData.status == 'active'
         && ('permissions' in rData)
@@ -312,7 +288,6 @@ service cloud.firestore {
         );
     }
 
-    // validInternalActionRoute
     function GA(route) {
       return route is string
         && (
@@ -321,7 +296,6 @@ service cloud.firestore {
         );
     }
 
-    // customRoleNotificationTypeAllowed
     function HH(mData, nType) {
       return !(nType in ['governance'])
         && (nType != 'credit_adjusted' || W(mData, 'credits.award', 'submissions.review'))
@@ -331,7 +305,6 @@ service cloud.firestore {
         && (nType != 'role_changed' || W(mData, 'member_directory.manage', 'membership.approve'));
     }
 
-    // validProjectMentionTarget
     function HI(projectId, recipientUid) {
       return BB(projectId)
         && AV(AL(projectId))
@@ -342,7 +315,6 @@ service cloud.firestore {
         );
     }
 
-    // validTaskSubmissionRecipient
     function HJ(taskId, recipientUid) {
       return taskId is string
         && exists(/databases/$(database)/documents/tasks/$(taskId))
@@ -356,7 +328,6 @@ service cloud.firestore {
         );
     }
 
-    // canWriteNotification
     function HK(mData) {
       return mData.status == 'active'
         && mData.role in ['super_admin', 'secretary', 'member']
@@ -380,7 +351,7 @@ service cloud.firestore {
             && ('type' in G())
             && HH(mData, G().type)
           )
-          // A published minutes notice may reach only the finalized meeting's audience.
+          // Published minutes notices are limited to the finalized meeting audience.
           || (
             mData.role in ['super_admin', 'secretary']
             && G().type == 'meeting_minutes_approved'
@@ -434,7 +405,6 @@ service cloud.firestore {
         );
     }
 
-    // roleCanAuditAction
     function HL(rData, action) {
       return rData.status == 'active'
         && ('permissions' in rData)
@@ -471,7 +441,6 @@ service cloud.firestore {
         && (!('sessionId' in tData) || X(tData.sessionId));
     }
 
-    // canWriteAuditEntry
     function HM(mData) {
       return mData.status == 'active'
         && mData.role in ['super_admin', 'secretary', 'member']
@@ -502,48 +471,45 @@ service cloud.firestore {
             && G().targetId is string
             && exists(/databases/$(database)/documents/task_submissions/$(G().targetId))
             && exists(/databases/$(database)/documents/tasks/$(FQ().taskId))
-            && CL(get(/databases/$(database)/documents/tasks/$(FQ().taskId)).data)
+            && CL(get(/databases/$(database)/documents/tasks/$(get(/databases/$(database)/documents/task_submissions/$(request.resource.data.targetId)).data.taskId)).data)
           )
           || (
-            DD() in ['task.created', 'task.updated']
-            && ('targetType' in G())
-            && G().targetType == 'task'
-            && ('targetId' in G())
-            && G().targetId is string
-            && exists(/databases/$(database)/documents/tasks/$(G().targetId))
-            && canAuditCoordinatedTask(get(/databases/$(database)/documents/tasks/$(G().targetId)).data)
+            request.resource.data.action in ['task.created', 'task.updated']
+            && ('targetType' in request.resource.data)
+            && request.resource.data.targetType == 'task'
+            && ('targetId' in request.resource.data)
+            && request.resource.data.targetId is string
+            && exists(/databases/$(database)/documents/tasks/$(request.resource.data.targetId))
+            && canAuditCoordinatedTask(get(/databases/$(database)/documents/tasks/$(request.resource.data.targetId)).data)
           )
           || (
-            DD() in ['project.coordinator_updated', 'project.milestone_updated']
-            && ('targetId' in G())
-            && BB(G().targetId)
-            && AM(AL(G().targetId))
+            request.resource.data.action in ['project.coordinator_updated', 'project.milestone_updated']
+            && ('targetId' in request.resource.data)
+            && BB(request.resource.data.targetId)
+            && AM(AL(request.resource.data.targetId))
           )
           || (
             mData.role == 'member'
             && ('customRoleId' in mData)
             && mData.customRoleId is string
             && BI(mData.customRoleId)
-            && HL(BJ(mData.customRoleId), DD())
+            && HL(BJ(mData.customRoleId), request.resource.data.action)
           )
         );
     }
 
-    // sessionNotArchived
     function X(sessionId) {
       return !(sessionId is string)
         || !exists(/databases/$(database)/documents/academic_sessions/$(sessionId))
         || get(/databases/$(database)/documents/academic_sessions/$(sessionId)).data.status != 'archived';
     }
 
-    // memberStatsCreditMatchesTx
     function HN(txData, uid, delta) {
       return txData.memberUid == uid
         && txData.amount == delta
         && (L() || delta <= CM());
     }
 
-    // validMemberStatsUpdate
     function HO(oldData, newData, uid) {
       return newData.diff(oldData).affectedKeys().hasOnly(['stats', 'achievements', 'updatedAt'])
         && (newData.stats.totalCredits >= oldData.stats.totalCredits || L())
@@ -566,14 +532,12 @@ service cloud.firestore {
         );
     }
 
-    // validInitialTaskWorkflow
     function HP(verData) {
-      return G().workflowTemplateId == verData.templateId
-        && G().workflowVersionNumber == verData.versionNumber
-        && G().workflowSnapshot == verData.definition;
+      return request.resource.data.workflowTemplateId == verData.templateId
+        && request.resource.data.workflowVersionNumber == verData.versionNumber
+        && request.resource.data.workflowSnapshot == verData.definition;
     }
 
-    // workflowTransitionPermitted
     function HQ(tData, oldStatus, newStatus, allowedActorList) {
       return !('workflowSnapshot' in tData)
         || tData.workflowSnapshot == null
@@ -584,34 +548,32 @@ service cloud.firestore {
         );
     }
 
-    // memberCanAdvanceOwnTask
     function HR(oldTask, newTask) {
-      return (request.auth.uid in oldTask.assignedTo)
+      return (H() in oldTask.assignedTo)
         && newTask.diff(oldTask).affectedKeys().hasOnly(['assigneeStates', 'updatedAt'])
-        && newTask.assigneeStates.diff(oldTask.assigneeStates).affectedKeys().hasOnly([request.auth.uid])
-        && oldTask.assigneeStates[request.auth.uid].status in ['assigned', 'in_progress', 'submitted', 'revision_required']
-        && newTask.assigneeStates[request.auth.uid].status in ['assigned', 'in_progress', 'submitted']
-        && newTask.assigneeStates[request.auth.uid].creditsAwarded == oldTask.assigneeStates[request.auth.uid].creditsAwarded
+        && newTask.assigneeStates.diff(oldTask.assigneeStates).affectedKeys().hasOnly([H()])
+        && oldTask.assigneeStates[H()].status in ['assigned', 'in_progress', 'submitted', 'revision_required']
+        && newTask.assigneeStates[H()].status in ['assigned', 'in_progress', 'submitted']
+        && newTask.assigneeStates[H()].creditsAwarded == oldTask.assigneeStates[H()].creditsAwarded
         && (
-          oldTask.assigneeStates[request.auth.uid].status == newTask.assigneeStates[request.auth.uid].status
+          oldTask.assigneeStates[H()].status == newTask.assigneeStates[H()].status
           || HQ(
             oldTask,
-            oldTask.assigneeStates[request.auth.uid].status,
-            newTask.assigneeStates[request.auth.uid].status,
+            oldTask.assigneeStates[H()].status,
+            newTask.assigneeStates[H()].status,
             ['assignee']
           )
         )
         && (
-          newTask.assigneeStates[request.auth.uid].status != 'submitted'
+          newTask.assigneeStates[H()].status != 'submitted'
           || (
-            ('latestSubmissionId' in newTask.assigneeStates[request.auth.uid])
-            && newTask.assigneeStates[request.auth.uid].latestSubmissionId is string
-            && existsAfter(/databases/$(database)/documents/task_submissions/$(newTask.assigneeStates[request.auth.uid].latestSubmissionId))
+            ('latestSubmissionId' in newTask.assigneeStates[H()])
+            && newTask.assigneeStates[H()].latestSubmissionId is string
+            && existsAfter(/databases/$(database)/documents/task_submissions/$(newTask.assigneeStates[H()].latestSubmissionId))
           )
         );
     }
 
-    // submissionMeetsRequirements
     function HS(tData) {
       return !('workflowSnapshot' in tData)
         || tData.workflowSnapshot == null
@@ -620,22 +582,22 @@ service cloud.firestore {
           (
             !tData.workflowSnapshot.submissionRequirements.requireSummary
             || (
-              G().summary is string
-              && G().summary.size() >= tData.workflowSnapshot.submissionRequirements.minSummaryLength
+              request.resource.data.summary is string
+              && request.resource.data.summary.size() >= tData.workflowSnapshot.submissionRequirements.minSummaryLength
             )
           ) && (
             !tData.workflowSnapshot.submissionRequirements.requireAttachment
             || (
-              ('attachments' in G())
-              && G().attachments is list
-              && G().attachments.size() > 0
+              ('attachments' in request.resource.data)
+              && request.resource.data.attachments is list
+              && request.resource.data.attachments.size() > 0
             )
           ) && (
             !tData.workflowSnapshot.submissionRequirements.requireExternalLink
             || (
-              ('externalLinks' in G())
-              && G().externalLinks is list
-              && G().externalLinks.size() > 0
+              ('externalLinks' in request.resource.data)
+              && request.resource.data.externalLinks is list
+              && request.resource.data.externalLinks.size() > 0
             )
           ) && (
             !('checklistPrompt' in tData.workflowSnapshot.submissionRequirements)
@@ -649,43 +611,36 @@ service cloud.firestore {
         );
     }
 
-    // taskHasScopedReviewers
     function EB(tData) {
       return ('reviewerUids' in tData)
         && tData.reviewerUids is list
         && tData.reviewerUids.size() > 0;
     }
 
-    // isTaskAssignedReviewer
     function CL(tData) {
       return EB(tData)
-        && (request.auth.uid in tData.reviewerUids);
+        && (H() in tData.reviewerUids);
     }
 
-    // isTaskLeader
     function HT(tData) {
       return ('leaderUid' in tData)
         && tData.leaderUid is string
-        && tData.leaderUid == request.auth.uid;
+        && tData.leaderUid == H();
     }
 
-    // projectExists
     function BB(pid) {
       return pid is string && exists(/databases/$(database)/documents/projects/$(pid));
     }
 
-    // projectData
     function AL(pid) {
       return get(/databases/$(database)/documents/projects/$(pid)).data;
     }
 
-    // projectNotArchivedData
     function AV(pData) {
       return pData.status != 'archived'
         && (!('sessionId' in pData) || X(pData.sessionId));
     }
 
-    // roleCanReadTask
     function GB(rData) {
       return rData.status == 'active'
         && ('permissions' in rData)
@@ -696,7 +651,6 @@ service cloud.firestore {
         );
     }
 
-    // memberCanReadTask
     function HU(mData, tData) {
       return mData.status == 'active'
         && (
@@ -711,15 +665,14 @@ service cloud.firestore {
             mData.role == 'member'
             && (
               (('assignedTo' in tData) && (H() in tData.assignedTo))
-              || (('leaderUid' in tData) && tData.leaderUid == H())
-              || (('reviewerUids' in tData) && (H() in tData.reviewerUids))
+              || (('leaderUid' in tData) && tData.leaderUid == request.auth.uid)
+              || (('reviewerUids' in tData) && (request.auth.uid in tData.reviewerUids))
               || (('projectCoordinatorUids' in tData) && (H() in tData.projectCoordinatorUids))
             )
           )
         );
     }
 
-    // memberCanReadSubmission
     function HV(mData, sData) {
       return mData.status == 'active'
         && (
@@ -748,23 +701,19 @@ service cloud.firestore {
         );
     }
 
-    // isProjectCoordinatorData
     function AM(pData) {
-      return ('coordinatorUids' in pData) && (request.auth.uid in pData.coordinatorUids);
+      return ('coordinatorUids' in pData) && (H() in pData.coordinatorUids);
     }
 
-    // isProjectLeaderData
     function FC(pData) {
       return ('leaderUids' in pData) && (H() in pData.leaderUids);
     }
 
-    // isProjectParticipantData
     function BC(pData) {
       return AM(pData)
         || (('participantMemberUids' in pData) && (H() in pData.participantMemberUids));
     }
 
-    // validProjectProgressSummary
     function FD(summary) {
       return summary is map
         && summary.keys().hasAll([
@@ -786,7 +735,6 @@ service cloud.firestore {
         && summary.updatedAt is string;
     }
 
-    // validProjectProgressRevision
     function HW(oldData, newData) {
       return !newData.diff(oldData).affectedKeys().hasAny(['progressSummary'])
         || (
@@ -800,7 +748,6 @@ service cloud.firestore {
         );
     }
 
-    // taskPrimaryPrerequisiteMet
     function HX(tData) {
       return !('dependsOnTaskIds' in tData)
         || !(tData.dependsOnTaskIds is list)
@@ -813,7 +760,6 @@ service cloud.firestore {
         );
     }
 
-    // taskProjectNotArchived
     function EC(tData) {
       return !('projectId' in tData)
         || !(tData.projectId is string)
@@ -821,7 +767,6 @@ service cloud.firestore {
         || (BB(tData.projectId) && AV(AL(tData.projectId)));
     }
 
-    // submissionScopeMatchesTask
     function HY(tData, subData) {
       return (
         !('taskLeaderUid' in subData)
@@ -835,7 +780,6 @@ service cloud.firestore {
       );
     }
 
-    // canSubmitToTask
     function HZ(tData) {
       return (H() in tData.assignedTo)
         && (!('sessionId' in tData) || X(tData.sessionId))
@@ -846,7 +790,6 @@ service cloud.firestore {
         && getAfter(/databases/$(database)/documents/tasks/$(DE())).data.assigneeStates[H()].status == 'submitted';
     }
 
-    // reviewerRoleMatchesIndex
     function IA(mData, tData, rIndex, newSt) {
       return mData.role == 'super_admin'
         || CL(tData)
@@ -864,7 +807,6 @@ service cloud.firestore {
         );
     }
 
-    // wfRuleAllowsReview
     function IB(mData, tData, oldSt, newSt) {
       return !('workflowSnapshot' in tData)
         || tData.workflowSnapshot == null
@@ -889,13 +831,11 @@ service cloud.firestore {
         );
     }
 
-    // txAfterMatchesReview
     function IC(txAfter, creditsAwarded, submissionId) {
       return txAfter.amount == creditsAwarded
         && txAfter.submissionId == submissionId;
     }
 
-    // reviewAtomicLedgerValid
     function ID(submissionId, tData) {
       return getAfter(/databases/$(database)/documents/tasks/$(BY())).data.assigneeStates[AP()].status
         == K()
@@ -915,7 +855,6 @@ service cloud.firestore {
         );
     }
 
-    // canReviewSubmission
     function IE(mData, tData, submissionId) {
       return mData.status == 'active'
         && (
@@ -956,7 +895,6 @@ service cloud.firestore {
           == getAfter(/databases/$(database)/documents/projects/$(I().projectId)).data.coordinatorUids;
     }
 
-    // subAfterMatchesTx
     function IF(subAfter, txData) {
       return subAfter.status == 'approved'
         && subAfter.taskId == txData.taskId
@@ -964,13 +902,11 @@ service cloud.firestore {
         && subAfter.creditsAwarded == txData.amount;
     }
 
-    // taskAfterMatchesTx
     function IG(taskAfter, txData) {
       return taskAfter.creditValue >= txData.amount
         && taskAfter.assigneeStates[txData.memberUid].status == 'approved';
     }
 
-    // taskRewardLedgerConsistent
     function GC(txId, txData) {
       return txData.taskId is string
         && txData.submissionId is string
@@ -986,7 +922,6 @@ service cloud.firestore {
         );
     }
 
-    // creditTxMatchesMemberStats
     function IH(txId, txData, oldMemberData, newMemberData) {
       return txData.amount <= 0
         || (
@@ -996,7 +931,6 @@ service cloud.firestore {
         );
     }
 
-    // canUpdateTaskWithCaller
     function II(callerData, oldTask, newTask) {
       return callerData.status == 'active'
         && (
@@ -1016,7 +950,7 @@ service cloud.firestore {
               || (EB(oldTask) && CL(oldTask))
             )
             && newTask.diff(oldTask).affectedKeys().hasOnly(['assigneeStates', 'taskCompleted', 'updatedAt'])
-            && !newTask.assigneeStates.diff(oldTask.assigneeStates).affectedKeys().hasAny([request.auth.uid])
+            && !newTask.assigneeStates.diff(oldTask.assigneeStates).affectedKeys().hasAny([H()])
           ) || (
             HT(oldTask)
             && newTask.diff(oldTask).affectedKeys().hasOnly(['instructions', 'teamName', 'subtasks', 'updatedAt'])
@@ -1024,7 +958,7 @@ service cloud.firestore {
             && (!('teamName' in newTask) || newTask.teamName is string)
             && (!('subtasks' in newTask) || (newTask.subtasks is list && newTask.subtasks.size() <= 25))
           ) || (
-            (request.auth.uid in oldTask.assignedTo)
+            (H() in oldTask.assignedTo)
             && newTask.diff(oldTask).affectedKeys().hasOnly(['subtasks', 'updatedAt'])
             && newTask.subtasks is list
             && newTask.subtasks.size() <= 25
@@ -1036,7 +970,7 @@ service cloud.firestore {
             && (newTask.creditValue is int || newTask.creditValue is float)
             && newTask.creditValue >= 0
             && newTask.creditValue <= CM()
-            && !newTask.assigneeStates.diff(oldTask.assigneeStates).affectedKeys().hasAny([request.auth.uid])
+            && !newTask.assigneeStates.diff(oldTask.assigneeStates).affectedKeys().hasAny([H()])
           ) || (
             callerData.role in ['super_admin', 'secretary', 'member']
             && HR(oldTask, newTask)
@@ -1044,19 +978,16 @@ service cloud.firestore {
         );
     }
 
-    // isClientPreviewResult
     function GD(resData) {
       return (!('verificationMode' in resData) || resData.verificationMode == 'spark_client_preview')
         && (!('authorityVerified' in resData) || resData.authorityVerified == false);
     }
 
-    // isServerVerifiedResult
     function ED(resData) {
       return ('verificationMode' in resData) && resData.verificationMode == 'server_verified'
         && ('authorityVerified' in resData) && resData.authorityVerified == true;
     }
 
-    // competitionAwardConsistent
     function GE(txData) {
       return ('eventId' in txData) && txData.eventId is string
         && ('resultId' in txData) && txData.resultId is string
@@ -1071,17 +1002,14 @@ service cloud.firestore {
             || get(/databases/$(database)/documents/events/$(txData.eventId)).data.publicationStatus != 'archived');
     }
 
-    // meetingExists
     function FE(meetingId) {
       return meetingId is string && exists(/databases/$(database)/documents/meetings/$(meetingId));
     }
 
-    // meetingData
     function Y(meetingId) {
       return get(/databases/$(database)/documents/meetings/$(meetingId)).data;
     }
 
-    // meetingAttendanceCreditConsistent
     function GF(txId, txData) {
       return ('meetingId' in txData)
         && txData.meetingId is string
@@ -1100,7 +1028,6 @@ service cloud.firestore {
         && get(/databases/$(database)/documents/meeting_attendance/$(txData.meetingId + '__' + txData.memberUid)).data.status in ['present', 'late', 'excused'];
     }
 
-    // canCreateCreditTx
     function IJ(callerData, txId, txData) {
       return callerData.status == 'active'
         && txData.issuedByUid == H()
@@ -1164,7 +1091,6 @@ service cloud.firestore {
         );
     }
 
-    // slotCapacitySatisfied
     function IK(slotData, afterSlotData, evData, reqData, regId) {
       return (
         reqData.status == 'pending'
@@ -1179,7 +1105,6 @@ service cloud.firestore {
       );
     }
 
-    // canRegisterAgainstEvent
     function IL(evData, reqData, regId) {
       return (!('publicationStatus' in evData) || evData.publicationStatus == 'published')
         && (!('sessionId' in evData) || X(evData.sessionId))
@@ -1220,7 +1145,6 @@ service cloud.firestore {
         );
     }
 
-    // judgeCreateValidForEvent
     function IM(evData, entryData, reqData) {
       return (!('publicationStatus' in evData) || evData.publicationStatus != 'archived')
         && (!('sessionId' in evData) || X(evData.sessionId))
@@ -1241,7 +1165,6 @@ service cloud.firestore {
         && reqData.weightedTotal <= evData.roundRules[reqData.roundId].maxWeightedScore;
     }
 
-    // judgeUpdateValidForEvent
     function IN(evData, oldData, reqData) {
       return (!('publicationStatus' in evData) || evData.publicationStatus != 'archived')
         && (!('sessionId' in evData) || X(evData.sessionId))
@@ -1267,12 +1190,10 @@ service cloud.firestore {
         && reqData.weightedTotal <= evData.roundRules[oldData.roundId].maxWeightedScore;
     }
 
-    // attachmentClean
     function DK(att) {
       return !(att is map) || !('uploadedByUid' in att);
     }
 
-    // entryAttachmentsPreserveAnonymity
     function IO(entryData) {
       return !('attachments' in entryData)
         || !(entryData.attachments is list)
@@ -1286,7 +1207,6 @@ service cloud.firestore {
         );
     }
 
-    // entryPreservesAnonymousJudging
     function FF(entryData) {
       return !entryData.anonymousJudging
         || (
@@ -1300,7 +1220,6 @@ service cloud.firestore {
         );
     }
 
-    // eventAllowsEntry
     function IP(evData, reqData) {
       return (!('publicationStatus' in evData) || evData.publicationStatus == 'published')
         && (!('sessionId' in evData) || X(evData.sessionId))
@@ -1314,17 +1233,14 @@ service cloud.firestore {
         );
     }
 
-    // bootstrapDocExists
     function GG() {
       return exists(/databases/$(database)/documents/system_settings/bootstrap);
     }
 
-    // bootstrapDocData
     function EE() {
       return get(/databases/$(database)/documents/system_settings/bootstrap).data;
     }
 
-    // bootstrapMatchesUnlocked
     function IQ(bootData) {
       return !('claimedByUid' in bootData && bootData.claimedByUid != null)
         && !('bootstrapLocked' in bootData && bootData.bootstrapLocked == true)
@@ -1333,42 +1249,35 @@ service cloud.firestore {
         && bootData.superAdminEmail.lower() == AZ();
     }
 
-    // isBootstrapSuperAdminCaller
     function GH() {
       return DI()
         && GG()
         && IQ(EE());
     }
 
-    // isBootstrapUnlocked
     function IR() {
       return IS(EE());
     }
 
-    // isBootstrapUnlockedData
     function IS(bootData) {
       return !('claimedByUid' in bootData && bootData.claimedByUid != null)
         && !('bootstrapLocked' in bootData && bootData.bootstrapLocked == true);
     }
 
-    // isCustodianUid
     function IT(uid) {
       return GG()
         && ('claimedByUid' in EE())
         && EE().claimedByUid == uid;
     }
 
-    // successionExists
     function IU() {
       return exists(/databases/$(database)/documents/system_settings/succession);
     }
 
-    // successionData
     function EF() {
       return get(/databases/$(database)/documents/system_settings/succession).data;
     }
 
-    // successionValidData
     function IV(s) {
       return s.status == 'pending_acceptance'
         && s.incomingUid == request.auth.uid
@@ -1377,7 +1286,6 @@ service cloud.firestore {
         && request.time.toMillis() <= s.expiresAtMs;
     }
 
-    // hasValidPendingSuccessionForCaller
     function EG() {
       return Q()
         && DI()
@@ -1386,31 +1294,27 @@ service cloud.firestore {
         && J();
     }
 
-    // registrationModeFromConfig
     function IW(pubData) {
       return ('session' in pubData) && ('registrationMode' in pubData.session)
         ? pubData.session.registrationMode
         : 'invite_only';
     }
 
-    // registrationMode
     function IX() {
-      return EN()
-        ? IW(EO())
+      return exists(/databases/$(database)/documents/config_published/sampriti)
+        ? IW(get(/databases/$(database)/documents/config_published/sampriti).data)
         : (exists(/databases/$(database)/documents/system_settings/portal_config)
-            && ('registrationMode' in FR())
-            ? FR().registrationMode
+            && ('registrationMode' in get(/databases/$(database)/documents/system_settings/portal_config).data)
+            ? get(/databases/$(database)/documents/system_settings/portal_config).data.registrationMode
             : 'invite_only');
     }
 
-    // creditCapFromConfig
     function IY(pubData) {
       return ('workflowAndCredits' in pubData) && ('secretaryMaxAwardPerAction' in pubData.workflowAndCredits)
         ? pubData.workflowAndCredits.secretaryMaxAwardPerAction
         : 50;
     }
 
-    // secretaryCreditCap
     function CM() {
       return exists(/databases/$(database)/documents/config_published/sampriti)
         ? IY(get(/databases/$(database)/documents/config_published/sampriti).data)
@@ -1420,7 +1324,6 @@ service cloud.firestore {
             : 50);
     }
 
-    // inviteValidForRole
     function IZ(inv, requestedRole) {
       return !('claimedByUid' in inv && inv.claimedByUid != null)
         && !('revokedAt' in inv && inv.revokedAt != null)
@@ -1431,13 +1334,11 @@ service cloud.firestore {
         );
     }
 
-    // atomicBootstrap
     function GI() {
-      let lock = getAfter(/databases/$(database)/documents/system_settings/bootstrap).data;
-      return GH() && lock.claimedByUid == request.auth.uid && lock.bootstrapLocked == true;
+      let lock = CS();
+      return GH() && lock.claimedByUid == H() && lock.bootstrapLocked == true;
     }
 
-    // validUnclaimedInviteForSelf
     function GJ(requestedRole) {
       return CI()
         && exists(/databases/$(database)/documents/member_invites/$(AZ()))
@@ -1445,12 +1346,10 @@ service cloud.firestore {
         && getAfter(/databases/$(database)/documents/member_invites/$(AZ())).data.claimedByUid == request.auth.uid;
     }
 
-    // boundedString
     function BK(m, key, max) {
       return !(key in m) || (m[key] is string && m[key].size() <= max);
     }
 
-    // validProfile
     function FG(d) {
       return BK(d, 'name', 120) && BK(d, 'preferredName', 60)
         && BK(d, 'designation', 120) && BK(d, 'batchOrDepartment', 120)
@@ -1458,7 +1357,6 @@ service cloud.firestore {
         && BK(d, 'avatarStoragePath', 300);
     }
 
-    // validNewMember
     function JA(d, uid) {
       return d.keys().hasOnly(['uid','name','email','role','designation','batchOrDepartment',
           'bio','avatarUrl','joinedAt','status','stats','achievements','updatedAt'])
@@ -1470,7 +1368,6 @@ service cloud.firestore {
         && d.joinedAt == request.time && d.updatedAt == request.time;
     }
 
-    // adminMemberEdit
     function JB(old, d) {
       return d.diff(old).affectedKeys().hasOnly(['role','status','roleRevokedAt','customRoleId',
         'customRoleName','customRoleBadgeColor','designation','updatedAt','name','preferredName',
@@ -1501,32 +1398,32 @@ service cloud.firestore {
           && stats.eventsParticipated is int && stats.eventsParticipated >= 0;
       }
 
-      allow read: if J() || (Q() && H() == uid);
+      allow read: if J() || (Q() && request.auth.uid == uid);
 
-      allow create: if JA(G(), uid) && ((
+      allow create: if JA(request.resource.data, uid) && ((
         L()
-        && AS() == uid
-        && AC() in ['super_admin', 'secretary', 'member']
-        && K() in ['active', 'suspended']
+        && request.resource.data.uid == uid
+        && request.resource.data.role in ['super_admin', 'secretary', 'member']
+        && request.resource.data.status in ['active', 'suspended']
       ) || (
         O('membership.approve')
-        && AS() == uid
-        && AC() == 'member'
-        && K() == 'active'
-        && AG().totalCredits == 0
-        && AG().completedTasks == 0
+        && request.resource.data.uid == uid
+        && request.resource.data.role == 'member'
+        && request.resource.data.status == 'active'
+        && request.resource.data.stats.totalCredits == 0
+        && request.resource.data.stats.completedTasks == 0
       ) || (
         Q()
-        && H() == uid
-        && AS() == uid
-        && K() == 'active'
-        && AG().totalCredits == 0
-        && AG().completedTasks == 0
-        && CI() && G().email.lower() == AZ()
+        && request.auth.uid == uid
+        && request.resource.data.uid == uid
+        && request.resource.data.status == 'active'
+        && request.resource.data.stats.totalCredits == 0
+        && request.resource.data.stats.completedTasks == 0
+        && CI() && request.resource.data.email.lower() == AZ()
         && (
-          (AC() == 'super_admin' && GI())
-          || GJ(AC())
-          || (AC() == 'member' && IX() == 'open')
+          (request.resource.data.role == 'super_admin' && GI())
+          || GJ(request.resource.data.role)
+          || (request.resource.data.role == 'member' && IX() == 'open')
         )
       ));
 
@@ -1605,26 +1502,26 @@ service cloud.firestore {
           && request.resource.data.diff(resource.data).affectedKeys().hasOnly(['role', 'designation', 'updatedAt'])
           && (
             (request.resource.data.role == 'super_admin' && GI())
-            || GJ(request.resource.data.role)
+            || GJ(AC())
           )
         ) || (
           // Atomic verified succession acceptance (for incoming nominee OR outgoing admin step-down)
           EG()
-          && getAfter(/databases/$(database)/documents/system_settings/succession).data.status == 'completed'
-          && getAfter(/databases/$(database)/documents/system_settings/bootstrap).data.claimedByUid == request.auth.uid
-          && getAfter(/databases/$(database)/documents/system_settings/bootstrap).data.bootstrapLocked == true
+          && EP().status == 'completed'
+          && CS().claimedByUid == H()
+          && CS().bootstrapLocked == true
           && (
             (
-              request.auth.uid == uid
-              && request.resource.data.diff(resource.data).affectedKeys().hasOnly(['role', 'status', 'updatedAt'])
-              && request.resource.data.role == 'super_admin'
-              && request.resource.data.status == 'active'
+              H() == uid
+              && P().hasOnly(['role', 'status', 'updatedAt'])
+              && AC() == 'super_admin'
+              && K() == 'active'
             ) || (
               EF().outgoingUid == uid
               && EF().demoteOutgoingTo in ['secretary', 'member']
-              && request.resource.data.diff(resource.data).affectedKeys().hasOnly(['role', 'roleRevokedAt', 'updatedAt'])
-              && request.resource.data.role == EF().demoteOutgoingTo
-              && getAfter(/databases/$(database)/documents/members/$(request.auth.uid)).data.role == 'super_admin'
+              && P().hasOnly(['role', 'roleRevokedAt', 'updatedAt'])
+              && AC() == EF().demoteOutgoingTo
+              && getAfter(/databases/$(database)/documents/members/$(H())).data.role == 'super_admin'
             )
           )
         ));
@@ -2148,19 +2045,19 @@ service cloud.firestore {
               J()
               && ('projectId' in G())
               && G().projectId is string
-              && CZ()
-              && AM(AN())
+              && BB(request.resource.data.projectId)
+              && AM(AL(request.resource.data.projectId))
             )
           )
-          && (G().creditValue is int || G().creditValue is float)
-          && G().creditValue >= 0
-          && G().creditValue <= CM()
+          && (request.resource.data.creditValue is int || request.resource.data.creditValue is float)
+          && request.resource.data.creditValue >= 0
+          && request.resource.data.creditValue <= CM()
         )
       )
-      && (!('sessionId' in G()) || AA())
-      && EC(G())
+      && (!('sessionId' in request.resource.data) || X(request.resource.data.sessionId))
+      && EC(request.resource.data)
       && (
-        !('projectCoordinatorUids' in G())
+        !('projectCoordinatorUids' in request.resource.data)
         || (
           ('projectId' in G())
           && G().projectId is string
@@ -2180,17 +2077,17 @@ service cloud.firestore {
       );
 
       allow update: if (
-        !('sessionId' in resource.data) || X(resource.data.sessionId)
-      ) && EC(resource.data)
+        !('sessionId' in I()) || V()
+      ) && EC(I())
         && (
-          !('workflowVersionId' in resource.data && resource.data.workflowVersionId != null)
-          || !request.resource.data.diff(resource.data).affectedKeys().hasAny([
+          !('workflowVersionId' in I() && I().workflowVersionId != null)
+          || !P().hasAny([
             'workflowVersionId', 'workflowTemplateId', 'workflowVersionNumber', 'workflowSnapshot'
           ])
         )
         && Q()
-        && CJ(request.auth.uid)
-        && II(AU(request.auth.uid), resource.data, request.resource.data);
+        && AK()
+        && II(S(), I(), G());
 
       allow delete: if L()
         && (!('sessionId' in I()) || V())
@@ -2250,7 +2147,6 @@ service cloud.firestore {
       allow update, delete: if false;
     }
 
-    // memberMatchesAnnouncementAudience
     function GK(mData, annData) {
       return !('audienceScope' in annData)
         || annData.audienceScope == 'all_members'
@@ -2475,7 +2371,6 @@ service cloud.firestore {
 
     // Authoritative singleton pointer enforcing one active academic session across all clients
     match /system_settings/active_session {
-      // previousSessionId
       function GL() {
         let canonical = I().get('sessionId', '');
         return canonical is string && canonical.size() > 0
@@ -2547,7 +2442,6 @@ service cloud.firestore {
     // Stage 2.5 — Website CMS, Visual Page Builder, Publications, Board & Media
     // =========================================================================
 
-    // isSafeCmsUrl
     function BV(val) {
       return val is string
         && (
@@ -2557,13 +2451,11 @@ service cloud.firestore {
         && !val.lower().matches('.*(javascript:|vbscript:|data:text/html|<script|onerror=|onload=).*');
     }
 
-    // hasNoUnsafeMarkup
     function AD(val) {
       return !(val is string)
         || !val.lower().matches('.*(<script|javascript:|vbscript:|data:text/html|<iframe|onerror=|onload=).*');
     }
 
-    // validCmsAppearance
     function GM(app) {
       return app is map
         && ('siteTitle' in app) && app.siteTitle is string && app.siteTitle.size() >= 2 && AD(app.siteTitle)
@@ -2759,7 +2651,6 @@ service cloud.firestore {
     // Stage 2.6 — Institutional Continuity, Backups, Recovery, Handover & Assets
     // =========================================================================
 
-    // hasNoSecretFields
     function DL(data) {
       return !data.keys().hasAny([
         'password',
@@ -2777,7 +2668,6 @@ service cloud.firestore {
       ]);
     }
 
-    // textHasNoSecretPattern
     function FH(val) {
       return !(val is string)
         || !val.lower().matches('.*(-----begin .*private key-----|aiza[0-9a-z_\\-]{20,}|password\\s*[:=]|recovery\\s*code\\s*[:=]|secret\\s*key\\s*[:=]).*');
@@ -2865,7 +2755,6 @@ service cloud.firestore {
     }
 
     // Complete Source & Institutional Export Center manifests — restricted strictly to verified active Super Admin
-    // isVerifiedSuperAdmin
     function FI() {
       return L() && DI();
     }
@@ -3036,7 +2925,6 @@ service cloud.firestore {
     // Phase 5D.2B — Calendar Schedules & Strictly Private Personal Reminders
     // =========================================================
 
-    // validOptionalMeetingUrl
     function FJ(data) {
       return !('meetingUrl' in data)
         || data.meetingUrl == ''
@@ -3154,7 +3042,6 @@ service cloud.firestore {
     // PHASE 5D.2C — MEETING MANAGEMENT, ROOMS, ATTENDANCE & RECORDS
     // =========================================================
 
-    // canReadMeetingData
     function BD(mData) {
       return R('meetings.manage', 'meetings.approve')
         || (
@@ -3197,16 +3084,13 @@ service cloud.firestore {
       allow delete: if false;
     }
 
-    // openMeeting
     function Z(m) {
       return m.status != 'archived' && X(m.get('sessionId', null));
     }
-    // meetingPolicy
     function EH() {
       return EN()
         ? EO().get('meetingConfig', {}) : {};
     }
-    // canSuggest
     function JC(m, n) {
       let items = n.agendaItems;
       let item = items[items.size()-1];
@@ -3218,7 +3102,6 @@ service cloud.firestore {
         && item.keys().hasOnly(['id','title','description','estimatedMinutes','priority',
           'supportingLinks','decisionRequired','status','suggestedByUid','suggestedByName','approvalState','sortOrder']);
     }
-    // lifecycle
     function JD(from, to) {
       return (from == 'draft' && to in ['proposed','awaiting_approval','scheduled','cancelled'])
         || (from == 'approved' && to in ['scheduled','in_progress','cancelled'])
@@ -3228,7 +3111,6 @@ service cloud.firestore {
         || (from == 'completed' && to == 'minutes_pending')
         || (from == 'minutes_under_review' && to == 'minutes_pending');
     }
-    // validMinutesMirror
     function JE(id, m, n) {
       let after = getAfter(/databases/$(database)/documents/meeting_minutes/$(id)).data;
       return m.status in ['completed','minutes_pending','minutes_under_review','finalized']
@@ -3236,7 +3118,6 @@ service cloud.firestore {
         && (n.status == 'finalized' ? after.status == 'finalized'
           : n.status == 'minutes_under_review' && after.status in ['draft','under_review','changes_requested']);
     }
-    // proposalDecision
     function JF(c, m, n, keys) {
       return keys.hasOnly(['status','approvedByUid','approvedByName','approvalNote','rejectionReason','history','updatedAt'])
         && W(c,'meetings.approve','meetings.manage')
@@ -3246,7 +3127,6 @@ service cloud.firestore {
             && (m.proposedByUid != H() || (c.role == 'super_admin'
               && EH().get('allowProposalSelfApproval',false) == true)));
     }
-    // validAttendanceChange
     function JG(c, m, n, keys) {
       return (keys.hasOnly(['attendanceStatus','history','updatedAt'])
           && (W(c,'meetings.manage','meetings.attendance') || m.organizerUid == H())
@@ -3260,7 +3140,6 @@ service cloud.firestore {
           && n.attendanceCreditPolicy.diff(m.attendanceCreditPolicy).affectedKeys().hasOnly([
             'releasedByUid','releasedAt','approvedByUid','approvedByName','approvedAt']));
     }
-    // canUpdateMeeting
     function JH(c, id, m, n) {
       let keys = n.diff(m).affectedKeys();
       let organizer = m.organizerUid == H();
@@ -3296,14 +3175,12 @@ service cloud.firestore {
             ))
           ));
     }
-    // validMeetingMode
     function JI(m) {
       return m.minutesApprovalMode in ['secretary_only','super_admin_only','single_approver','joint_secretary_super_admin','sequential']
         || (m.minutesApprovalMode == 'committee' && m.minutesCommitteeUids is list
           && m.minutesCommitteeUids.size() in [2,3]
           && m.minutesCommitteeUids.toSet().size() == m.minutesCommitteeUids.size());
     }
-    // validMeetingCreation
     function JJ(id, n) {
       return n.id == id && n.organizerUid == H() && n.createdByUid == H()
         && n.proposedByUid == H() && Z(n) && FJ(n)
@@ -3433,13 +3310,11 @@ service cloud.firestore {
 
     // A submitted revision starts with canonical pending slots. Each subsequent write
     // changes precisely one slot, preserving the reviewed body and the other votes.
-    // pendingSlot
     function BL(s, role, id, uid) {
       return s.status == 'pending' && s.requiredRole == role && s.slotId == id
         && s.get('assignedUid',null) == uid && s.label is string
         && s.keys().hasOnly(['label','slotId','requiredRole','status','assignedUid']);
     }
-    // validSlate
     function JK(m, a) {
       let mode = m.minutesApprovalMode;
       let committee = m.get('minutesCommitteeUids', []);
@@ -3457,7 +3332,6 @@ service cloud.firestore {
             || (mode == 'super_admin_only' && BL(a[0],'super_admin','slot_sa',null))
             || (mode == 'single_approver' && BL(a[0],'any_approver','slot_single',null))));
     }
-    // validDraft
     function FK(m, n) {
       return n.status in ['draft','under_review'] && n.publishedToAudience == false
         && n.get('publishedAt',null) == null && n.workflowMode == m.minutesApprovalMode
@@ -3465,15 +3339,12 @@ service cloud.firestore {
         && n.deferredMatters is string && n.preparedByUid is string
         && JK(m,n.approvalSlots);
     }
-    // versionKey
     function EI(n) {
       return n.meetingId + '_v' + string(n.currentVersion);
     }
-    // otherVote
     function FL(a,i,j) {
       return j == i || j >= a.size() || a[j].get('actorUid','') != H();
     }
-    // signedSlot
     function JL(m,c,old,n,i) {
       let a = old.approvalSlots;
       let b = n.approvalSlots;
@@ -3496,7 +3367,6 @@ service cloud.firestore {
             && getAfter(/databases/$(database)/documents/meetings/$(n.meetingId)).data.status == 'finalized'
           : n.publishedToAudience == false && n.get('publishedAt',null) == null);
     }
-    // validDecision
     function JM(m,c,old,n) {
       let a = old.approvalSlots;
       let b = n.approvalSlots;
@@ -3508,20 +3378,17 @@ service cloud.firestore {
         && (i == 2 || a.size()<3 || a[2] == b[2])
         && JL(m,c,old,n,i);
     }
-    // validMinutesWrite
     function GN(id, c, m, n) {
       return c.status == 'active' && n.id == id && n.meetingId == id && Z(m)
         && BD(m)
         && n.currentVersion is int && n.revisionToken is int;
     }
-    // minutesCreate
     function JN(id, c, m, n) {
       return GN(id,c,m,n) && n.revisionToken == 1
         && (m.organizerUid == H() || W(c,'meetings.minutes.prepare','meetings.manage'))
         && m.status != 'finalized' && n.currentVersion == 1 && n.preparedByUid == H()
         && !n.keys().hasAny(['amendmentReason','supersedesVersion']) && FK(m,n);
     }
-    // minutesUpdate
     function JO(id, c, m, n, old) {
       return GN(id,c,m,n) && n.revisionToken == old.revisionToken+1
         && (old.status == 'finalized'
@@ -3535,7 +3402,6 @@ service cloud.firestore {
               && n.get('supersedesVersion',null) == old.get('supersedesVersion',null) && FK(m,n))
             || (W(c,'meetings.minutes.approve','meetings.manage') && JM(m,c,old,n))));
     }
-    // canReadMinutes
     function GO(id, n) {
       let m = Y(id);
       return BD(m) && ((n.status == 'finalized' && n.publishedToAudience == true)
@@ -3550,7 +3416,6 @@ service cloud.firestore {
         Y(meetingId),G(),I());
       allow delete: if false;
     }
-    // validSnapshot
     function JP(k, v) {
       let n = getAfter(/databases/$(database)/documents/meeting_minutes/$(v.meetingId)).data;
       return n.status == 'finalized' && k == EI(n) && v.id == k && v.versionNumber == n.currentVersion
@@ -3756,7 +3621,6 @@ service cloud.firestore {
     }
 
 
-    // reportDraftSlots
     function JQ(d) {
       let slots = d.approvalSlots;
       return slots is list && d.approvalPolicyVersion == 1
@@ -3766,13 +3630,11 @@ service cloud.firestore {
         && (slots.size() == 1 || (slots[1].slotId == 'slot_secondary' && GP(slots[1])));
     }
 
-    // reportPendingSlot
     function GP(slot) {
       return slot.status == 'pending' && slot.label is string
         && slot.keys().hasOnly(['slotId','label','status']);
     }
 
-    // validReportDraft
     function GQ(d) {
       return d.status in ['draft','under_review']
         && d.visibility in ['staff_only','all_members']
@@ -3780,12 +3642,10 @@ service cloud.firestore {
         && JQ(d);
     }
 
-    // reportVersionPath
     function GR(d) {
       return /databases/$(database)/documents/institutional_report_versions/$(d.id + '_v' + string(d.currentVersion));
     }
 
-    // reportVote
     function GS(o, n, i, j) {
       let a = o.approvalSlots;
       let b = n.approvalSlots;
@@ -3799,7 +3659,6 @@ service cloud.firestore {
           && !(a[j].status == 'approved' && a[j].actorUid == H())));
     }
 
-    // validReportDecision
     function JR(o, n) {
       let slots = n.approvalSlots;
       let complete = slots[0].status == 'approved' && (slots.size() == 1 || slots[1].status == 'approved');
@@ -3817,7 +3676,6 @@ service cloud.firestore {
             && !n.diff(o).affectedKeys().hasAny(['approvedByUid','approvedByName','approvedAt']));
     }
 
-    // validReportVersion
     function JS(version, versionId) {
       let path = /databases/$(database)/documents/institutional_reports/$(version.reportId);
       let before = get(path).data;
@@ -4008,7 +3866,6 @@ service cloud.firestore {
 
     // The certificate wizard supports one, two, or three slots. Keep the
     // rules bounded to that shape; arbitrary length lists cannot be iterated.
-    // certificateSlotsValid
     function EJ(d) {
       return d.approvalSlots is list && (
         (d.approvalMode == 'single' && d.approvalSlots.size() == 1)
@@ -4017,12 +3874,10 @@ service cloud.firestore {
       );
     }
 
-    // cleanCertificateSlot
     function FM(slot) {
       return slot.status == 'pending' && !slot.keys().hasAny(['actorUid','actorName','actorDesignation','actedAt','note']);
     }
 
-    // certificateSlotsReset
     function EK(d) {
       return EJ(d)
         && FM(d.approvalSlots[0])
@@ -4030,17 +3885,14 @@ service cloud.firestore {
         && (d.approvalSlots.size() < 3 || FM(d.approvalSlots[2]));
     }
 
-    // signedCertificateSlot
     function DM(slot) {
       return slot.status == 'approved' && slot.actorUid is string;
     }
 
-    // distinctCertificateSlots
     function EL(a, b) {
       return DM(a) && DM(b) && a.actorUid != b.actorUid;
     }
 
-    // certificateQuorum
     function DN(d) {
       let s = d.approvalSlots;
       return EJ(d) && (
@@ -4052,13 +3904,11 @@ service cloud.firestore {
       );
     }
 
-    // otherCertificateSlot
     function GT(old, next, index) {
       return old.size() <= index || (old[index] == next[index]
         && (!DM(old[index]) || old[index].actorUid != H()));
     }
 
-    // changedCertificateSlot
     function CN(old, next, i, j, k, action) {
       return old.size() > i && old[i].status != 'approved'
         && next[i].status == action && next[i].actorUid == H()
@@ -4066,7 +3916,6 @@ service cloud.firestore {
         && GT(old, next, j) && GT(old, next, k);
     }
 
-    // validCertificateDecision
     function GU(old, next) {
       let a = old.approvalSlots;
       let b = next.approvalSlots;
@@ -4084,17 +3933,14 @@ service cloud.firestore {
             && !next.diff(old).affectedKeys().hasAny(['approvedContentRevision']));
     }
 
-    // certificatePath
     function BE(id) {
       return /databases/$(database)/documents/certificates/$(id);
     }
 
-    // recipientCertificate
     function JT(d) {
       return d.recipientUid == H() && d.status in ['issued','revoked','superseded','archived'];
     }
 
-    // validCertificateReplacement
     function FN(d) {
       return !('replacementForId' in d) || (
         d.replacementForId is string && d.replacementForId != d.id && d.recipientUid is string
@@ -4104,17 +3950,14 @@ service cloud.firestore {
       );
     }
 
-    // certificateVerificationPath
     function CO(id) {
       return /databases/$(database)/documents/certificate_verification_index/$(id);
     }
 
-    // issuedCertificateSnapshotPath
     function JU(id) {
       return /databases/$(database)/documents/certificate_versions/$(id + '__issued');
     }
 
-    // certificateHistoryAppended
     function CP(old, next, action) {
       let prior = old.get('history', []);
       let entries = next.history;
@@ -4123,7 +3966,6 @@ service cloud.firestore {
         && last.actorUid == H() && last.action == action;
     }
 
-    // matchesIssuedCertificateSnapshot
     function JV(d) {
       let cert = getAfter(BE(d.credentialId)).data;
       let template = get(/databases/$(database)/documents/certificate_template_versions/$(cert.templateVersionId)).data;
@@ -4333,23 +4175,19 @@ service cloud.firestore {
     }
 
 
-    // recognitionPath
     function CQ(id) {
       return /databases/$(database)/documents/recognition_records/$(id);
     }
 
-    // showcasePath
     function EM(id) {
       return /databases/$(database)/documents/public_achievements/$(id);
     }
 
-    // recognitionRecipient
     function GV(d) {
       return d.get('recipientUid', '') == H()
         || H() in d.get('recipientUids', []);
     }
 
-    // recognitionCertificateSource
     function FO(d) {
       let src = d.get('sourceRef', {});
       return src == null || src.get('module', '') != 'recognition' || (
@@ -4362,13 +4200,11 @@ service cloud.firestore {
       );
     }
 
-    // validRecognitionClaim
     function FP(id, d) {
       let claim = get(/databases/$(database)/documents/contribution_claims/$(id)).data;
       return claim.status == 'approved' && claim.sessionId == d.sessionId && claim.memberUid in d.recipientUids;
     }
 
-    // validRecognitionEvidence
     function GW(d) {
       let refs = d.evidenceRefs;
       return refs is list && refs.size() >= 1 && refs.size() <= 3
@@ -4377,7 +4213,6 @@ service cloud.firestore {
         && (refs.size() < 3 || (refs[2].module == 'claim' && FP(refs[2].id, d)));
     }
 
-    // validRecognitionRecipients
     function JW(d) {
       let u = d.recipientUids;
       return u is list && u.size() >= 1 && u.size() <= 4 && u.toSet().size() == u.size()
@@ -4388,7 +4223,6 @@ service cloud.firestore {
         && (u.size() < 4 || CK(AU(u[3])) != null);
     }
 
-    // validPhaseHistory
     function AE(old, next, action) {
       let index = old.get('history', []).size();
       return CP(old, next, action)
@@ -4396,7 +4230,6 @@ service cloud.firestore {
         && next.history[index].at == next.updatedAt;
     }
 
-    // validPhaseCreation
     function GX(d) {
       return d.history == [{
         'at': d.createdAt, 'actorUid': H(),
@@ -4404,7 +4237,6 @@ service cloud.firestore {
       }] && d.updatedAt == d.createdAt;
     }
 
-    // validRecognitionDecision
     function JX(old, next) {
       let a = old.approvalSlots;
       let b = next.approvalSlots;
@@ -4418,13 +4250,11 @@ service cloud.firestore {
         && AE(old, next, next.status == 'approved' ? 'fully_approved' : 'approved_slot');
     }
 
-    // recognitionShowcaseEnabled
     function GY() {
       return get(/databases/$(database)/documents/config_published/sampriti)
         .data.get('credentialsConfig', {}).get('recognitionShowcaseEnabled', false) == true;
     }
 
-    // validRecognitionProjection
     function JY(id, d) {
       let r = getAfter(CQ(id)).data;
       return GY() && r.status == 'approved' && r.showcasePublished == true
@@ -4440,7 +4270,6 @@ service cloud.firestore {
         && AD(d.category) && AD(d.sessionLabel);
     }
 
-    // canRemoveRecognitionProjection
     function JZ(id) {
       let next = getAfter(CQ(id)).data;
       return next.showcasePublished == false && (
@@ -4449,7 +4278,6 @@ service cloud.firestore {
       );
     }
 
-    // validRecognitionConsent
     function KA(id, old, next) {
       let before = old.consentUids.toSet();
       let after = next.consentUids.toSet();
@@ -4466,7 +4294,6 @@ service cloud.firestore {
     }
 
 
-    // canCreateRecognition
     function KB(id, d) {
       return O('recognition.nominate')
         && d.keys().hasOnly(['id','sessionId','sessionLabel','categoryKey','categoryLabel',
@@ -4501,7 +4328,6 @@ service cloud.firestore {
       allow delete: if false;
     }
 
-    // recognitionWorkflow
     function KC(id, old, next) {
       let changed = next.diff(old).affectedKeys();
       let recused = old.get('recusedUids', []);
@@ -4546,35 +4372,29 @@ service cloud.firestore {
       );
     }
 
-    // letterPath
     function AF(id) {
       return /databases/$(database)/documents/official_letters/$(id);
     }
 
-    // letterSnapshotPath
     function GZ(id) {
       return /databases/$(database)/documents/official_letter_versions/$(id + '__issued');
     }
 
-    // letterAccess
     function CR(d) {
       return (d.confidentialityLevel in ['recipient_and_officers','officers_only']
         || (d.confidentialityLevel == 'executive_only' && O('letters.executive')))
         && (R('letters.prepare','letters.approve') || BO());
     }
 
-    // letterRecipient
     function HA(d) {
       return d.confidentialityLevel == 'recipient_and_officers' && d.recipientUid == H();
     }
 
-    // letterContentChanges
     function KD() {
       return ['subject','bodyParagraphs','status','contentRevision','approvalSlots',
         'approvedContentRevision','history','updatedAt'];
     }
 
-    // validLetterContent
     function HB(d) {
       return d.subject is string && d.subject.size() > 0 && d.subject.size() <= 240
         && d.bodyParagraphs is list && d.bodyParagraphs.size() > 0 && d.bodyParagraphs.size() <= 20
@@ -4585,12 +4405,10 @@ service cloud.firestore {
         && d.letterhead.footer is string && d.letterhead.color.matches('^#[0-9a-fA-F]{6}$');
     }
 
-    // letterCounterPath
     function KE(sessionId) {
       return /databases/$(database)/documents/certificate_counters/$(sessionId + '__letter');
     }
 
-    // validLetterIssue
     function KF(old, next) {
       let counter = KE(old.sessionId);
       return old.status == 'approved' && next.status == 'issued'
@@ -4612,7 +4430,6 @@ service cloud.firestore {
         && AE(old, next, 'issued') && X(old.sessionId);
     }
 
-    // validLetterCounter
     function HC(id, d) {
       let old = get(AF(d.lastLetterId)).data;
       let next = getAfter(AF(d.lastLetterId)).data;
@@ -4622,7 +4439,6 @@ service cloud.firestore {
         && next.sequenceNumber + 1 == d.nextSeq && next.issuedByUid == H();
     }
 
-    // validLetterReplacement
     function KG(d) {
       let priorId = d.get('supersedesId', null);
       return priorId == null || (
@@ -4633,7 +4449,6 @@ service cloud.firestore {
       );
     }
 
-    // letterHistoryTransition
     function KH(old, next) {
       return BO() && old.recipientUid != H() && (
         (old.status == 'issued' && next.status == 'revoked'
@@ -4652,7 +4467,6 @@ service cloud.firestore {
       );
     }
 
-    // letterWorkflow
     function KI(old, next) {
       let changed = next.diff(old).affectedKeys();
       return CR(old) && (
@@ -4701,7 +4515,6 @@ service cloud.firestore {
       allow delete: if false;
     }
 
-    // validLetterSnapshot
     function KJ(d) {
       let next = getAfter(AF(d.letterId)).data;
       return d == {
