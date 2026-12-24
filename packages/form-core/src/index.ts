@@ -36,11 +36,13 @@ function validateRuleConfiguration(rule: FieldRule, field: string, errors: strin
 }
 
 export function validateForm(values: FormValues, rules: FormRules): FormValidationResult {
-  const errors: Record<string, string[]> = {};
+  // A null-prototype map keeps special field names such as `__proto__` safe.
+  const errors = Object.create(null) as Record<string, string[]>;
   for (const [field, rule] of Object.entries(rules)) {
     const messages: string[] = [];
     validateRuleConfiguration(rule, field, messages);
-    const value = values[field];
+    // Only explicitly supplied own properties count as form input.
+    const value = Object.hasOwn(values, field) ? values[field] : undefined;
     const empty = value === undefined || value === null || value === '';
     if (rule.required && empty) {
       messages.push('This field is required.');
