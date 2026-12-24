@@ -36,6 +36,14 @@ describe('permission-core policy evaluation', () => {
     const policy = { id: 'own-dept', effect: 'allow' as const, roles: ['editor'], actions: ['article.publish'], resourceTypes: ['article'], conditions: [{ path: 'principal.department', operator: 'equals' as const, value: 'surgery' }] };
     expect(evaluatePermission([policy], context).allowed).toBe(false);
   });
+  it('does not treat a missing attribute as not-equal', () => {
+    const policy = { id: 'missing', effect: 'allow' as const, roles: ['editor'], actions: ['article.publish'], resourceTypes: ['article'], conditions: [{ path: 'resource.owner', operator: 'not_equals' as const, value: 'u1' }] };
+    expect(evaluatePermission([policy], context).allowed).toBe(false);
+  });
+  it('supports explicit absence checks', () => {
+    const policy = { id: 'absent', effect: 'allow' as const, roles: ['editor'], actions: ['article.publish'], resourceTypes: ['article'], conditions: [{ path: 'resource.owner', operator: 'exists' as const, value: false }] };
+    expect(evaluatePermission([policy], context).allowed).toBe(true);
+  });
   it('supports membership conditions', () => {
     const policy = { id: 'env', effect: 'allow' as const, roles: ['editor'], actions: ['article.publish'], resourceTypes: ['article'], conditions: [{ path: 'context.environment', operator: 'in' as const, value: ['test', 'staging'] }] };
     expect(evaluatePermission([policy], context).allowed).toBe(true);
