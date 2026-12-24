@@ -56,6 +56,10 @@ describe('permission-core policy evaluation', () => {
     const policy = { id: 'nested', effect: 'allow' as const, roles: ['editor'], actions: ['article.publish'], resourceTypes: ['article'], conditions: [{ path: 'resource.owner.id', operator: 'equals' as const, value: 'u1' }] };
     expect(evaluatePermission([policy], context).allowed).toBe(false);
   });
+  it('does not treat inherited object properties as attributes', () => {
+    const policy = { id: 'prototype', effect: 'allow' as const, roles: ['editor'], actions: ['article.publish'], resourceTypes: ['article'], conditions: [{ path: 'resource.toString', operator: 'exists' as const, value: true }] };
+    expect(evaluatePermission([policy], context).allowed).toBe(false);
+  });
   it('supports membership conditions', () => {
     const policy = { id: 'env', effect: 'allow' as const, roles: ['editor'], actions: ['article.publish'], resourceTypes: ['article'], conditions: [{ path: 'context.environment', operator: 'in' as const, value: ['test', 'staging'] }] };
     expect(evaluatePermission([policy], context).allowed).toBe(true);
