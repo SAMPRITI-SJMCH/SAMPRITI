@@ -382,7 +382,8 @@ service cloud.firestore {
           )
           // A published minutes notice may reach only the finalized meeting's audience.
           || (
-            G().type == 'meeting_minutes_approved'
+            mData.role in ['super_admin', 'secretary']
+            && G().type == 'meeting_minutes_approved'
             && G().sourceType == 'meeting'
             && DC() is string
             && exists(/databases/$(database)/documents/meetings/$(DC()))
