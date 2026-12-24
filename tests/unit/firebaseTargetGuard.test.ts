@@ -11,14 +11,14 @@ const tempDirs: string[] = [];
 function runGuard(target: string, overrides: Record<string, string> = {}) {
   const dir = mkdtempSync(join(tmpdir(), 'sampriti-target-guard-'));
   tempDirs.push(dir);
-  const env = {
+  const env: NodeJS.ProcessEnv = {
     ...process.env,
     GCLOUD_PROJECT: portalProject,
     SAMPRITI_RELEASE_PROJECT: portalProject,
     SAMPRITI_PRODUCTION_OPERATION: `deploy:${target}`,
     ...overrides,
   };
-  if (target === 'hosting' && !env.RESOURCE_DIR) {
+  if (target === 'hosting') {
     const resourceDir = join(dir, 'resources');
     mkdirSync(resourceDir);
     writeFileSync(join(resourceDir, 'release-profile.json'), JSON.stringify({
@@ -27,7 +27,7 @@ function runGuard(target: string, overrides: Record<string, string> = {}) {
       gitSha: 'a'.repeat(40),
     }));
     env.RESOURCE_DIR = resourceDir;
-    env.SAMPRITI_RELEASE_SHA = 'a'.repeat(40);
+    env.SAMPRITI_RELEASE_SHA ??= 'a'.repeat(40);
   }
   return spawnSync(process.execPath, [guardPath, target], { env, encoding: 'utf8' });
 }
