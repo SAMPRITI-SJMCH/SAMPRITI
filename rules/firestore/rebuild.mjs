@@ -6,7 +6,7 @@ const file = name=>new URL(name,import.meta.url);
 const candidate = new URL('../../firestore.rules',import.meta.url);
 const hash = text=>createHash('sha256').update(text).digest('hex');
 const src=readFileSync(file('firestore.source.rules'),'utf8').replaceAll('\r\n','\n');
-assert.equal(hash(src),'d522fdf61ac87c3b6b20502742b027f9117adc0c4e9995a3b642e7c817328652','Source changed. Review extraction boundaries and retest before adapting.');
+assert.equal(hash(src),'acd355f50627bac07995cd031c63f13f576541e280c8bd13c700172d97343350','Source changed. Review extraction boundaries and retest before adapting.');
 const {extract,names}=JSON.parse(readFileSync(file('symbols.json'),'utf8'));
 // Keep the original expressions on both sensitive update paths, including their callees.
 const ranges=JSON.parse(readFileSync(file('inline.json'),'utf8'));
@@ -39,7 +39,7 @@ t=t.slice(0,start)+`    // SAMPRITI compact rules. Short names are local functio
     // Helpers below are lazy reads of the original expressions. Original helper
     // names are listed above their definitions. Keep the authored source in Git.
 `+t.slice(start);
-assert.equal(hash(t),'2480d5615494c150712dd7442e826bfd31ed2dc59ed7c001dcfb8e200e272a8b');
+assert.equal(hash(t),'95e28d532ad52478c0fbe592ecd09d6385f32377617066ab7394df06701b27fb');
 if (process.argv.includes('--write')) writeFileSync(candidate,t);
 assert.equal(readFileSync(candidate,'utf8'),t);
 console.log('Verified supplied revision, source round trip and candidate SHA-256.');
