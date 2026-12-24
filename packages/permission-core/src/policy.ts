@@ -53,9 +53,12 @@ function resolvePath(path: string, context: PermissionContext): AttributeValue |
   const parts = path.split('.');
   if (parts.length !== 2 || !parts[1]) return undefined;
   const [namespace, key] = parts;
-  if (namespace === 'principal') return context.principal.attributes?.[key];
-  if (namespace === 'resource') return context.resource.attributes?.[key];
-  if (namespace === 'context') return context.attributes?.[key];
+  const bag = namespace === 'principal' ? context.principal.attributes
+    : namespace === 'resource' ? context.resource.attributes
+      : namespace === 'context' ? context.attributes : undefined;
+  // Attribute bags are data, not prototypes: inherited properties must never satisfy ABAC conditions.
+  if (!bag || !Object.hasOwn(bag, key)) return undefined;
+  return bag[key];
   return undefined;
 }
 
