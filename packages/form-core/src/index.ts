@@ -19,11 +19,28 @@ export interface FormValidationResult {
   errors: FormErrors;
 }
 
+function validateRuleConfiguration(rule: FieldRule, field: string, errors: string[]): void {
+  for (const [name, value] of [['minLength', rule.minLength], ['maxLength', rule.maxLength], ['minimum', rule.minimum], ['maximum', rule.maximum]] as const) {
+    if (value !== undefined && (!Number.isFinite(value) || value < 0)) {
+      errors.push(`The ${name} validation rule is invalid.`);
+    }
+  }
+  if (rule.minLength !== undefined && rule.maxLength !== undefined && rule.minLength > rule.maxLength) {
+    errors.push('The minimum length exceeds the maximum length.');
+  }
+  if (rule.minimum !== undefined && rule.maximum !== undefined && rule.minimum > rule.maximum) {
+    errors.push('The minimum value exceeds the maximum value.');
+  }
+  if (rule.oneOf !== undefined && rule.oneOf.length === 0) errors.push('The allowed-value list must not be empty.');
+  void field;
+}
+
 export function validateForm(values: FormValues, rules: FormRules): FormValidationResult {
   const errors: Record<string, string[]> = {};
   for (const [field, rule] of Object.entries(rules)) {
-    const value = values[field];
     const messages: string[] = [];
+    validateRuleConfiguration(rule, field, messages);
+    const value = values[field];
     const empty = value === undefined || value === null || value === '';
     if (rule.required && empty) {
       messages.push('This field is required.');
@@ -38,8 +55,11 @@ export function validateForm(values: FormValues, rules: FormRules): FormValidati
         }
       }
       if (typeof value === 'number') {
-        if (rule.minimum !== undefined && value < rule.minimum) messages.push(`Must be at least ${rule.minimum}.`);
-        if (rule.maximum !== undefined && value > rule.maximum) messages.push(`Must be no more than ${rule.maximum}.`);
+        if (!Number.isFinite(value)) messages.push('The value must be a finite number.');
+        else {
+          if (rule.minimum !== undefined && value < rule.minimum) messages.push(`Must be at least ${rule.minimum}.`);
+          if (rule.maximum !== undefined && value > rule.maximum) messages.push(`Must be no more than ${rule.maximum}.`);
+        }
       }
       if (rule.oneOf && !rule.oneOf.includes(value)) messages.push('The selected value is not permitted.');
     }
