@@ -6,7 +6,7 @@ const file = name=>new URL(name,import.meta.url);
 const candidate = new URL('../../firestore.rules',import.meta.url);
 const hash = text=>createHash('sha256').update(text).digest('hex');
 const src=readFileSync(file('firestore.source.rules'),'utf8').replaceAll('\r\n','\n');
-assert.equal(hash(src),'3fb1613d18d9c59180ce52f8c52933efc56855ecd88aa70de6133c15ace377ec','Source changed. Review extraction boundaries and retest before adapting.');
+assert.equal(hash(src),'a231efa196ca45547ebde5b6bcc7ed488a0d76c133174f3a2c773311bbb1db8e','Source changed. Review extraction boundaries and retest before adapting.');
 const {extract,names}=JSON.parse(readFileSync(file('symbols.json'),'utf8'));
 // Keep the original expressions on both sensitive update paths, including their callees.
 const ranges=JSON.parse(readFileSync(file('inline.json'),'utf8'));
