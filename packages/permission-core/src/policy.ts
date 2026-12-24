@@ -17,9 +17,10 @@ export interface PermissionResource {
 export type AttributeOperator = 'equals' | 'not_equals' | 'in' | 'exists';
 
 export interface AttributeCondition {
-  /** Attribute lookup path: principal.foo, resource.foo, or context.foo. */
+  /** Flat attribute lookup: principal.foo, resource.foo, or context.foo. */
   path: string;
   operator: AttributeOperator;
+  /** exists requires a boolean; in requires an array; comparisons require a scalar. */
   value?: AttributeValue | readonly AttributeValue[];
 }
 
@@ -49,9 +50,9 @@ export interface PermissionDecision {
 }
 
 function resolvePath(path: string, context: PermissionContext): AttributeValue | undefined {
-  const [namespace, ...parts] = path.split('.');
-  if (!parts.length) return undefined;
-  const key = parts.join('.');
+  const parts = path.split('.');
+  if (parts.length !== 2 || !parts[1]) return undefined;
+  const [namespace, key] = parts;
   if (namespace === 'principal') return context.principal.attributes?.[key];
   if (namespace === 'resource') return context.resource.attributes?.[key];
   if (namespace === 'context') return context.attributes?.[key];
@@ -62,14 +63,20 @@ function conditionMatches(condition: AttributeCondition, context: PermissionCont
   const actual = resolvePath(condition.path, context);
   switch (condition.operator) {
     case 'exists':
-      return condition.value === true ? actual !== undefined : actual === undefined;
+      if (condition.value !== true && condition.value !== false) return false;
+      return condition.value ? actual !== undefined : actual === undefined;
     case 'equals':
-      return !Array.isArray(condition.value) && actual === condition.value;
+      return actual !== undefined && condition.value !== undefined
+        && !Array.isArray(condition.value) && actual === condition.value;
     case 'not_equals':
       // Missing attributes never satisfy a comparison; use `exists` to test absence.
-      return actual !== undefined && !Array.isArray(condition.value) && actual !== condition.value;
+      return actual !== undefined && condition.value !== undefined
+        && !Array.isArray(condition.value) && actual !== condition.value;
     case 'in':
-      return Array.isArray(condition.value) && condition.value.includes(actual as AttributeValue);
+      return actual !== undefined && Array.isArray(condition.value)
+        && condition.value.includes(actual);
+    default:
+      return false;
   }
 }
 
