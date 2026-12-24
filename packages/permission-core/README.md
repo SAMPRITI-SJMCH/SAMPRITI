@@ -32,6 +32,10 @@ const decision = evaluatePermission(policies, {
 if (!decision.allowed) throw new Error('Not authorised');
 ```
 
+## Administrator invariant integration
+
+`assertLastActiveAdministratorRetained` is a synchronous domain guard over a caller-supplied count; it is not concurrency control. Invoke it only with a trusted, current count and enforce the role change plus count check atomically in a trusted server-side transaction. Concurrent updates can otherwise race and remove the final administrator.
+
 ## Security boundary
 
 This library evaluates supplied policy data. It does not authenticate principals, validate the provenance of attributes, persist policy changes, or enforce access at a database/API boundary. Callers must obtain trusted attributes and enforce decisions server-side. Never trust client-supplied role or resource attributes.
