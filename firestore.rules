@@ -380,6 +380,22 @@ service cloud.firestore {
             && ('type' in G())
             && HH(mData, G().type)
           )
+          // A published minutes notice may reach only the finalized meeting's audience.
+          || (
+            G().type == 'meeting_minutes_approved'
+            && G().sourceType == 'meeting'
+            && DC() is string
+            && exists(/databases/$(database)/documents/meetings/$(DC()))
+            && get(/databases/$(database)/documents/meetings/$(DC())).data.status == 'finalized'
+            && get(/databases/$(database)/documents/meetings/$(DC())).data.minutesStatus == 'finalized'
+            && (
+              get(/databases/$(database)/documents/meetings/$(DC())).data.visibility == 'all_members'
+              || AO() in get(/databases/$(database)/documents/meetings/$(DC())).data.invitedUids
+            )
+            && exists(/databases/$(database)/documents/meeting_minutes/$(DC()))
+            && get(/databases/$(database)/documents/meeting_minutes/$(DC())).data.status == 'finalized'
+            && get(/databases/$(database)/documents/meeting_minutes/$(DC())).data.publishedToAudience == true
+          )
           || (
             G().type == 'submission_received'
             && (
