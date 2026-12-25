@@ -177,7 +177,7 @@ Documentation, accessibility, testing, security and usability are potential area
 
 ## License
 
-The software is intended for release under the [Apache License 2.0](LICENSE), subject to final publication authorization. Institutional branding, confidential records, production credentials and member data are not included in the software license.
+The source code is licensed under the [Apache License 2.0](LICENSE). Institutional branding, confidential records, production credentials and member data are not included in the software license.
 
 ---
 
