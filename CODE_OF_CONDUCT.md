@@ -6,6 +6,10 @@ Treat others with courtesy, welcome different levels of experience, offer constr
 
 Keep discussions focused on the project. Respect institutional permissions and intellectual property.
 
-Report concerns privately to an authorized maintainer. Maintainers should handle reports discreetly, fairly and proportionately. Responses may include requesting corrections, removing inappropriate content or restricting participation where warranted.
+## Reporting and enforcement
 
-A designated reporting contact and enforcement responsibility must be confirmed before public launch.
+Report concerns privately to the repository maintainers through GitHub. Do not include sensitive personal information in public issues.
+
+The maintainers are responsible for receiving and reviewing reports, documenting decisions, and applying proportionate responses. Responses may include requesting corrections, removing inappropriate content, restricting participation, or escalating serious matters through appropriate institutional channels.
+
+A maintainer who is involved in a report should not lead its review. Reports should be handled discreetly, fairly and consistently.
