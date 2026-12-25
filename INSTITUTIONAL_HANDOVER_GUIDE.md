@@ -24,7 +24,7 @@ Both actions run independently and are coordinated cleanly through **Admin Studi
 
 ## 3. Portal Authority vs. External Infrastructure Ownership
 Transferring portal **Super Admin** does **NOT** transfer external accounts. Update these separately during annual handover:
-- **Firebase / Google Cloud IAM Owner:** Transfer Owner/Editor IAM roles in Google Cloud Console / Firebase Console (`union-management-system-e455e`).
-- **Domain Registrar (`sampriti.live`) & Hosting Provider:** Update registrar billing contacts and administrative access with the institutional advisor/society email.
+- **Firebase / Google Cloud IAM Owner:** Transfer Owner/Editor IAM roles in Google Cloud Console / Firebase Console (`[FIREBASE_PROJECT_ID]`).
+- **Domain Registrar (`[INSTITUTIONAL_DOMAIN]`) & Hosting Provider:** Update registrar billing contacts and administrative access with the institutional advisor/society email.
 - **GitHub / Git Repository Ownership:** Add the incoming technical custodian / faculty advisor as Organization Owner before removing alumni access.
 - **Official Society Email Accounts:** Hand over official institutional Google Workspace / Gmail recovery verification through SJMCH faculty channels (never store credentials inside the portal).
