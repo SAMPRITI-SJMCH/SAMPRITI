@@ -102,7 +102,7 @@ firebase.json         Firebase configuration
 
 ### Prerequisites
 
-The intended CI toolchain is Node.js 22, npm, Git, Java 21 and Firebase CLI 15.37.0. Hosted CI verification is pending.
+The hosted CI toolchain uses Node.js 22, npm, Git, Java 21 and Firebase CLI 15.37.0. The current main-branch Continuous Integration and Security Checks workflows passed on commit `f8238c5`; browser acceptance still requires a fresh run against the current main branch.
 
 ### Install dependencies
 
@@ -154,7 +154,7 @@ The browser runner uses an isolated Firebase emulator project and synthetic iden
 | Deterministic rules verification | Passed |
 | Targeted desktop and mobile browser tests | Passed |
 
-These are local results recorded during repository preparation, not live CI statuses. The complete browser suite and hosted workflows remain pending verification.
+The results above are previously recorded local validation, not a claim that every check ran on the current main commit. On `f8238c5`, hosted Continuous Integration passed TypeScript validation, unit tests, application build and Functions build. Security Checks also passed both dependency audits and the full Git-history secret scan. The complete browser acceptance suite and Firestore/Storage emulator rules suite still need verification against current main.
 
 ## Continuous integration
 
@@ -166,8 +166,8 @@ SAMPRITI includes mechanisms for institutional configuration, data portability, 
 
 ## Roadmap
 
+- Verify the complete browser acceptance and Firestore/Storage rules suites against current main.
 - Finalize publication documentation and contributor onboarding.
-- Verify the complete browser acceptance suite and hosted CI.
 - Improve reusable institutional configuration, accessibility and performance.
 - Continue security, reliability and deployment portability improvements.
 
