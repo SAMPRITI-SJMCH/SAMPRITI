@@ -1,6 +1,6 @@
 # Contributing to SAMPRITI
 
-External contributions are subject to publication authorization and the final project license.
+Contributions are welcome subject to the project license and the repository's contribution and security policies.
 
 ## Local development
 
