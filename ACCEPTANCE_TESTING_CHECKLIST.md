@@ -1,6 +1,6 @@
 # SAMPRITI Portal — Stage 2.2 Local Acceptance Testing Checklist (Isolated Emulators)
 
-> **Environment Isolation Guarantee:** All URLs and credentials below connect solely to local Firebase Emulators (`Auth :9099`, `Firestore :8080`, `Storage :9199`, `Emulator UI :4000`) with `.env.emulator.local` (`projectId=demo-sampriti-local-test`). **Zero production data (`union-management-system-e455e`) or `sampriti.live` resources are accessed.**
+> **Environment Isolation Guarantee:** All URLs and credentials below connect solely to local Firebase Emulators (`Auth :9099`, `Firestore :8080`, `Storage :9199`, `Emulator UI :4000`) with `.env.emulator.local` (`projectId=demo-[REDACTED_PROJECT_IDENTIFIER]`). **Zero production data (`union-management-system-e455e`) or `sampriti.live` resources are accessed.**
 
 ---
 
@@ -15,11 +15,11 @@
 ### Emulator-Only Test Accounts
 | Role | Email | Password | Seeded Session Ledger Credits |
 | :--- | :--- | :--- | :--- |
-| **Super Admin (Primary Demo)** | `superadmin.demo@sampriti.local` | `DemoPassword#2026` | `85` (2025–2026) + `35` (2026–2027) = `120` lifetime |
+| **Super Admin (Primary Demo)** | `superadmin.demo@sampriti.local` | `[Use locally seeded emulator credentials; do not publish a shared password]` | `85` (2025–2026) + `35` (2026–2027) = `120` lifetime |
 | **Designated Google Super Admin (Optional Emulator-Only)** | Configured via `--use-functions-bootstrap` / `EMULATOR_DESIGNATED_SUPER_ADMIN_EMAIL` | Simulated Google Sign-In (`demo_google_super_admin_1`) | `0` (verified `google.com` provider + synced `bootstrap.claimedByUid`) |
-| **Secretary (Nominee #2)** | `secretary.demo@sampriti.local` | `DemoPassword#2026` | `50` (2025–2026) + `35` (2026–2027) = `85` lifetime |
-| **Editorial Member** | `member.demo@sampriti.local` | `DemoPassword#2026` | `40` (2026–2027) = `40` lifetime |
-| **Pending Applicant** | `applicant.demo@sampriti.local` | `DemoPassword#2026` | `0` (pending access request in `/members`) |
+| **Secretary (Nominee #2)** | `secretary.demo@sampriti.local` | `[Use locally seeded emulator credentials; do not publish a shared password]` | `50` (2025–2026) + `35` (2026–2027) = `85` lifetime |
+| **Editorial Member** | `member.demo@sampriti.local` | `[Use locally seeded emulator credentials; do not publish a shared password]` | `40` (2026–2027) = `40` lifetime |
+| **Pending Applicant** | `applicant.demo@sampriti.local` | `[Use locally seeded emulator credentials; do not publish a shared password]` | `0` (pending access request in `/members`) |
 
 *(To reset demo data at any time: run `node scripts/seed-emulator-demo.mjs` against running local emulators, or `node scripts/seed-emulator-demo.mjs --use-functions-bootstrap` / `--designated-email=<email>` to also link the optional simulated Google Super Admin account strictly in the emulator.)*
 
@@ -28,7 +28,7 @@
 ## Step-by-Step Verification Checklist
 
 ### 1. Administration Studio Organization & Usability Refinements
-- [ ] Sign in at http://127.0.0.1:5173/ with **`superadmin.demo@sampriti.local`** / **`DemoPassword#2026`**.
+- [ ] Sign in at http://127.0.0.1:5173/ with **`superadmin.demo@sampriti.local`** / **`[Use locally seeded emulator credentials; do not publish a shared password]`**.
 - [ ] Click **Admin Studio** in the sidebar to open `/admin`.
 - [ ] Confirm the scalable left sidebar shows all 8 institutional sections (`Overview`, `Appearance & Branding`, `Members & Governance`, `Academic Sessions`, `Events & Competitions`, `Workflows & Credits`, `Website Manager`, `System & Recovery`) plus a prominent **Back to Portal** button.
 - [ ] Confirm `Overview`, `Members & Governance`, `Academic Sessions`, `Website Manager`, and `System & Recovery` do **not** show the Draft/Preview/Publish toolbar.
@@ -68,13 +68,13 @@
 ## Stage 2.3 Verification — Dynamic Roles, Granular Permissions & Configurable Workflow Engine
 
 ### Demo Custom Role Account
-- Sign in as `reviewer.demo@sampriti.local` (`DemoPassword#2026`), who holds `role: "member"` plus the custom **`Proofreading Lead`** (`proofreading_lead`) role granting **`submissions.review`** only.
+- Sign in as `reviewer.demo@sampriti.local` (`[Use locally seeded emulator credentials; do not publish a shared password]`), who holds `role: "member"` plus the custom **`Proofreading Lead`** (`proofreading_lead`) role granting **`submissions.review`** only.
 - Confirm:
   - The member can access Tasks & Submissions, inspect peer submissions in the Review Queue, and approve or request revisions on workflows allowing `proofreading_lead` (e.g., `Journal Article Publication`).
   - Self-approval on own submissions is blocked, and non-granted controls (Event Management, Member Directory management, Publish Config, Academic Sessions, Roles) remain hidden and blocked at rule level.
 
 ### Role & Permission Matrix (`Admin Studio -> Members & Governance`)
-- Sign in as `superadmin.demo@sampriti.local` (`DemoPassword#2026`) and open `/admin/members`.
+- Sign in as `superadmin.demo@sampriti.local` (`[Use locally seeded emulator credentials; do not publish a shared password]`) and open `/admin/members`.
 - Open the **Custom Roles & Permissions Matrix** sub-tab (`RolePermissionDesigner`) and verify the 3 seeded roles (`Proofreading Lead`, `Event & Symposium Convener`, and archived `Previous Volume Liaison`).
 - Verify reserved Website CMS permission (`website.manage_reserved`) is shown as locked/reserved and cannot be activated.
 - Create or duplicate a custom role with selected permissions (e.g., `events.manage` + `announcements.manage`), click **Access Preview** to inspect granted vs. restricted capabilities, and assign it to `member.demo@sampriti.local`.
@@ -97,7 +97,7 @@
 ## Stage 2.4 Verification — Events, Competitions, Dynamic Forms, Judging & Results
 
 ### Universal Event & Competition Studio (`Admin Studio -> Events & Competitions`)
-- Sign in as `superadmin.demo@sampriti.local` (`DemoPassword#2026`) and navigate to `/admin/events-config`.
+- Sign in as `superadmin.demo@sampriti.local` (`[Use locally seeded emulator credentials; do not publish a shared password]`) and navigate to `/admin/events-config`.
 - Verify **Quick Setup** vs **Advanced & Rounds** progressive disclosure toggle simplifies routine event creation while keeping multi-round forms, rubrics, judges, schedule, and reusable templates one click away.
 - On **Event & Competition Studio**, inspect the 7 starter blueprints (literary, quiz, debate, research, photography, workshop, general event), duplicate or create a draft event, toggle online/offline/hybrid format, multi-day schedule, team size limits, waitlist, registration dates, rounds, pinned rubrics, assigned judges, and credit policy.
 - Save Draft -> Publish -> verify the event becomes visible to active members under `/events`, and confirm archived events lock cleanly with a read-only banner (`Duplicate` remains available).
@@ -132,7 +132,7 @@
 - Confirm deprecated wildcard flag `website.manage_reserved` cannot be enabled anywhere and is rejected in `firestore.rules`.
 
 ### 2. Website Manager 9 Subsections (`Admin Studio -> Website Manager`)
-- Sign in as `superadmin.demo@sampriti.local` (`DemoPassword#2026`) and navigate to `/admin/website`.
+- Sign in as `superadmin.demo@sampriti.local` (`[Use locally seeded emulator credentials; do not publish a shared password]`) and navigate to `/admin/website`.
 - Verify all 9 subsections render cleanly with zero raw JSON or technical path leaks: **1. Website Overview**, **2. Pages & Layouts**, **3. Publications**, **4. Editorial Board**, **5. Media Library**, **6. Events & Public Content**, **7. Appearance & Navigation**, **8. SEO & Website Settings**, **9. Preview & Publishing History**.
 
 ### 3. Visual Page Builder & Inline Preview (`2. Pages & Layouts`)
@@ -170,7 +170,7 @@
 - Confirm `secretary.demo@sampriti.local` does **not** automatically receive `continuity.backup`, `continuity.recovery`, or `continuity.assets`, and unauthorized writes to `backup_records`, `recovery_logs`, `handover_records`, and `institutional_assets` fail at database level.
 
 ### 2. Institutional Health Overview (`Health Overview`)
-- Sign in as `superadmin.demo@sampriti.local` (`DemoPassword#2026`) and navigate to `/admin/system`.
+- Sign in as `superadmin.demo@sampriti.local` (`[Use locally seeded emulator credentials; do not publish a shared password]`) and navigate to `/admin/system`.
 - Verify all 10 verifiable health cards render with distinct **Verified**, **Warning**, and **Deferred** badges (zero fabricated billing/quota telemetry).
 
 ### 3. Backup Centre (`Backup Centre`)
@@ -184,7 +184,7 @@
 
 ### 5. Annual Handover, Asset Register & Built-In Handbook
 - Under **Annual Handover**, review the unified outgoing/incoming/technical/governance checklist linked to independent **Academic Session Rollover** and **Two-Step Custody Succession**.
-- Under **Asset Register**, verify seeded assets (`sampriti.live`, `demo-sampriti-local-test`) distinguish Portal Super Admin from Firebase IAM / Git / Registrar ownership, and confirm entering an API key pattern (`AIza...`) or secret is rejected cleanly.
+- Under **Asset Register**, verify seeded assets (`sampriti.live`, `demo-[REDACTED_PROJECT_IDENTIFIER]`) distinguish Portal Super Admin from Firebase IAM / Git / Registrar ownership, and confirm entering an API key pattern (`AIza...`) or secret is rejected cleanly.
 - Click **Handbook Guide** in the top Studio header from any section and confirm the 17-topic searchable **Admin Handbook** opens to the relevant topic with accurate system limitation callouts.
 
 ---
