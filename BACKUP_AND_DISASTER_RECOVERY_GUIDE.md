@@ -33,4 +33,4 @@ If an error or interruption occurs mid-recovery, `recovery_logs/{logId}` transit
 Full project disaster recovery requires trusted server credentials (never browser-side restoration):
 1. **Managed Firestore Export/Import:** Use `gcloud firestore export gs://<backup-bucket>` / `gcloud firestore import` with an authorized Firebase/Google Cloud IAM Owner account (`firebase_iam_owner`).
 2. **Firebase Storage Binary Backup:** Sync Storage buckets via `gsutil -m rsync -r gs://<bucket> <secure-institutional-archive>`.
-3. **Auth & Custodian Rebinding:** After restoring Auth users or migrating projects, re-verify `members/{uid}`, `system_settings/bootstrap`, and `system_settings/active_session` via [bootstrap-super-admin.mjs](file:///d:/union/scripts/bootstrap-super-admin.mjs) or Admin SDK scripts using verified custodian UIDs.
+3. **Auth & Custodian Rebinding:** After restoring Auth users or migrating projects, re-verify `members/{uid}`, `system_settings/bootstrap`, and `system_settings/active_session` via [bootstrap-super-admin.mjs](./scripts/bootstrap-super-admin.mjs) or Admin SDK scripts using verified custodian UIDs.
