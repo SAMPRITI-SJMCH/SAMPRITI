@@ -26,6 +26,6 @@ Future Secretaries and society leaders of **SAMPRITI — The Journal Society** (
 4. **Institutional Continuity & Safe Annual Handover:**
    - Super Admin ownership is bound to the official institutional society account (`admin@example.org`) rather than an individual developer's personal account, with rule-enforced custody protection, two-step verified online succession, immediate outgoing privilege revocation, and permanent bootstrap lock.
 5. **Firebase Spark Compatibility & Fiscal Discipline:**
-   - Prioritize zero-cost Spark compatibility (`union-management-system-e455e` on the `(default)` Firestore database) for all supported administration workflows. Never introduce unnecessary paid services, Blaze billing triggers, or overengineered infrastructure without explicit user approval.
+   - Prioritize zero-cost Spark compatibility (the configured production Firebase project on the `(default)` Firestore database) for all supported administration workflows. Never introduce unnecessary paid services, Blaze billing triggers, or overengineered infrastructure without explicit user approval.
 6. **Safe Data Evolution:**
    - Maintain backward compatibility with existing Firestore records (`members`, `tasks`, `events`, `credit_transactions`, `audit_logs`), execute private-data migrations safely and idempotently, and preserve immutable audit and version history trails.
