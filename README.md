@@ -153,6 +153,7 @@ The browser runner uses an isolated Firebase emulator project and synthetic iden
 | Frontend and Functions builds | Passed (recorded local run) |
 | Deterministic rules verification | Passed (recorded local run) |
 | Targeted desktop and mobile browser tests | Passed (recorded local run) |
+
 These results describe a previous local run. Check [GitHub Actions](https://github.com/SAMPRITI-SJMCH/SAMPRITI/actions) for the commit under review.
 
 ### Automated checks
