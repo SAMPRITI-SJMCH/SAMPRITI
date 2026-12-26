@@ -1,6 +1,6 @@
 # SAMPRITI Portal — Stage 2.2 Local Acceptance Testing Checklist (Isolated Emulators)
 
-> **Environment Isolation Guarantee:** All URLs and credentials below connect solely to local Firebase Emulators (`Auth :9099`, `Firestore :8080`, `Storage :9199`, `Emulator UI :4000`) with `.env.emulator.local` (`projectId=demo-[REDACTED_PROJECT_IDENTIFIER]`). **Zero production data (`union-management-system-e455e`) or `sampriti.live` resources are accessed.**
+> **Environment Isolation Guarantee:** All URLs and credentials below connect solely to local Firebase Emulators (`Auth :9099`, `Firestore :8080`, `Storage :9199`, `Emulator UI :4000`) with `.env.emulator.local` (`projectId=demo-[REDACTED_PROJECT_IDENTIFIER]`). **Zero production data (`[PRODUCTION_FIREBASE_PROJECT_ID]`) or `sampriti.live` resources are accessed.**
 
 ---
 
