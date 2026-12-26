@@ -1,7 +1,7 @@
 import { readFileSync } from 'node:fs';
 import { DatabaseSync } from 'node:sqlite';
 import { expect, it, vi } from 'vitest';
-import { PRODUCTION_SUBMISSIONS, STORAGE_HOST, submissionProfile } from '../../shared/submissionProfile';
+import { submissionProfile } from '../../shared/submissionProfile';
 import type { Database, StorageEnvironment, WorkerBindings } from '../../submission-storage/environment';
 import { MockStorageProvider } from '../../submission-storage/mockProvider';
 import { readStoragePolicy } from '../../submission-storage/policy';
@@ -9,6 +9,10 @@ import { CHUNK_BYTES, StorageError } from '../../submission-storage/provider';
 import { connect, handleSubmissionRequest } from '../../submission-storage/workerApi';
 import worker from '../../submission-storage/worker';
 
+const productionOrigin = 'https://storage.example.test';
+const productionProject = 'sampriti-prod-test';
+const productionOrigins = 'https://portal.example.test,https://' + productionProject + '.web.app,https://' + productionProject + '.firebaseapp.com';
+const production = submissionProfile('production', productionProject, productionOrigin, productionOrigins, productionOrigin + '/oauth/callback');
 const stagingOrigin = 'https://sampriti-cms-storage-staging.test.workers.dev';
 const stagingProject = 'sampriti-stage-test';
 const stagingOrigins = 'https://sampriti-stage-test.web.app,https://sampriti-stage-test.firebaseapp.com';
@@ -18,13 +22,36 @@ const stagingVars = {
   FRONTEND_ORIGINS: stagingOrigins, OAUTH_CALLBACK_URL: staging.callback,
 };
 const productionVars = {
-  STORAGE_PROFILE: 'production', FIREBASE_PROJECT_ID: PRODUCTION_SUBMISSIONS.project, WORKER_ORIGIN: STORAGE_HOST,
-  FRONTEND_ORIGINS: [...PRODUCTION_SUBMISSIONS.frontendOrigins].join(','), OAUTH_CALLBACK_URL: PRODUCTION_SUBMISSIONS.callback,
+  STORAGE_PROFILE: 'production', FIREBASE_PROJECT_ID: production.project, WORKER_ORIGIN: productionOrigin,
+  FRONTEND_ORIGINS: [...production.frontendOrigins].join(','), OAUTH_CALLBACK_URL: production.callback,
 };
+
+it('accepts explicit production deployment origins without embedding an institution allowlist', () => {
+  const profile = submissionProfile('production', 'another-project-123', 'https://files.example.org',
+    'https://portal.example.org,https://another-project-123.web.app', 'https://files.example.org/oauth/callback');
+  expect(profile.project).toBe('another-project-123');
+  expect(profile.workerOrigin).toBe('https://files.example.org');
+  expect([...profile.frontendOrigins]).toEqual([
+    'https://portal.example.org', 'https://another-project-123.web.app',
+  ]);
+});
+
+it.each([
+  ['unknown profile', 'preview', productionProject, productionOrigin, productionOrigins, productionOrigin + '/oauth/callback'],
+  ['non-HTTPS worker', 'production', productionProject, 'http://storage.example.test', productionOrigins, 'http://storage.example.test/oauth/callback'],
+  ['worker path', 'production', productionProject, productionOrigin + '/api', productionOrigins, productionOrigin + '/api/oauth/callback'],
+  ['callback mismatch', 'production', productionProject, productionOrigin, productionOrigins, 'https://other.example.test/oauth/callback'],
+  ['wildcard origin', 'production', productionProject, productionOrigin, 'https://*.example.test', productionOrigin + '/oauth/callback'],
+  ['duplicate origins', 'production', productionProject, productionOrigin, 'https://portal.example.test,https://portal.example.test', productionOrigin + '/oauth/callback'],
+  ['production localhost origin', 'production', productionProject, productionOrigin, 'http://localhost:5173', productionOrigin + '/oauth/callback'],
+  ['staging custom domain', 'staging', stagingProject, 'https://storage.example.test', stagingOrigins, 'https://storage.example.test/oauth/callback'],
+])('rejects invalid deployment profile: %s', (_label, name, project, workerOrigin, origins, callback) => {
+  expect(() => submissionProfile(name, project, workerOrigin, origins, callback)).toThrow();
+});
 
 it('preserves the public routes and Google site verification served by the supplied Worker', async () => {
   for (const path of ['/', '/privacy', '/terms', '/setup', '/google9c1370eac62a0719.html']) {
-    const response = await worker.fetch(new Request(STORAGE_HOST + path), productionVars);
+    const response = await worker.fetch(new Request(productionOrigin + path), productionVars);
     expect(response.status).toBe(200);
     expect(response.headers.get('Cache-Control')).toBe('no-store');
     if (path.startsWith('/google')) expect(await response.text()).toBe('google-site-verification: google9c1370eac62a0719.html');
@@ -45,7 +72,7 @@ function databaseAdapter(db: DatabaseSync): Database {
   };
 }
 
-it.each([PRODUCTION_SUBMISSIONS, staging])('uploads and resumes privately on $name and enforces review scope', async (profile) => {
+it.each([production, staging])('uploads and resumes privately on $name and enforces review scope', async (profile) => {
   const db = new DatabaseSync(':memory:');
   db.exec(readFileSync('submission-storage/schema.sql', 'utf8'));
   const adapter = databaseAdapter(db);
