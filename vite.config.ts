@@ -1,7 +1,7 @@
 import { defineConfig } from 'vite';
 import react from '@vitejs/plugin-react';
 import path from 'path';
-import { PRODUCTION_SUBMISSIONS, submissionProfile } from './shared/submissionProfile';
+import { submissionProfile } from './shared/submissionProfile';
 import { assertFirebaseTarget, DEMO_PROJECT, PORTAL_PROJECT } from './src/config/firebaseTarget';
 
 export default defineConfig(({ command, mode }) => {
@@ -11,7 +11,10 @@ export default defineConfig(({ command, mode }) => {
   const provided = process.env;
   const profile = staging ? submissionProfile('staging', provided.SAMPRITI_STAGING_PROJECT,
     provided.VITE_SUBMISSION_WORKER_ORIGIN, provided.VITE_SUBMISSION_FRONTEND_ORIGINS,
-    provided.VITE_SUBMISSION_WORKER_ORIGIN + '/oauth/callback') : PRODUCTION_SUBMISSIONS;
+    provided.VITE_SUBMISSION_WORKER_ORIGIN + '/oauth/callback') : release ? submissionProfile('production',
+    provided.SAMPRITI_RELEASE_PROJECT, provided.VITE_SUBMISSION_WORKER_ORIGIN,
+    provided.VITE_SUBMISSION_FRONTEND_ORIGINS,
+    provided.VITE_SUBMISSION_WORKER_ORIGIN + '/oauth/callback') : undefined;
   if (staging && (command !== 'build' || provided.SAMPRITI_RELEASE_PROJECT ||
       provided.SAMPRITI_PRODUCTION_OPERATION || provided.VITE_FIREBASE_PROJECT_ID)) {
     throw new Error('Staging requires build:staging and a clean staging shell.');
@@ -20,7 +23,7 @@ export default defineConfig(({ command, mode }) => {
     throw new Error('Provider builds require the full reviewed Git SHA in VITE_GIT_COMMIT_SHA.');
   }
   const env: Record<string, string> = real ? {
-    VITE_FIREBASE_PROJECT_ID: profile.project,
+    VITE_FIREBASE_PROJECT_ID: profile!.project,
     VITE_FIREBASE_API_KEY: '',
     VITE_FIREBASE_AUTH_DOMAIN: '',
     VITE_FIREBASE_STORAGE_BUCKET: '',
@@ -63,8 +66,8 @@ export default defineConfig(({ command, mode }) => {
   }
   Object.assign(env, {
     VITE_USE_EMULATORS: real ? 'false' : 'true',
-    VITE_SUBMISSION_WORKER_ORIGIN: real ? profile.workerOrigin : '',
-    VITE_SUBMISSION_FRONTEND_ORIGINS: real ? [...profile.frontendOrigins].join(',') : '',
+    VITE_SUBMISSION_WORKER_ORIGIN: real ? profile!.workerOrigin : '',
+    VITE_SUBMISSION_FRONTEND_ORIGINS: real ? [...profile!.frontendOrigins].join(',') : '',
     VITE_LOCAL_SUBMISSION_WORKER: real ? '' : provided.VITE_LOCAL_SUBMISSION_WORKER || '',
     VITE_USE_CLOUD_FUNCTIONS: 'false',
     VITE_ENABLE_STORAGE_UPLOADS: 'false',
