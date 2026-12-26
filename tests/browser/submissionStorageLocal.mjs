@@ -19,7 +19,7 @@ export async function installSubmissionStorage(server, project, endpoints) {
       };
     },
   };
-  const { PRODUCTION_SUBMISSIONS } = await server.ssrLoadModule('/shared/submissionProfile.ts');
+  const { submissionProfile } = await server.ssrLoadModule('/shared/submissionProfile.ts');
   const { handleSubmissionRequest } = await server.ssrLoadModule('/submission-storage/workerApi.ts');
   const { FirebaseSubmissionAccess } = await server.ssrLoadModule('/submission-storage/firebaseAccess.ts');
   const { MockStorageProvider } = await server.ssrLoadModule('/submission-storage/mockProvider.ts');
@@ -46,6 +46,9 @@ export async function installSubmissionStorage(server, project, endpoints) {
   const rootId = await provider.reserveId();
   await provider.createFolder(rootId, 'Synthetic root');
   const origin = 'http://127.0.0.1:5198';
+  const profileOrigin = 'https://submission-storage.local.test';
+  const profile = submissionProfile('production', project, profileOrigin,
+    'https://' + project + '.web.app,https://' + project + '.firebaseapp.com', profileOrigin + '/oauth/callback');
   async function middleware(req, res, next) {
     if (!req.url?.startsWith('/v1/submissions/')) return next();
     const controller = new AbortController();
@@ -58,7 +61,7 @@ export async function installSubmissionStorage(server, project, endpoints) {
         ...(req.method === 'PUT' ? { body: Readable.toWeb(req), duplex: 'half' } : {}),
       });
       const response = await handleSubmissionRequest(request, { STORAGE_DB: db },
-        { ...PRODUCTION_SUBMISSIONS, frontendOrigins: new Set([origin]) }, access,
+        { ...profile, frontendOrigins: new Set([origin]) }, access,
         async () => ({ provider, rootId, requirePrivate: async () => {} }));
       res.writeHead(response.status, Object.fromEntries(response.headers));
       if (response.body) Readable.fromWeb(response.body).pipe(res);
