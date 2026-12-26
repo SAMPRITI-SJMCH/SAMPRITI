@@ -164,19 +164,19 @@ it('refuses crossed profiles, hosts, origins and D1 bindings before provider acc
   const preflight = (origin: string, frontend = 'https://' + stagingProject + '.web.app') =>
     new Request(origin + '/v1/submissions/', { method: 'OPTIONS', headers: { Origin: frontend } });
   try {
-    expect((await worker.fetch(preflight(STORAGE_HOST), stagingVars)).status).toBe(404);
-    expect((await worker.fetch(preflight(stagingOrigin), { ...stagingVars, FIREBASE_PROJECT_ID: PRODUCTION_SUBMISSIONS.project })).status).toBe(503);
-    expect((await worker.fetch(preflight(stagingOrigin), { ...stagingVars, OAUTH_CALLBACK_URL: PRODUCTION_SUBMISSIONS.callback })).status).toBe(503);
+    expect((await worker.fetch(preflight(productionOrigin), stagingVars)).status).toBe(404);
+    expect((await worker.fetch(preflight(stagingOrigin), { ...stagingVars, FIREBASE_PROJECT_ID: production.project })).status).toBe(503);
+    expect((await worker.fetch(preflight(stagingOrigin), { ...stagingVars, OAUTH_CALLBACK_URL: production.callback })).status).toBe(503);
     expect((await worker.fetch(preflight(stagingOrigin), { ...stagingVars, ...secrets, STORAGE_DB: adapter })).status).toBe(503);
     expect((await worker.fetch(preflight(stagingOrigin), { ...stagingVars, ...secrets })).status).toBe(503);
     db.exec(readFileSync('submission-storage/staging.sql', 'utf8'));
-    db.prepare('INSERT INTO staging_identity (id, project, origin) VALUES (1, ?, ?)').run(stagingProject, STORAGE_HOST);
+    db.prepare('INSERT INTO staging_identity (id, project, origin) VALUES (1, ?, ?)').run(stagingProject, productionOrigin);
     expect((await worker.fetch(preflight(stagingOrigin), { ...stagingVars, ...secrets })).status).toBe(503);
     db.prepare('UPDATE staging_identity SET origin=?').run(stagingOrigin);
     const bindings = { ...stagingVars, ...secrets };
     expect((await worker.fetch(preflight(stagingOrigin), bindings)).status).toBe(204);
     expect((await worker.fetch(preflight(stagingOrigin, 'https://portal.sampriti.live'), bindings)).status).toBe(403);
-    expect((await worker.fetch(preflight(STORAGE_HOST), { ...secrets, ...productionVars })).status).toBe(503);
+    expect((await worker.fetch(preflight(productionOrigin), { ...secrets, ...productionVars })).status).toBe(503);
     expect((await worker.fetch(new Request(stagingOrigin + '/google9c1370eac62a0719.html'), bindings)).status).toBe(404);
     const path = '/v1/submissions/task/' + crypto.randomUUID() + '/' + crypto.randomUUID();
     expect((await worker.fetch(new Request(stagingOrigin + path), bindings)).status).toBe(403);
@@ -195,7 +195,7 @@ it('opens the existing production AES-GCM format and refuses the same ciphertext
   const iv = new Uint8Array(12);
   const plaintext = new TextEncoder().encode(JSON.stringify({ refreshToken: 'synthetic', rootId: 'original-root' }));
   const ciphertext = await crypto.subtle.encrypt({
-    name: 'AES-GCM', iv, additionalData: new TextEncoder().encode(STORAGE_HOST + '|' + owner),
+    name: 'AES-GCM', iv, additionalData: new TextEncoder().encode(productionOrigin + '|' + owner),
   }, await crypto.subtle.importKey('raw', key, 'AES-GCM', false, ['encrypt']), plaintext);
   db.prepare('INSERT INTO drive_connection VALUES (1, ?, ?)').run(
     Buffer.from(iv).toString('base64'), Buffer.from(ciphertext).toString('base64'),
@@ -212,7 +212,7 @@ it('opens the existing production AES-GCM format and refuses the same ciphertext
     }));
   vi.stubGlobal('fetch', provider);
   try {
-    expect((await connect(env, PRODUCTION_SUBMISSIONS)).rootId).toBe('original-root');
+    expect((await connect(env, production)).rootId).toBe('original-root');
     await expect(connect(env, staging)).rejects.toThrow();
     expect(provider).toHaveBeenCalledTimes(2);
   } finally {
@@ -250,8 +250,8 @@ it('uses the staging OAuth callback and creates a private staging root on the fi
       worker.fetch(new Request(target + '/start', { method: 'POST', headers: {
         Origin: origin, 'Content-Type': 'application/x-www-form-urlencoded', 'Content-Length': String(form.length),
       }, body: form }), env);
-    expect((await start(STORAGE_HOST)).status).toBe(403);
-    expect((await start(STORAGE_HOST, STORAGE_HOST, {
+    expect((await start(productionOrigin)).status).toBe(403);
+    expect((await start(productionOrigin, productionOrigin, {
       ...productionVars, STORAGE_DB: bindings.STAGING_STORAGE_DB, DRIVE_KEY: bindings.STAGING_DRIVE_KEY,
       DRIVE_OWNER_EMAIL: owner, GOOGLE_CLIENT_ID: 'synthetic', GOOGLE_CLIENT_SECRET: 'synthetic', RECONNECT_CODE: code,
     })).status).toBe(409);
