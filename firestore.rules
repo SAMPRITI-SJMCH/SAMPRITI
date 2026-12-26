@@ -148,8 +148,8 @@ service cloud.firestore {
     // Never trusts stale Firebase Auth custom claims when a membership doc is absent, suspended, or demoted.
     // effectiveRole
     function EA() {
-      return Q() && CJ(request.auth.uid)
-        ? CK(AU(request.auth.uid))
+      return Q() && AK()
+        ? CK(S())
         : null;
     }
 
@@ -370,7 +370,8 @@ service cloud.firestore {
           || GA(G().actionRoute)
         )
         && (
-          mData.role in ['super_admin', 'secretary']
+          (mData.role in ['super_admin', 'secretary']
+            && (!('type' in G()) || G().type != 'meeting_minutes_approved'))
           || (
             mData.role == 'member'
             && ('customRoleId' in mData)
@@ -378,7 +379,25 @@ service cloud.firestore {
             && BI(mData.customRoleId)
             && HG(BJ(mData.customRoleId))
             && ('type' in G())
+            && G().type != 'meeting_minutes_approved'
             && HH(mData, G().type)
+          )
+          // Published minutes notices are limited to the finalized meeting audience.
+          || (
+            mData.role in ['super_admin', 'secretary']
+            && G().type == 'meeting_minutes_approved'
+            && G().sourceType == 'meeting'
+            && DC() is string
+            && exists(/databases/$(database)/documents/meetings/$(DC()))
+            && get(/databases/$(database)/documents/meetings/$(DC())).data.status == 'finalized'
+            && get(/databases/$(database)/documents/meetings/$(DC())).data.minutesStatus == 'finalized'
+            && (
+              get(/databases/$(database)/documents/meetings/$(DC())).data.visibility == 'all_members'
+              || AO() in get(/databases/$(database)/documents/meetings/$(DC())).data.invitedUids
+            )
+            && exists(/databases/$(database)/documents/meeting_minutes/$(DC()))
+            && get(/databases/$(database)/documents/meeting_minutes/$(DC())).data.status == 'finalized'
+            && get(/databases/$(database)/documents/meeting_minutes/$(DC())).data.publishedToAudience == true
           )
           || (
             G().type == 'submission_received'
@@ -488,26 +507,26 @@ service cloud.firestore {
             && CL(get(/databases/$(database)/documents/tasks/$(FQ().taskId)).data)
           )
           || (
-            DD() in ['task.created', 'task.updated']
-            && ('targetType' in G())
-            && G().targetType == 'task'
-            && ('targetId' in G())
-            && G().targetId is string
-            && exists(/databases/$(database)/documents/tasks/$(G().targetId))
-            && canAuditCoordinatedTask(get(/databases/$(database)/documents/tasks/$(G().targetId)).data)
+            request.resource.data.action in ['task.created', 'task.updated']
+            && ('targetType' in request.resource.data)
+            && request.resource.data.targetType == 'task'
+            && ('targetId' in request.resource.data)
+            && request.resource.data.targetId is string
+            && exists(/databases/$(database)/documents/tasks/$(request.resource.data.targetId))
+            && canAuditCoordinatedTask(get(/databases/$(database)/documents/tasks/$(request.resource.data.targetId)).data)
           )
           || (
-            DD() in ['project.coordinator_updated', 'project.milestone_updated']
-            && ('targetId' in G())
-            && BB(G().targetId)
-            && AM(AL(G().targetId))
+            request.resource.data.action in ['project.coordinator_updated', 'project.milestone_updated']
+            && ('targetId' in request.resource.data)
+            && BB(request.resource.data.targetId)
+            && AM(AL(request.resource.data.targetId))
           )
           || (
             mData.role == 'member'
             && ('customRoleId' in mData)
             && mData.customRoleId is string
             && BI(mData.customRoleId)
-            && HL(BJ(mData.customRoleId), DD())
+            && HL(BJ(mData.customRoleId), request.resource.data.action)
           )
         );
     }
@@ -551,9 +570,9 @@ service cloud.firestore {
 
     // validInitialTaskWorkflow
     function HP(verData) {
-      return G().workflowTemplateId == verData.templateId
-        && G().workflowVersionNumber == verData.versionNumber
-        && G().workflowSnapshot == verData.definition;
+      return request.resource.data.workflowTemplateId == verData.templateId
+        && request.resource.data.workflowVersionNumber == verData.versionNumber
+        && request.resource.data.workflowSnapshot == verData.definition;
     }
 
     // workflowTransitionPermitted
@@ -571,25 +590,25 @@ service cloud.firestore {
     function HR(oldTask, newTask) {
       return (request.auth.uid in oldTask.assignedTo)
         && newTask.diff(oldTask).affectedKeys().hasOnly(['assigneeStates', 'updatedAt'])
-        && newTask.assigneeStates.diff(oldTask.assigneeStates).affectedKeys().hasOnly([request.auth.uid])
-        && oldTask.assigneeStates[request.auth.uid].status in ['assigned', 'in_progress', 'submitted', 'revision_required']
-        && newTask.assigneeStates[request.auth.uid].status in ['assigned', 'in_progress', 'submitted']
-        && newTask.assigneeStates[request.auth.uid].creditsAwarded == oldTask.assigneeStates[request.auth.uid].creditsAwarded
+        && newTask.assigneeStates.diff(oldTask.assigneeStates).affectedKeys().hasOnly([H()])
+        && oldTask.assigneeStates[H()].status in ['assigned', 'in_progress', 'submitted', 'revision_required']
+        && newTask.assigneeStates[H()].status in ['assigned', 'in_progress', 'submitted']
+        && newTask.assigneeStates[H()].creditsAwarded == oldTask.assigneeStates[H()].creditsAwarded
         && (
-          oldTask.assigneeStates[request.auth.uid].status == newTask.assigneeStates[request.auth.uid].status
+          oldTask.assigneeStates[H()].status == newTask.assigneeStates[H()].status
           || HQ(
             oldTask,
-            oldTask.assigneeStates[request.auth.uid].status,
-            newTask.assigneeStates[request.auth.uid].status,
+            oldTask.assigneeStates[H()].status,
+            newTask.assigneeStates[H()].status,
             ['assignee']
           )
         )
         && (
-          newTask.assigneeStates[request.auth.uid].status != 'submitted'
+          newTask.assigneeStates[H()].status != 'submitted'
           || (
-            ('latestSubmissionId' in newTask.assigneeStates[request.auth.uid])
-            && newTask.assigneeStates[request.auth.uid].latestSubmissionId is string
-            && existsAfter(/databases/$(database)/documents/task_submissions/$(newTask.assigneeStates[request.auth.uid].latestSubmissionId))
+            ('latestSubmissionId' in newTask.assigneeStates[H()])
+            && newTask.assigneeStates[H()].latestSubmissionId is string
+            && existsAfter(/databases/$(database)/documents/task_submissions/$(newTask.assigneeStates[H()].latestSubmissionId))
           )
         );
     }
@@ -604,21 +623,21 @@ service cloud.firestore {
             !tData.workflowSnapshot.submissionRequirements.requireSummary
             || (
               G().summary is string
-              && G().summary.size() >= tData.workflowSnapshot.submissionRequirements.minSummaryLength
+              && request.resource.data.summary.size() >= tData.workflowSnapshot.submissionRequirements.minSummaryLength
             )
           ) && (
             !tData.workflowSnapshot.submissionRequirements.requireAttachment
             || (
-              ('attachments' in G())
-              && G().attachments is list
-              && G().attachments.size() > 0
+              ('attachments' in request.resource.data)
+              && request.resource.data.attachments is list
+              && request.resource.data.attachments.size() > 0
             )
           ) && (
             !tData.workflowSnapshot.submissionRequirements.requireExternalLink
             || (
-              ('externalLinks' in G())
-              && G().externalLinks is list
-              && G().externalLinks.size() > 0
+              ('externalLinks' in request.resource.data)
+              && request.resource.data.externalLinks is list
+              && request.resource.data.externalLinks.size() > 0
             )
           ) && (
             !('checklistPrompt' in tData.workflowSnapshot.submissionRequirements)
@@ -642,14 +661,14 @@ service cloud.firestore {
     // isTaskAssignedReviewer
     function CL(tData) {
       return EB(tData)
-        && (request.auth.uid in tData.reviewerUids);
+        && (H() in tData.reviewerUids);
     }
 
     // isTaskLeader
     function HT(tData) {
       return ('leaderUid' in tData)
         && tData.leaderUid is string
-        && tData.leaderUid == request.auth.uid;
+        && tData.leaderUid == H();
     }
 
     // projectExists
@@ -696,7 +715,7 @@ service cloud.firestore {
               (('assignedTo' in tData) && (H() in tData.assignedTo))
               || (('leaderUid' in tData) && tData.leaderUid == H())
               || (('reviewerUids' in tData) && (H() in tData.reviewerUids))
-              || (('projectCoordinatorUids' in tData) && (H() in tData.projectCoordinatorUids))
+              || (('projectCoordinatorUids' in tData) && (request.auth.uid in tData.projectCoordinatorUids))
             )
           )
         );
@@ -733,7 +752,7 @@ service cloud.firestore {
 
     // isProjectCoordinatorData
     function AM(pData) {
-      return ('coordinatorUids' in pData) && (request.auth.uid in pData.coordinatorUids);
+      return ('coordinatorUids' in pData) && (H() in pData.coordinatorUids);
     }
 
     // isProjectLeaderData
@@ -1007,7 +1026,7 @@ service cloud.firestore {
             && (!('teamName' in newTask) || newTask.teamName is string)
             && (!('subtasks' in newTask) || (newTask.subtasks is list && newTask.subtasks.size() <= 25))
           ) || (
-            (request.auth.uid in oldTask.assignedTo)
+            (H() in oldTask.assignedTo)
             && newTask.diff(oldTask).affectedKeys().hasOnly(['subtasks', 'updatedAt'])
             && newTask.subtasks is list
             && newTask.subtasks.size() <= 25
@@ -1019,7 +1038,7 @@ service cloud.firestore {
             && (newTask.creditValue is int || newTask.creditValue is float)
             && newTask.creditValue >= 0
             && newTask.creditValue <= CM()
-            && !newTask.assigneeStates.diff(oldTask.assigneeStates).affectedKeys().hasAny([request.auth.uid])
+            && !newTask.assigneeStates.diff(oldTask.assigneeStates).affectedKeys().hasAny([H()])
           ) || (
             callerData.role in ['super_admin', 'secretary', 'member']
             && HR(oldTask, newTask)
@@ -1378,11 +1397,11 @@ service cloud.firestore {
 
     // registrationMode
     function IX() {
-      return EN()
-        ? IW(EO())
+      return exists(/databases/$(database)/documents/config_published/sampriti)
+        ? IW(get(/databases/$(database)/documents/config_published/sampriti).data)
         : (exists(/databases/$(database)/documents/system_settings/portal_config)
-            && ('registrationMode' in FR())
-            ? FR().registrationMode
+            && ('registrationMode' in get(/databases/$(database)/documents/system_settings/portal_config).data)
+            ? get(/databases/$(database)/documents/system_settings/portal_config).data.registrationMode
             : 'invite_only');
     }
 
@@ -1416,8 +1435,8 @@ service cloud.firestore {
 
     // atomicBootstrap
     function GI() {
-      let lock = getAfter(/databases/$(database)/documents/system_settings/bootstrap).data;
-      return GH() && lock.claimedByUid == request.auth.uid && lock.bootstrapLocked == true;
+      let lock = CS();
+      return GH() && lock.claimedByUid == H() && lock.bootstrapLocked == true;
     }
 
     // validUnclaimedInviteForSelf
@@ -1486,30 +1505,30 @@ service cloud.firestore {
 
       allow read: if J() || (Q() && H() == uid);
 
-      allow create: if JA(G(), uid) && ((
+      allow create: if JA(request.resource.data, uid) && ((
         L()
-        && AS() == uid
-        && AC() in ['super_admin', 'secretary', 'member']
-        && K() in ['active', 'suspended']
+        && request.resource.data.uid == uid
+        && request.resource.data.role in ['super_admin', 'secretary', 'member']
+        && request.resource.data.status in ['active', 'suspended']
       ) || (
         O('membership.approve')
-        && AS() == uid
-        && AC() == 'member'
-        && K() == 'active'
-        && AG().totalCredits == 0
-        && AG().completedTasks == 0
+        && request.resource.data.uid == uid
+        && request.resource.data.role == 'member'
+        && request.resource.data.status == 'active'
+        && request.resource.data.stats.totalCredits == 0
+        && request.resource.data.stats.completedTasks == 0
       ) || (
         Q()
-        && H() == uid
-        && AS() == uid
-        && K() == 'active'
-        && AG().totalCredits == 0
-        && AG().completedTasks == 0
-        && CI() && G().email.lower() == AZ()
+        && request.auth.uid == uid
+        && request.resource.data.uid == uid
+        && request.resource.data.status == 'active'
+        && request.resource.data.stats.totalCredits == 0
+        && request.resource.data.stats.completedTasks == 0
+        && CI() && request.resource.data.email.lower() == AZ()
         && (
-          (AC() == 'super_admin' && GI())
-          || GJ(AC())
-          || (AC() == 'member' && IX() == 'open')
+          (request.resource.data.role == 'super_admin' && GI())
+          || GJ(request.resource.data.role)
+          || (request.resource.data.role == 'member' && IX() == 'open')
         )
       ));
 
@@ -1593,21 +1612,21 @@ service cloud.firestore {
         ) || (
           // Atomic verified succession acceptance (for incoming nominee OR outgoing admin step-down)
           EG()
-          && getAfter(/databases/$(database)/documents/system_settings/succession).data.status == 'completed'
-          && getAfter(/databases/$(database)/documents/system_settings/bootstrap).data.claimedByUid == request.auth.uid
-          && getAfter(/databases/$(database)/documents/system_settings/bootstrap).data.bootstrapLocked == true
+          && EP().status == 'completed'
+          && CS().claimedByUid == H()
+          && CS().bootstrapLocked == true
           && (
             (
-              request.auth.uid == uid
-              && request.resource.data.diff(resource.data).affectedKeys().hasOnly(['role', 'status', 'updatedAt'])
-              && request.resource.data.role == 'super_admin'
-              && request.resource.data.status == 'active'
+              H() == uid
+              && P().hasOnly(['role', 'status', 'updatedAt'])
+              && AC() == 'super_admin'
+              && K() == 'active'
             ) || (
               EF().outgoingUid == uid
               && EF().demoteOutgoingTo in ['secretary', 'member']
-              && request.resource.data.diff(resource.data).affectedKeys().hasOnly(['role', 'roleRevokedAt', 'updatedAt'])
-              && request.resource.data.role == EF().demoteOutgoingTo
-              && getAfter(/databases/$(database)/documents/members/$(request.auth.uid)).data.role == 'super_admin'
+              && P().hasOnly(['role', 'roleRevokedAt', 'updatedAt'])
+              && AC() == EF().demoteOutgoingTo
+              && getAfter(/databases/$(database)/documents/members/$(H())).data.role == 'super_admin'
             )
           )
         ));
@@ -2135,20 +2154,20 @@ service cloud.firestore {
               && AM(AN())
             )
           )
-          && (G().creditValue is int || G().creditValue is float)
-          && G().creditValue >= 0
-          && G().creditValue <= CM()
+          && (request.resource.data.creditValue is int || request.resource.data.creditValue is float)
+          && request.resource.data.creditValue >= 0
+          && request.resource.data.creditValue <= CM()
         )
       )
-      && (!('sessionId' in G()) || AA())
-      && EC(G())
+      && (!('sessionId' in request.resource.data) || X(request.resource.data.sessionId))
+      && EC(request.resource.data)
       && (
-        !('projectCoordinatorUids' in G())
+        !('projectCoordinatorUids' in request.resource.data)
         || (
-          ('projectId' in G())
-          && G().projectId is string
-          && CZ()
-          && G().projectCoordinatorUids == AN().coordinatorUids
+          ('projectId' in request.resource.data)
+          && request.resource.data.projectId is string
+          && BB(request.resource.data.projectId)
+          && request.resource.data.projectCoordinatorUids == AN().coordinatorUids
         )
       )
       && (
@@ -2163,17 +2182,17 @@ service cloud.firestore {
       );
 
       allow update: if (
-        !('sessionId' in resource.data) || X(resource.data.sessionId)
-      ) && EC(resource.data)
+        !('sessionId' in I()) || V()
+      ) && EC(I())
         && (
-          !('workflowVersionId' in resource.data && resource.data.workflowVersionId != null)
-          || !request.resource.data.diff(resource.data).affectedKeys().hasAny([
+          !('workflowVersionId' in I() && I().workflowVersionId != null)
+          || !P().hasAny([
             'workflowVersionId', 'workflowTemplateId', 'workflowVersionNumber', 'workflowSnapshot'
           ])
         )
         && Q()
-        && CJ(request.auth.uid)
-        && II(AU(request.auth.uid), resource.data, request.resource.data);
+        && AK()
+        && II(S(), I(), G());
 
       allow delete: if L()
         && (!('sessionId' in I()) || V())
