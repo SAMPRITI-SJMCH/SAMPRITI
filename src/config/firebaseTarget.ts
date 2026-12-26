@@ -1,3 +1,5 @@
+import type { SubmissionProfile } from '../../shared/submissionProfile';
+
 const PORTAL_PROJECT = (import.meta.env.VITE_FIREBASE_PROJECT_ID || '').trim();
 const PORTAL_HOSTS = (import.meta.env.VITE_PORTAL_ORIGINS || '')
   .split(',')
