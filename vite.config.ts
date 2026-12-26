@@ -92,7 +92,7 @@ export default defineConfig(({ command, mode }) => {
         this.emitFile({
           type: 'asset',
           fileName: release ? 'release-profile.json' : 'staging-profile.json',
-          source: JSON.stringify({ project: profile.project, gitSha: env.VITE_GIT_COMMIT_SHA, profile: release ? 'spark' : 'staging' }),
+          source: JSON.stringify({ project: profile!.project, gitSha: env.VITE_GIT_COMMIT_SHA, profile: release ? 'spark' : 'staging' }),
         });
       },
     }] : [])],
