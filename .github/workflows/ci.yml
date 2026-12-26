@@ -42,6 +42,9 @@ jobs:
       - name: Validate TypeScript
         run: npm run typecheck
 
+      - name: Build reusable core packages
+        run: npm run packages:build
+
       - name: Run unit tests
         run: npm run test:unit
 

@@ -15,7 +15,8 @@
     "test": "vitest run",
     "test:unit": "vitest run tests/unit",
     "test:browser": "node tests/browser/preflight.mjs && firebase emulators:exec --only auth,firestore,storage --project demo-sampriti-local-test \"node tests/browser/local.mjs\"",
-    "test:rules": "vitest run tests/rules"
+    "test:rules": "vitest run tests/rules",
+    "packages:build": "npm run build --prefix packages/permission-core && npm run build --prefix packages/workflow-core && npm run build --prefix packages/form-core"
   },
   "dependencies": {
     "firebase": "^13.5.1",
