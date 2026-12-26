@@ -45,6 +45,8 @@ Its goal is to preserve institutional knowledge across leadership transitions wh
 
 ## Architecture
 
+The `packages/` directory contains three private TypeScript libraries. [Permission Core](packages/permission-core) evaluates access policies, [Workflow Core](packages/workflow-core) models transitions and [Form Core](packages/form-core) validates form data. The application still uses its existing services and authorization rules. See the [integration map](docs/architecture/reusable-core-application-integration-map.md) for boundaries and migration tests.
+
 ```mermaid
 flowchart TD
     A[React application] --> B[Authentication layer]
@@ -126,6 +128,7 @@ Production deployment is not required for contributing. Use isolated emulators a
 
 ```sh
 npm run typecheck
+npm run packages:build
 npm run test:unit
 firebase emulators:exec --only firestore,storage --project demo-sampriti-rules-test "npm run test:rules"
 node rules/firestore/rebuild.mjs
@@ -142,21 +145,9 @@ npm run test:browser
 
 The browser runner uses an isolated Firebase emulator project and synthetic identities.
 
-### Recorded engineering validation
-
-| Validation | Recorded result |
-| --- | --- |
-| Unit tests | 108 passed (recorded local run) |
-| Firestore security rules tests | 60 passed (recorded local run) |
-| Storage security rules tests | 10 passed (recorded local run) |
-| TypeScript validation | Passed (recorded local run) |
-| Frontend and Functions builds | Passed (recorded local run) |
-| Deterministic rules verification | Passed (recorded local run) |
-| Targeted desktop and mobile browser tests | Passed (recorded local run) |
-
-These results describe a previous local run. Check [GitHub Actions](https://github.com/SAMPRITI-SJMCH/SAMPRITI/actions) for the commit under review.
-
 ### Automated checks
+
+Check [GitHub Actions](https://github.com/SAMPRITI-SJMCH/SAMPRITI/actions) for results on the revision under review. The unit suite includes permission parity tests. The browser suite covers desktop and mobile workflows.
 
 Pushes and pull requests trigger CI and security checks. Firebase Rules Tests run on pull requests that change the paths listed in [the workflow](.github/workflows/firebase-tests.yml). For a release candidate, manually run Firebase Rules Tests and Browser Acceptance on the selected revision and verify all three browser suites.
 
