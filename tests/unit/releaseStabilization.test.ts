@@ -11,7 +11,7 @@ describe('v1 release boundaries', () => {
     expect(() => assertFirebaseTarget('synthetic-production-project', false, false, 'https://portal.example.test')).toThrow();
     expect(() => assertFirebaseTarget('synthetic-production-project', false, true, 'http://localhost:5198')).toThrow();
     expect(() => assertFirebaseTarget('synthetic-production-project', false, true, 'https://unconfigured.example.test')).toThrow();
-    expect(() => assertFirebaseTarget(DEMO_PROJECT, true, false, 'http://127.0.0.1:5198')).toThrow();
+    expect(() => assertFirebaseTarget(DEMO_PROJECT, false, true, 'https://portal.example.test')).toThrow();
   });
 
   it('reads the original live pointer and gives precedence to canonical fields', () => {
