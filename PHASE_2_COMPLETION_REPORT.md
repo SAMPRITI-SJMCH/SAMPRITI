@@ -1,6 +1,6 @@
 # SAMPRITI Management Portal — Phase 2 Completion & Production-Readiness Report
 
-**Project:** SAMPRITI Journal Society Portal (`union-management-system-e455e` / `sampriti.live`)  
+**Project:** SAMPRITI Journal Society Portal (`[PRODUCTION_FIREBASE_PROJECT_ID]` / `sampriti.live`)  
 **Phase 2 Scope:** Stages **2.1 through 2.6** — Dynamic Configuration Engine, Academic Sessions & Archives, Dynamic Roles & Configurable Workflows, Universal Events & Competitions, Website CMS & Isolated Preview Renderer, and Institutional Continuity, Backup, Recovery & Administrator Handbook.  
 **Operational Status:** Complete and verified in the isolated local Firebase Emulator environment (`demo-[REDACTED_PROJECT_IDENTIFIER]` / `demo-[REDACTED_PROJECT_IDENTIFIER]`). Zero production deployment, zero Blaze activation, zero production Firestore mutations, and zero `sampriti.live` edits performed.
 
@@ -48,13 +48,13 @@
 ## 4. Migration Requirements & Outstanding Production Limitations
 
 ### Deployment / Migration Sequence (When Explicitly Authorized Later)
-1. Deploy updated [firestore.rules](./firestore.rules), [storage.rules](./storage.rules), and [firestore.indexes.json](./firestore.indexes.json) to `union-management-system-e455e` before opening production UI access.
+1. Deploy updated [firestore.rules](./firestore.rules), [storage.rules](./storage.rules), and [firestore.indexes.json](./firestore.indexes.json) to `[PRODUCTION_FIREBASE_PROJECT_ID]` before opening production UI access.
 2. Execute the one-time custodian & baseline settings bootstrap for `[REDACTED_IDENTIFIER]` (`members/{uid}`, locked `system_settings/bootstrap`, `portal_config`, `credit_policy`, initial `academic_sessions` + `system_settings/active_session`).
 3. Verify Firebase Auth **Link accounts that use the same email** setting before releasing Google + Email/Password login broadly.
 4. Build and deploy the portal Hosting bundle (`.env.local`) once verified.
 
 ### Outstanding Production Limitations (Spark vs. Blaze / Stage 3)
-- **Production Firestore Currently Unbootstrapped:** `union-management-system-e455e` currently holds `0` Firestore docs and an older 232-line `firestore.rules` release until production deployment is explicitly approved.
+- **Production Firestore Currently Unbootstrapped:** `[PRODUCTION_FIREBASE_PROJECT_ID]` currently holds `0` Firestore docs and an older 232-line `firestore.rules` release until production deployment is explicitly approved.
 - **Public Registration Locked Off (`publicRegistrationEnabled: false`):** External visitor registration requires Stage 3 App Check + Blaze Cloud Functions anti-abuse guards.
 - **Competition Scoring Preview Boundary:** Ranking aggregation runs in the coordinator browser under Spark mode; authoritative server-computed scoring awaits Blaze Cloud Functions.
 - **Firebase Storage Bucket Dependency:** Production file uploads depend on Firebase Storage bucket provisioning/billing; verified `https://` URLs work without Blaze.
@@ -65,8 +65,8 @@
 
 ## 5. Consolidated Production-Readiness Checklist (Pre-Stage 3 Gate)
 
-- [ ] **1. Production Super Admin Bootstrap:** Confirm `members/<google_uid>` (`role: 'super_admin'`, `status: 'active'`), locked `system_settings/bootstrap`, `system_settings/portal_config`, `system_settings/credit_policy`, `system_settings/active_session`, and Firebase Auth *"Link accounts that use the same email"* enabled on `union-management-system-e455e`.
-- [ ] **2. Firebase Storage & Billing Eligibility:** Verify whether the Firebase Storage bucket on `union-management-system-e455e` is provisioned on the current Spark tier or whether Blaze billing approval is required before enabling live binary uploads; otherwise restrict CMS media to vetted `https://` URLs.
+- [ ] **1. Production Super Admin Bootstrap:** Confirm `members/<google_uid>` (`role: 'super_admin'`, `status: 'active'`), locked `system_settings/bootstrap`, `system_settings/portal_config`, `system_settings/credit_policy`, `system_settings/active_session`, and Firebase Auth *"Link accounts that use the same email"* enabled on `[PRODUCTION_FIREBASE_PROJECT_ID]`.
+- [ ] **2. Firebase Storage & Billing Eligibility:** Verify whether the Firebase Storage bucket on `[PRODUCTION_FIREBASE_PROJECT_ID]` is provisioned on the current Spark tier or whether Blaze billing approval is required before enabling live binary uploads; otherwise restrict CMS media to vetted `https://` URLs.
 - [ ] **3. Secure External Registration:** Keep `publicRegistrationEnabled == false` in both draft/published rules until Firebase App Check (reCAPTCHA v3/Enterprise) and server-side rate-limiting / validation Cloud Functions are deployed.
 - [ ] **4. Authoritative Competition Scoring:** Decide whether production competitions require migrating weighted ranking tie-breakers and `competition_award` payout calculation from coordinator Spark client code (`stage24Api.ts`) to Blaze callable Cloud Functions before public contests open.
 - [ ] **5. CMS Media Publishing Security:** Deploy updated `firestore.rules` & `storage.rules` enforcing `/cms_media/draft/*` vs `/cms_media/public/*` separation, MIME type allowlists, SVG/script rejection, `cms.publish` separation, and referenced-asset deletion locks.
