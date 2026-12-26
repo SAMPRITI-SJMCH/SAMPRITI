@@ -40,7 +40,7 @@ test('a new newsletter wizard starts with fresh dates, objectives and team assig
   await expect(wizard.locator('input[type=date]').first()).not.toHaveValue('2030-01-01');
 });
 
-test('newsletter settings preserve objective completion and publication references', async ({ page }, info) => {
+test('newsletter settings preserve objective completion and publication references', async ({ page, request }, info) => {
   test.setTimeout(120000);
   await login(page, 'secretary', '/projects');
   await expect(page.getByRole('heading', { name: 'Projects & Editions' })).toBeVisible();
@@ -63,6 +63,17 @@ test('newsletter settings preserve objective completion and publication referenc
       linkedPublicationId: 'synthetic_winter_newsletter',
     });
   }, title);
+  expect(created.warnings).toEqual([]);
+  const creationLogs = await queryDemoDocuments(request, 'audit_logs', 'targetId', created.projectId);
+  const projectCreated = creationLogs.filter(
+    (row: { fields: { action?: { stringValue?: string } } }) => row.fields.action?.stringValue === 'project.created',
+  );
+  expect(projectCreated).toHaveLength(1);
+  expect(projectCreated[0].fields).toMatchObject({
+    actorUid: { stringValue: 'demo_secretary_1' },
+    actorRole: { stringValue: 'secretary' },
+    targetType: { stringValue: 'project' },
+  });
   const path = `/projects/${created.projectId}`;
   await switchAccount(page, 'coordinator', path);
   await expect(page.getByRole('heading', { name: title })).toBeVisible();

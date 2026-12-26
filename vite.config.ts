@@ -93,7 +93,7 @@ export default defineConfig(({ command, mode }) => {
     define: Object.fromEntries(Object.entries(env).map(([key, value]) => ['import.meta.env.' + key, JSON.stringify(value)])),
     plugins: [react(), ...(real ? [{
       name: 'sampriti-release-profile',
-      generateBundle(this: import('rollup').PluginContext) {
+      generateBundle(this: import('rolldown').PluginContext) {
         this.emitFile({
           type: 'asset',
           fileName: release ? 'release-profile.json' : 'staging-profile.json',
@@ -109,12 +109,14 @@ export default defineConfig(({ command, mode }) => {
     build: {
       outDir: staging ? 'dist-staging' : 'dist',
       sourcemap: false,
-      rollupOptions: {
+      rolldownOptions: {
         output: {
-          manualChunks: {
-            firebase: ['firebase/app', 'firebase/auth', 'firebase/firestore', 'firebase/storage', 'firebase/functions', 'firebase/messaging'],
-            charts: ['recharts'],
-            vendor: ['react', 'react-dom', 'react-router-dom', 'lucide-react'],
+          codeSplitting: {
+            groups: [
+              { name: 'firebase', test: /[\\/]node_modules[\\/](?:firebase|@firebase)[\\/]/ },
+              { name: 'charts', test: /[\\/]node_modules[\\/]recharts[\\/]/ },
+              { name: 'vendor', test: /[\\/]node_modules[\\/](?:react|react-dom|react-router-dom|lucide-react)[\\/]/ },
+            ],
           },
         },
       },

@@ -11,10 +11,12 @@ export const test = base.extend<{ guard: void; expectedFirestoreCommitDenials: s
     const errors: string[] = [];
     const deniedCollections: string[] = [];
     // Keep responses in network order even when reading the error body is slow.
+    let badRequests = 0;
     const statsCommits: Array<{ key: string; version: string; status: number; conflict: Promise<boolean> }> = [];
     page.on('response', response => {
       const status = response.status();
       if (![200, 400].includes(status) || response.url().split('?')[0] !== commitUrl) return;
+      if (status === 400) badRequests++;
       const writes = response.request().postDataJSON()?.writes;
       if (!Array.isArray(writes) || writes.length !== 1) return;
       const { update, updateMask, currentDocument } = writes[0];
@@ -85,10 +87,13 @@ export const test = base.extend<{ guard: void; expectedFirestoreCommitDenials: s
       if (commit.status !== 200 || !pending.has(commit.key)) continue;
       const previous = pending.get(commit.key);
       pending.delete(commit.key);
-      if (previous === commit.version) continue;
+      if (!previous || !(Date.parse(commit.version) > Date.parse(previous))) continue;
+      badRequests--;
       const index = errors.indexOf(`Failed to load resource: the server responded with a status of 400 (Bad Request) ${commitUrl}`);
       if (index >= 0) errors.splice(index, 1);
     }
+    // An unrelated or unresolved 400 must fail even if Chromium omitted its console line.
+    expect(badRequests).toEqual(0);
     expect(errors).toEqual([]);
   }, { auto: true }],
 });

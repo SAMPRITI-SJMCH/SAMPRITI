@@ -103,7 +103,6 @@ import {
   createInitialWebsiteDraft,
   createStarterPageFromSpec,
 } from '@/config/websiteTemplates';
-import { getBuiltinTierPermissions } from '@/config/permissionCatalog';
 import {
   FORM_FIELD_TYPE_CATALOG,
   STARTER_FORM_TEMPLATES,

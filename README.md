@@ -45,6 +45,8 @@ Its goal is to preserve institutional knowledge across leadership transitions wh
 
 ## Architecture
 
+The `packages/` directory contains three private TypeScript libraries. [Permission Core](packages/permission-core) evaluates access policies, [Workflow Core](packages/workflow-core) models transitions and [Form Core](packages/form-core) validates form data. The application still uses its existing services and authorization rules. See the [integration map](docs/architecture/reusable-core-application-integration-map.md) for boundaries and migration tests.
+
 ```mermaid
 flowchart TD
     A[React application] --> B[Authentication layer]
@@ -85,12 +87,12 @@ scripts/              Development and administration utilities
 shared/               Shared application resources
 src/                  Frontend application
   components/         Application components
-  config/             Application configuration
-  contexts/           React context providers
-  pages/              Application pages
-  services/           Authentication and data services
-  types/              TypeScript domain models
-  utils/              Shared utilities
+  config/              Application configuration
+  contexts/            React context providers
+  pages/               Application pages
+  services/            Authentication and data services
+  types/               TypeScript domain models
+  utils/               Shared utilities
 submission-storage/   Submission storage infrastructure
 tests/                Unit, security and browser tests
 firestore.rules       Generated Firestore security rules
@@ -102,14 +104,14 @@ firebase.json         Firebase configuration
 
 ### Prerequisites
 
-The intended CI toolchain is Node.js 22, npm, Git, Java 21 and Firebase CLI 15.37.0. Hosted CI verification is pending.
+The hosted CI toolchain uses Node.js 22, npm, Git, Java 25 and Firebase CLI 15.40.0. Use the same versions when reproducing emulator and browser workflows locally.
 
 ### Install dependencies
 
 ```sh
 npm ci
 npm ci --prefix functions
-npm install --global firebase-tools@15.37.0
+npm install --global firebase-tools@15.40.0
 ```
 
 ### Local configuration
@@ -126,6 +128,7 @@ Production deployment is not required for contributing. Use isolated emulators a
 
 ```sh
 npm run typecheck
+npm run packages:build
 npm run test:unit
 firebase emulators:exec --only firestore,storage --project demo-sampriti-rules-test "npm run test:rules"
 node rules/firestore/rebuild.mjs
@@ -142,23 +145,19 @@ npm run test:browser
 
 The browser runner uses an isolated Firebase emulator project and synthetic identities.
 
-### Recorded engineering validation
+### Automated checks
 
-| Validation | Recorded result |
-| --- | --- |
-| Unit tests | 108 passed |
-| Firestore security rules tests | 60 passed |
-| Storage security rules tests | 10 passed |
-| TypeScript validation | Passed |
-| Frontend and Functions builds | Passed |
-| Deterministic rules verification | Passed |
-| Targeted desktop and mobile browser tests | Passed |
+Check [GitHub Actions](https://github.com/SAMPRITI-SJMCH/SAMPRITI/actions) for results on the revision under review. The unit suite includes permission parity tests. The browser suite covers desktop and mobile workflows.
 
-These are local results recorded during repository preparation, not live CI statuses. The complete browser suite and hosted workflows remain pending verification.
+Pushes and pull requests trigger CI and security checks. Firebase Rules Tests run on pull requests that change the paths listed in [the workflow](.github/workflows/firebase-tests.yml). For a release candidate, manually run Firebase Rules Tests and Browser Acceptance on the selected revision and verify all three browser suites.
 
-## Continuous integration
+## Firebase deployment safeguards
 
-GitHub Actions workflows cover type checking, unit testing, application and Functions builds, security rules tests, browser acceptance, dependency auditing and Git history secret scanning. Dependabot assists with dependency maintenance.
+Production Firebase deployment is gated by `scripts/firebase-target-guard.mjs`. The guard recognizes the Hosting, Firestore, Storage and Functions targets only when the configured production project and operation authorization match. Hosting additionally requires a release profile whose Git SHA matches the explicitly selected release SHA.
+
+The staging Firebase configuration currently covers Hosting and Firestore only. Functions are intentionally excluded from staging until an isolated staging Functions environment, secrets policy and deployment procedure are separately reviewed. Do not use production credentials or institutional data in staging.
+
+A successful guard check is not authorization to deploy. Production deployment still requires an approved release, institutional authorization, verified backups and an operator-reviewed runbook.
 
 ## Institutional portability
 
@@ -167,7 +166,7 @@ SAMPRITI includes mechanisms for institutional configuration, data portability, 
 ## Roadmap
 
 - Finalize publication documentation and contributor onboarding.
-- Verify the complete browser acceptance suite and hosted CI.
+- Verify the complete browser acceptance suite and Firebase Rules workflow on the release candidate.
 - Improve reusable institutional configuration, accessibility and performance.
 - Continue security, reliability and deployment portability improvements.
 
