@@ -5985,3 +5985,92 @@ describe('Project-scoped task audit authorization', () => {
 
   });
 });
+
+
+describe('Published meeting-minutes notification audience', () => {
+  beforeEach(async () => {
+    await testEnv.withSecurityRulesDisabled(async (ctx) => {
+      const db = ctx.firestore();
+      await setDoc(doc(db, 'meetings', 'mtg_public_minutes'), {
+        id: 'mtg_public_minutes',
+        status: 'finalized',
+        minutesStatus: 'finalized',
+        visibility: 'participants_only',
+        invitedUids: ['mem1'],
+      });
+      await setDoc(doc(db, 'meeting_minutes', 'mtg_public_minutes'), {
+        id: 'mtg_public_minutes',
+        meetingId: 'mtg_public_minutes',
+        status: 'finalized',
+        publishedToAudience: true,
+      });
+    });
+  });
+
+  function sendNotice(actorUid = 'sec1', recipientUid = 'mem1') {
+    const db = testEnv.authenticatedContext(actorUid).firestore();
+    return setDoc(doc(db, 'notifications', 'minutes_notice'), {
+      recipientUid,
+      type: 'meeting_minutes_approved',
+      category: 'events',
+      priority: 'normal',
+      actorUid,
+      title: 'Minutes Finalized',
+      body: 'Published minutes are available.',
+      actionRoute: '/meetings/mtg_public_minutes',
+      read: false,
+      archived: false,
+      createdAt: 't1',
+      sourceType: 'meeting',
+      sourceId: 'mtg_public_minutes',
+    });
+  }
+
+  async function reviseFixture(collectionName: 'meetings' | 'meeting_minutes', fields: Record<string, string | boolean>) {
+    await testEnv.withSecurityRulesDisabled(async (ctx) => {
+      await updateDoc(doc(ctx.firestore(), collectionName, 'mtg_public_minutes'), fields);
+    });
+  }
+
+  it('allows the secretary to notify an invited active member', async () => {
+    await assertSucceeds(sendNotice());
+  });
+
+  it('rejects a non-invited member for a restricted meeting', async () => {
+    await assertFails(sendNotice('sec1', 'mem2'));
+  });
+
+  it('allows a super admin to notify a non-invited active member for an all-member meeting', async () => {
+    await reviseFixture('meetings', { visibility: 'all_members' });
+    await assertSucceeds(sendNotice('admin1', 'mem2'));
+  });
+
+  it('rejects a suspended recipient even for an all-member meeting', async () => {
+    await reviseFixture('meetings', { visibility: 'all_members' });
+    await assertFails(sendNotice('admin1', 'susp1'));
+  });
+
+  it('rejects a member sender even when the minutes are published', async () => {
+    await assertFails(sendNotice('mem2'));
+  });
+
+  it('rejects unpublished minutes', async () => {
+    await reviseFixture('meeting_minutes', { publishedToAudience: false });
+    await assertFails(sendNotice());
+  });
+
+  it('rejects a meeting that has not been finalized', async () => {
+    await reviseFixture('meetings', { status: 'scheduled' });
+    await assertFails(sendNotice());
+  });
+
+  it('rejects a meeting with a draft minutes summary', async () => {
+    await reviseFixture('meetings', { minutesStatus: 'draft' });
+    await assertFails(sendNotice());
+  });
+
+  it('rejects draft minutes even when the meeting summary says finalized', async () => {
+    await reviseFixture('meeting_minutes', { status: 'draft' });
+    await assertFails(sendNotice());
+  });
+});
