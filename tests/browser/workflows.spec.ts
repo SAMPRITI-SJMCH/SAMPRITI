@@ -84,6 +84,8 @@ test('simultaneous room bookings: one winner; ordinary agenda suggestion persist
   await page.getByText('3. Agenda').click();
   await page.getByPlaceholder('Topic title...').fill('Member discussion');
   await page.getByText('Submit Suggestion').click();
+  // Firestore can show a local snapshot before the write has been acknowledged.
+  await expect(page.getByText('Agenda suggestion submitted for organizer review.', { exact: true })).toBeVisible();
   const suggestion = page.getByText(/Member discussion.*Suggested by/);
   await expect(suggestion).toBeVisible();
   await page.reload();
