@@ -1,14 +1,14 @@
 # Institutional Portability & Strategy Alignment Implementation & Security Verification Report
 
 **Baseline Checkpoint:** `d32bb85` (`pre-stage-3`)  
-**Scope:** Implementation of Revised Project Strategy (Retain `[INSTITUTIONAL_DOMAIN]`, Independent `[INSTITUTIONAL_DOMAIN]` Management & CMS, Spark First, Automated Hosting Asset Strategy, Source & Data Portability) and verified client-safe Institutional Export Centre under **Admin Studio → System & Recovery**.
+**Scope:** Implementation of Revised Project Strategy (Retain `[PUBLIC_SITE_DOMAIN]`, Independent `[PORTAL_DOMAIN]` Management & CMS, Spark First, Automated Hosting Asset Strategy, Source & Data Portability) and verified client-safe Institutional Export Centre under **Admin Studio → System & Recovery**.
 
 ---
 
 ## 1. Delivered Functionality vs. Intentionally Restricted Scope
 
 - **Strategy & Governance Updates:**
-  - Updated [PROJECT_VISION.md](./PROJECT_VISION.md), [AGENTS.md](./AGENTS.md), and [PHASE_2_CONFIGURATION_ENGINE_PLAN.md](./PHASE_2_CONFIGURATION_ENGINE_PLAN.md) with all 8 strategic decisions (`[INSTITUTIONAL_DOMAIN]`, retain original `[INSTITUTIONAL_DOMAIN]`, Spark-first architecture, Hosting static asset publishing exploration, and source/data portability custody).
+  - Updated [PROJECT_VISION.md](./PROJECT_VISION.md), [AGENTS.md](./AGENTS.md), and [PHASE_2_CONFIGURATION_ENGINE_PLAN.md](./PHASE_2_CONFIGURATION_ENGINE_PLAN.md) with all 8 strategic decisions (`[PORTAL_DOMAIN]`, retain original `[PUBLIC_SITE_DOMAIN]`, Spark-first architecture, Hosting static asset publishing exploration, and source/data portability custody).
   - Recorded complete spec in [INSTITUTIONAL_PORTABILITY_SPEC.md](./INSTITUTIONAL_PORTABILITY_SPEC.md).
 - **Institutional Export Centre ([exportEngine.ts](./src/config/exportEngine.ts), [InstitutionalExportPanel.tsx](./src/components/admin/continuity/InstitutionalExportPanel.tsx), [stage26Api.ts](./src/services/functions/stage26Api.ts), [SystemContinuityWorkspace.tsx](./src/components/admin/continuity/SystemContinuityWorkspace.tsx)):**
   - **Implemented Downloadable Modes:**
@@ -17,7 +17,7 @@
     - Mode 5: Available Published Media & PDF Inventory (exports only `status == 'published'` media/PDF references; `/cms_media/draft/*` strictly omitted).
     - Mode 6 (Partial Client Manifest): Recovery Index + Offline Snapshot + Dependency Manifest + CLI Runbook (explicitly refuses claiming full DR or bundling secrets/source tarballs).
   - **Explicitly Restricted Modes (No Misleading Download Buttons):**
-    - Mode 1 (`public_website_with_cms`) & Mode 3 (`portal_cms_source`) display verified Git/CMS provenance, `PORTAL_DEPENDENCY_MANIFEST`, and `git archive` CLI instructions while blocking browser-side download because original `[INSTITUTIONAL_DOMAIN]` source is unrecovered and trusted server/CI tarball signing is absent on Spark.
+    - Mode 1 (`public_website_with_cms`) & Mode 3 (`portal_cms_source`) display verified Git/CMS provenance, `PORTAL_DEPENDENCY_MANIFEST`, and `git archive` CLI instructions while blocking browser-side download because original `[PUBLIC_SITE_DOMAIN]` source is unrecovered and trusted server/CI tarball signing is absent on Spark.
 - **Database-Enforced Authorization ([firestore.rules](./firestore.rules)):**
   - Added `isVerifiedSuperAdmin()` (`isSuperAdmin() && isEmailVerified()`) and immutable `export_manifests/{exportId}` rules blocking non-Super-Admins, custom-role delegates, stale custom claims, unverified admins, and secret-like fields/patterns.
 
