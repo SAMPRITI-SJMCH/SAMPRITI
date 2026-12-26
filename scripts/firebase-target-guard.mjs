@@ -5,6 +5,7 @@ import { fileURLToPath } from 'node:url';
 
 export const demoProject = 'demo-sampriti-local-test';
 const portalProject = 'union-management-system-e455e';
+const productionTargets = ['hosting', 'firestore', 'storage', 'functions'];
 
 export function assertAdminTarget(project, operation, { emulator = false, writes = false, apply = false } = {}) {
   if (writes && !apply) throw new Error('Administrative writes require --apply.');
@@ -44,7 +45,7 @@ export async function assertDemoHub(project, endpoints, env = process.env) {
 
 if (process.argv[1] && resolve(process.argv[1]) === fileURLToPath(import.meta.url)) {
   const target = process.argv[2];
-  if (!['hosting', 'firestore'].includes(target) || process.env.GCLOUD_PROJECT !== portalProject
+  if (!productionTargets.includes(target) || process.env.GCLOUD_PROJECT !== portalProject
     || process.env.SAMPRITI_RELEASE_PROJECT !== portalProject
     || process.env.SAMPRITI_PRODUCTION_OPERATION !== 'deploy:' + target) {
     throw new Error('Deployment refused. Use the reviewed portal release runbook.');

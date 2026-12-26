@@ -85,12 +85,12 @@ scripts/              Development and administration utilities
 shared/               Shared application resources
 src/                  Frontend application
   components/         Application components
-  config/             Application configuration
-  contexts/           React context providers
-  pages/              Application pages
-  services/           Authentication and data services
-  types/              TypeScript domain models
-  utils/              Shared utilities
+  config/              Application configuration
+  contexts/            React context providers
+  pages/               Application pages
+  services/            Authentication and data services
+  types/               TypeScript domain models
+  utils/               Shared utilities
 submission-storage/   Submission storage infrastructure
 tests/                Unit, security and browser tests
 firestore.rules       Generated Firestore security rules
@@ -102,14 +102,14 @@ firebase.json         Firebase configuration
 
 ### Prerequisites
 
-The intended CI toolchain is Node.js 22, npm, Git, Java 21 and Firebase CLI 15.37.0. Hosted CI verification is pending.
+The hosted CI toolchain uses Node.js 22, npm, Git, Java 25 and Firebase CLI 15.40.0. Use the same versions when reproducing emulator and browser workflows locally.
 
 ### Install dependencies
 
 ```sh
 npm ci
 npm ci --prefix functions
-npm install --global firebase-tools@15.37.0
+npm install --global firebase-tools@15.40.0
 ```
 
 ### Local configuration
@@ -146,19 +146,27 @@ The browser runner uses an isolated Firebase emulator project and synthetic iden
 
 | Validation | Recorded result |
 | --- | --- |
-| Unit tests | 108 passed |
-| Firestore security rules tests | 60 passed |
-| Storage security rules tests | 10 passed |
-| TypeScript validation | Passed |
-| Frontend and Functions builds | Passed |
-| Deterministic rules verification | Passed |
-| Targeted desktop and mobile browser tests | Passed |
+| Unit tests | 108 passed (recorded local run) |
+| Firestore security rules tests | 60 passed (recorded local run) |
+| Storage security rules tests | 10 passed (recorded local run) |
+| TypeScript validation | Passed (recorded local run) |
+| Frontend and Functions builds | Passed (recorded local run) |
+| Deterministic rules verification | Passed (recorded local run) |
+| Targeted desktop and mobile browser tests | Passed (recorded local run) |
 
-These are local results recorded during repository preparation, not live CI statuses. The complete browser suite and hosted workflows remain pending verification.
+These results describe a previous local run. Check [GitHub Actions](https://github.com/SAMPRITI-SJMCH/SAMPRITI/actions) for the commit under review.
 
-## Continuous integration
+### Automated checks
 
-GitHub Actions workflows cover type checking, unit testing, application and Functions builds, security rules tests, browser acceptance, dependency auditing and Git history secret scanning. Dependabot assists with dependency maintenance.
+Pushes and pull requests trigger CI and security checks. Firebase Rules Tests run on pull requests that change the paths listed in [the workflow](.github/workflows/firebase-tests.yml). For a release candidate, manually run Firebase Rules Tests and Browser Acceptance on the selected revision and verify all three browser suites.
+
+## Firebase deployment safeguards
+
+Production Firebase deployment is gated by `scripts/firebase-target-guard.mjs`. The guard recognizes the Hosting, Firestore, Storage and Functions targets only when the configured production project and operation authorization match. Hosting additionally requires a release profile whose Git SHA matches the explicitly selected release SHA.
+
+The staging Firebase configuration currently covers Hosting and Firestore only. Functions are intentionally excluded from staging until an isolated staging Functions environment, secrets policy and deployment procedure are separately reviewed. Do not use production credentials or institutional data in staging.
+
+A successful guard check is not authorization to deploy. Production deployment still requires an approved release, institutional authorization, verified backups and an operator-reviewed runbook.
 
 ## Institutional portability
 
@@ -167,7 +175,7 @@ SAMPRITI includes mechanisms for institutional configuration, data portability, 
 ## Roadmap
 
 - Finalize publication documentation and contributor onboarding.
-- Verify the complete browser acceptance suite and hosted CI.
+- Verify the complete browser acceptance suite and Firebase Rules workflow on the release candidate.
 - Improve reusable institutional configuration, accessibility and performance.
 - Continue security, reliability and deployment portability improvements.
 
