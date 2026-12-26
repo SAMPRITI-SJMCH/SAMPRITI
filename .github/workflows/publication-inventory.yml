@@ -1,0 +1,52 @@
+name: Publication inventory
+on:
+  push:
+    branches: [verify/publication-inventory-620f301]
+permissions:
+  contents: read
+jobs:
+  inventory:
+    runs-on: ubuntu-latest
+    timeout-minutes: 10
+    steps:
+      - uses: actions/checkout@v7
+        with:
+          fetch-depth: 0
+          persist-credentials: false
+      - name: Inventory paths without logging matched values
+        shell: python
+        env:
+          REV: 620f301cfadab745c8f0641d0c109923d2698e64
+        run: |
+          import re,subprocess,collections,os
+          def git(*a):return subprocess.check_output(['git',*a])
+          head=os.environ['REV']
+          cur={line.split(b'\t',1)[0].split()[2]:line.split(b'\t',1)[1] for line in git('ls-tree','-r',head).splitlines()}
+          objects={line.split(b' ')[0]:line.partition(b' ')[2] for line in git('rev-list','--objects','--all').splitlines()}
+          patterns={
+          'deployment':rb'union-management-system-e455e|\.workers\.dev|560916674912|\.firebasestorage\.app',
+          'site':rb'sampriti\.live',
+          'contact':rb'[\w.+-]+@(?:gmail|outlook|hotmail|yahoo|icloud)\.[a-z]+',
+          'local_path':rb'[A-Z]:[\\/]Users[\\/]|/home/(?!runner/)|/Users/',
+          'credential_marker':rb'-----BEGIN (?:RSA |EC |OPENSSH )?PRIVATE KEY-----|AIza[\w-]{35}|gh[pousr]_[a-zA-Z0-9]{30,}|ya29\.[\w-]{30,}|"private_key_id"\s*:',
+          'phone_candidate':rb'(?<![\w.])(?:\+91[- ]?)?[6-9]\d{9}(?!\w)',
+          'address_field':rb'(?i)(?:account_id|database_id|client_id)\s*=\s*"[a-z0-9-]{20,}"'}
+          hits=collections.defaultdict(set)
+          p=subprocess.Popen(['git','cat-file','--batch'],stdin=-1,stdout=-1)
+          counts=collections.Counter()
+          for oid,path in objects.items():
+           p.stdin.write(oid+b'\n');p.stdin.flush()
+           _,typ,size=p.stdout.readline().split()
+           b=p.stdout.read(int(size));p.stdout.read(1)
+           if typ not in [b'blob',b'commit',b'tag']:continue
+           scope='main' if oid in cur else 'history' if typ==b'blob' else 'metadata'
+           path=cur.get(oid,path).decode(errors='replace') or 'metadata'
+           counts[scope]+=1
+           if re.search(r'(^|/)(\.env($|\.)|\.firebaserc$|.*\.(pem|key|p12|sqlite|sqlitedb|csv|xlsx|zip|pdf|docx|bak)$)',path,re.I):hits[scope,'review_file'].add(path)
+           if b'\0' in b[:8000]:hits[scope,'binary'].add(path);continue
+           if typ==b'commit':b=b.partition(b'\n\n')[2]
+           for k,v in patterns.items():
+            if re.search(v,b,re.I):hits[scope,k].add(path)
+          print('SUMMARY',dict(counts),len(cur),len(git('branch','-r').splitlines()),len(git('tag').splitlines()))
+          for (s,k),paths in sorted(hits.items()):
+           print('REPORT',s,k,len(paths),', '.join(re.sub('[^a-zA-Z0-9_./-]','_',x)[:110] for x in sorted(paths)[:60]))
