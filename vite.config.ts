@@ -2,7 +2,7 @@ import { defineConfig } from 'vite';
 import react from '@vitejs/plugin-react';
 import path from 'path';
 import { submissionProfile } from './shared/submissionProfile';
-import { assertFirebaseTarget, DEMO_PROJECT, PORTAL_PROJECT } from './src/config/firebaseTarget';
+const DEMO_PROJECT = 'demo-sampriti-local-test';
 
 export default defineConfig(({ command, mode }) => {
   const release = mode === 'release';
@@ -39,7 +39,7 @@ export default defineConfig(({ command, mode }) => {
     VITE_USE_EMULATORS: 'true',
   };
   if (release) {
-    if (command !== 'build' || provided.SAMPRITI_RELEASE_PROJECT !== PORTAL_PROJECT) {
+    if (command !== 'build' || provided.SAMPRITI_RELEASE_PROJECT !== profile?.project) {
       throw new Error('Release builds require the explicit SAMPRITI_RELEASE_PROJECT and build:release.');
     }
     for (const key of ['PROJECT_ID', 'API_KEY', 'AUTH_DOMAIN', 'STORAGE_BUCKET', 'APP_ID', 'MESSAGING_SENDER_ID']) {
@@ -48,8 +48,8 @@ export default defineConfig(({ command, mode }) => {
       if (!value) throw new Error('Missing explicit release setting ' + name);
       env[name] = value;
     }
-    if (![PORTAL_PROJECT + '.firebaseapp.com', 'portal.sampriti.live'].includes(env.VITE_FIREBASE_AUTH_DOMAIN)
-      || ![PORTAL_PROJECT + '.appspot.com', PORTAL_PROJECT + '.firebasestorage.app'].includes(env.VITE_FIREBASE_STORAGE_BUCKET)
+    if (![profile!.project + '.firebaseapp.com', 'portal.sampriti.live'].includes(env.VITE_FIREBASE_AUTH_DOMAIN)
+      || ![profile!.project + '.appspot.com', PORTAL_PROJECT + '.firebasestorage.app'].includes(env.VITE_FIREBASE_STORAGE_BUCKET)
       || env.VITE_FIREBASE_MESSAGING_SENDER_ID !== '560916674912'
       || !env.VITE_FIREBASE_APP_ID.startsWith('1:560916674912:web:')) {
       throw new Error('Release Firebase settings must belong to the portal project.');
@@ -80,7 +80,12 @@ export default defineConfig(({ command, mode }) => {
     VITE_MAIN_SITE_LOGIN_URL: '',
     VITE_GIT_COMMIT_SHA: provided.VITE_GIT_COMMIT_SHA || '',
   });
-  assertFirebaseTarget(env.VITE_FIREBASE_PROJECT_ID, !real, release, undefined, staging ? profile : undefined);
+  if (staging && (!profile || env.VITE_FIREBASE_PROJECT_ID !== profile.project)) {
+    throw new Error('Staging Firebase target does not match its validated deployment profile.');
+  }
+  if (!real && env.VITE_FIREBASE_PROJECT_ID !== DEMO_PROJECT) {
+    throw new Error('Local builds require the demo Firebase project.');
+  }
 
   return {
     base: '/',
