@@ -11,6 +11,10 @@ SAMPRITI uses the existing Cloudflare Worker and the society's dedicated Google 
 - The Worker provisions the academic session, Projects, project, team, task, member and submission-version folders. D1 reserves a single Drive ID per parent and stable folder identity. It stores the folder label chosen at creation so later title changes do not create a parallel hierarchy. Standalone tasks use explicit fallback folders.
 - The Worker opens the existing encrypted connection with the original AES-GCM format and associated data. It checks the configured root and the target files for ownership and privacy, streams downloads as attachments, and keeps provider IDs and resumable handles off the browser. The supplied public pages, site verification and OAuth handler are retained in `submission-storage/publicWorker.js`.
 
+## Deployment configuration
+
+The Worker receives its Firebase project ID, canonical HTTPS Worker origin, explicit comma-separated frontend origin allowlist, and exact OAuth callback through deployment bindings. The shared profile validator checks the supplied values rather than embedding one institution's production project or domain in reusable application code. Production origins are explicit deployment configuration; wildcard, duplicate, non-HTTPS and non-origin values are rejected. Staging remains separately constrained to its dedicated project naming pattern, Worker hostname and two Firebase Hosting origins. The current production values remain in the production Wrangler configuration and must not be changed during a portability-only release.
+
 ## Limits and retries
 
 Configuration is off by default. The published policy supports up to five files at 20 MiB each and PDF, DOCX, PPTX, XLSX, JPG/JPEG and PNG. The Worker checks the actual byte count, signatures and the ZIP directory for Office files. File types are screened without malware scanning. Releases should continue to treat received documents as untrusted.
