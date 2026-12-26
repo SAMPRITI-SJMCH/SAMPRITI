@@ -13,7 +13,7 @@ export interface SubmissionProfile {
 function httpsOrigin(value: string) {
   try {
     const url = new URL(value);
-    return url.protocol === 'https:' && url.origin === value && !url.username && !url.password &&
+    return url.protocol === 'https:' && url.origin === value && !url.hostname.includes('*') && !url.username && !url.password &&
       url.pathname === '/' && !url.search && !url.hash;
   } catch {
     return false;
