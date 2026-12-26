@@ -1,6 +1,6 @@
 # Phase 2 Architecture Plan — Dynamic Configuration Engine & Central Administration Portal
 
-**Target System:** SAMPRITI Journal Society Ecosystem (`union-management-system-e455e` hosting standalone portal at proposed `portal.sampriti.live` + future recovered-source integration with existing `sampriti.live`)  
+**Target System:** SAMPRITI Journal Society Ecosystem (`[PRODUCTION_FIREBASE_PROJECT_ID]` hosting standalone portal at proposed `[PORTAL_DOMAIN]` + future recovered-source integration with existing `[PUBLIC_SITE_DOMAIN]`)  
 **Phase Objective:** Enable future non-technical Secretaries and society administrators to configure branding, workflows, academic sessions, forms, policies, modules, and public website content online—**zero source-code edits, zero terminal commands, zero redeployments**.  
 **Infrastructure Strategy:** Firebase Spark-compatible core using versioned Firestore configuration documents and CDN-friendly reads, avoiding unnecessary third-party SaaS or premature multi-tenant overengineering while keeping clean society namespacing (`sampriti` first).
 
@@ -20,7 +20,7 @@ Audit of the current repository (`d:\union\src\`) shows the following hardcoded 
 | **Credits, Achievements & Leaderboard** | `src/services/db/admin.repo.ts`, `src/pages/LeaderboardPage.tsx`, `src/pages/PerformanceCreditsPage.tsx` | Seeded milestones (`first_contribution`, `editorial_fellow`, `society_pillar`, `laureate_scribe`), hardcoded tie-breaker (`totalCredits` then `completedTasks`), hardcoded top-3 podium count, non-configurable leaderboard visibility |
 | **Event Templates & Dynamic Registration** | `src/pages/EventsPage.tsx` | No reusable event/competition templates (editorial symposiums, quiz/article competitions), no dynamic public registration form builder, no participant submission/registration storage |
 | **Module Visibility & Navigation** | `src/components/layout/PortalShell.tsx` | Hardcoded `navItems` routes, labels, ordering, and role visibility |
-| **Public Website Content (`sampriti.live`)** | *(Not yet connected)* | No Firestore-backed CMS schema for hero banners, publications/journal issues, editorial board rosters, public event showcase, photo galleries, FAQs, or drafts/preview/publish |
+| **Public Website Content (`[PUBLIC_SITE_DOMAIN]`)** | *(Not yet connected)* | No Firestore-backed CMS schema for hero banners, publications/journal issues, editorial board rosters, public event showcase, photo galleries, FAQs, or drafts/preview/publish |
 | **Admin Documentation & Onboarding** | `docs/FIREBASE_SETUP.md` | Developer-only markdown file; no in-portal SOP handbook, configuration help drawer, or handover guide for incoming non-technical Secretaries |
 
 ---
@@ -28,7 +28,7 @@ Audit of the current repository (`d:\union\src\`) shows the following hardcoded 
 ## 2. Core Architectural Principles
 
 1. **Preserve Visual Design & Existing Operations:** Keep the refined editorial serif/navy/beige portal layout and existing operational workflows intact. Configurable themes alter CSS variables (`--brand-primary`, `--brand-accent`, `--brand-surface`), logos, and copy without rewriting React layouts.
-2. **Draft -> Preview -> Publish -> Rollback Pipeline:** Every configuration edit happens in a **Draft** workspace (`config_drafts/sampriti`), can be previewed live in-browser (`?previewConfig=draft` client state for staff only) without affecting active members or `sampriti.live`, and becomes live only upon explicit **Publish**, creating an immutable **Version Snapshot** (`config_versions/{versionId}`) enabling 1-click rollback.
+2. **Draft -> Preview -> Publish -> Rollback Pipeline:** Every configuration edit happens in a **Draft** workspace (`config_drafts/sampriti`), can be previewed live in-browser (`?previewConfig=draft` client state for staff only) without affecting active members or `[PUBLIC_SITE_DOMAIN]`, and becomes live only upon explicit **Publish**, creating an immutable **Version Snapshot** (`config_versions/{versionId}`) enabling 1-click rollback.
 3. **Consolidated Single-Document Reads (Quota Efficiency):** Instead of reading 15 separate settings docs on every page load, publishing compiles validated settings into a single `config_published/sampriti` document (plus small dedicated CMS collections for unbounded lists like publications and galleries). Each active portal client listens to `config_published/sampriti` (`1` real-time listener per session) so updates apply instantaneously without rebuilds or refreshes.
 4. **Security Tiers Separate Display Flexibility From Rule Safety:** Secretaries can define custom role labels/titles and granular UI/module permissions (e.g., *Treasurer*, *Joint Secretary*, *Managing Editor*), while Firestore Rules continue anchoring writes cleanly to verified security tiers (`super_admin`, `secretary`/`staff` with permission map, `member`) so custom role names never open rule-bypass holes.
 5. **SAMPRITI First, Society-Namespaced by Design:** All configuration paths live under society key `'sampriti'` (`config_published/sampriti`, `societies/sampriti/...`). Future committees can onboard onto the exact same architecture simply by adding another key without refactoring SAMPRITI's data.
@@ -59,7 +59,7 @@ Audit of the current repository (`d:\union\src\`) shows the following hardcoded 
 |  - credit_transactions          - event_templates/{tplId}         |
 |  - audit_logs                   - form_definitions/{formId}       |
 |                                                                   |
-|  [Public Website & Registration Layer (for sampriti.live)]        |
+|  [Public Website & Registration Layer (for [PUBLIC_SITE_DOMAIN])]        |
 |  - cms_drafts/sampriti_*        - cms_published/sampriti_*        |
 |  - publications/{issueId}       - galleries/{albumId}             |
 |  - event_registrations/{regId}  - admin_handbook/{topicId}        |
@@ -67,7 +67,7 @@ Audit of the current repository (`d:\union\src\`) shows the following hardcoded 
                  | Real-time snapshot               | Public read API
                  v                                  v
 +---------------------------------+  +------------------------------+
-|  SAMPRITI Management Portal     |  |  sampriti.live Public Site   |
+|  SAMPRITI Management Portal     |  |  [PUBLIC_SITE_DOMAIN] Public Site   |
 |  (Auth-gated Portal Consuming   |  |  (Consumes cms_published,    |
 |   config_published/sampriti &   |  |   publications, editorial    |
 |   preview override cleanly)     |  |   board, galleries & forms)  |
@@ -95,7 +95,7 @@ interface PublishedPortalConfiguration {
     subtitle: string;
     institutionName: string;
     contactEmail: string;
-    websiteUrl: string;             // 'https://sampriti.live'
+    websiteUrl: string;             // 'https://[PUBLIC_SITE_DOMAIN]'
     logoUrl?: string;
     sealUrl?: string;
     faviconUrl?: string;
@@ -237,16 +237,16 @@ interface PublishedPortalConfiguration {
 - `event_registrations/{regId}`:
   Stores submissions cleanly against `formId` & `eventId` with `status: 'submitted' | 'shortlisted' | 'approved' | 'rejected'`, internal notes, and CSV export!
 
-### E. Public Website CMS Schema (`sampriti.live` Integration Without Assuming Source Code)
-To allow non-technical Secretaries to manage `sampriti.live` independently of its current codebase:
+### E. Public Website CMS Schema (`[PUBLIC_SITE_DOMAIN]` Integration Without Assuming Source Code)
+To allow non-technical Secretaries to manage `[PUBLIC_SITE_DOMAIN]` independently of its current codebase:
 - **Draft vs. Published Separation:**
   - `cms_drafts/{societyId}` + `cms_published/{societyId}` (single consolidated document for Hero Banners, Society Overview, Homepage Notice Ticker, Footer Links, Featured Issue ID, and Announcement Settings).
   - `publications/{issueId}` (`status: 'draft' | 'published' | 'archived'`, volume/issue number, publication date, cover image URL, PDF Storage/URL, article TOC array, editorial note, featured flag).
   - `editorial_boards/{boardId}` (academic session label, board title, ordered member/advisor cards with photos, roles, designations, affiliations).
   - `media_galleries/{albumId}` (event/album title, sessionId, cover image, ordered `{ url, caption, credit }` photo array, `published: boolean`).
-- **Contract-First `sampriti.live` Integration (Code-Agnostic):**
-  - `sampriti.live` simply reads the **publicly readable** `cms_published/sampriti`, `publications` (`where('status', '==', 'published')`), `editorial_boards` (`where('status', '==', 'published')`), `media_galleries` (`where('published', '==', true)`), and `form_definitions` (`where('status', '==', 'published')`) via Firestore REST/SDK!
-  - Zero coupling to `sampriti.live`'s framework (React, Next.js, static HTML, Vite, etc.)—whether `sampriti.live` fetches JSON over Firestore REST API (`https://firestore.googleapis.com/v1/...`) or Firebase Web SDK, it consumes one clean public contract.
+- **Contract-First `[PUBLIC_SITE_DOMAIN]` Integration (Code-Agnostic):**
+  - `[PUBLIC_SITE_DOMAIN]` simply reads the **publicly readable** `cms_published/sampriti`, `publications` (`where('status', '==', 'published')`), `editorial_boards` (`where('status', '==', 'published')`), `media_galleries` (`where('published', '==', true)`), and `form_definitions` (`where('status', '==', 'published')`) via Firestore REST/SDK!
+  - Zero coupling to `[PUBLIC_SITE_DOMAIN]`'s framework (React, Next.js, static HTML, Vite, etc.)—whether `[PUBLIC_SITE_DOMAIN]` fetches JSON over Firestore REST API (`https://firestore.googleapis.com/v1/...`) or Firebase Web SDK, it consumes one clean public contract.
 
 ### F. Built-in Administrator Handbook (`admin_handbook/{topicId}`)
 - Pre-populated interactive documentation topics (*Annual Handover Checklist*, *Reviewing Enrollment Requests*, *Publishing a Journal Issue*, *Creating Event Registration Forms*, *Managing Credits & Leaderboard*, *Emergency Rollback Guide*) rendered inside an in-portal **Admin Guide** tab/drawer, editable by Super Admins for society-specific institutional SOPs.
@@ -266,8 +266,8 @@ To allow non-technical Secretaries to manage `sampriti.live` independently of it
    - Dynamic custom roles are strictly capped below Super Admin governance authorities (`config.publish` / `sessions.manage` / `roles.manage` / `succession.manage` remain `super_admin`-only).
 3. **Rule-Level Bounds Validation:**
    - Even with dynamic configuration, `firestore.rules` enforces hard upper/lower bounds (`secretaryMaxAwardPerAction <= 1000`, `maxAttachmentSizeMb <= 15`, `podiumSize <= 10`, immutable `versions`).
-4. **Anti-Spam / Abuse Mitigation for Public Registration Forms (`sampriti.live`):**
-   - Without Blaze Cloud Functions / App Check, public `event_registrations` `create` is protected by rule-level field validation (strict field size limits, `status == 'submitted'`, parent form `'published'` check, optional `closesAt` timestamp validation via `request.time`). Enabling **Firebase App Check (reCAPTCHA v3 / Enterprise)** is recommended before opening high-traffic public registration forms on `sampriti.live`.
+4. **Anti-Spam / Abuse Mitigation for Public Registration Forms (`[PUBLIC_SITE_DOMAIN]`):**
+   - Without Blaze Cloud Functions / App Check, public `event_registrations` `create` is protected by rule-level field validation (strict field size limits, `status == 'submitted'`, parent form `'published'` check, optional `closesAt` timestamp validation via `request.time`). Enabling **Firebase App Check (reCAPTCHA v3 / Enterprise)** is recommended before opening high-traffic public registration forms on `[PUBLIC_SITE_DOMAIN]`.
 5. **Two-Step Super Admin Succession Integration (Carried From Phase 1 Review):**
    - Incorporate `system_settings/succession` (nomination -> verified incoming acceptance -> `bootstrap` & `members` switch) directly into the **Annual Handover Wizard**.
 
@@ -283,7 +283,7 @@ Rather than building a fragmented separate repo that duplicates auth and design 
 4. **Role & Permission Matrix:** Define custom society role titles (e.g., *Assistant Secretary*, *Creative Lead*) mapped to base security tiers and module checkboxes.
 5. **Credits & Achievements Designer:** Manage credit caps, milestone badges, podium count, and session-scoped leaderboard rules.
 6. **Event Templates & Dynamic Registration Studio:** Drag/reorder form builder (`FormBuilder`), link forms to events/competitions, inspect & export registrations (CSV).
-7. **Website CMS (`sampriti.live`) Manager:** Sub-modules for Hero Banners, Journal Publications/PDF Issues, Editorial Board Members, and Event Media Galleries—each supporting **Save Draft -> Live Preview -> Publish**.
+7. **Website CMS (`[PUBLIC_SITE_DOMAIN]`) Manager:** Sub-modules for Hero Banners, Journal Publications/PDF Issues, Editorial Board Members, and Event Media Galleries—each supporting **Save Draft -> Live Preview -> Publish**.
 8. **Publish Bar & Version History Timeline:** Persistent top bar showing unpublished draft badge, **Preview as Member**, **Publish Changes** modal requiring change summary note, diff summary, and **1-Click Rollback** to any previous version.
 9. **Admin Handbook:** Searchable built-in administrator documentation & SOP checklist.
 
@@ -299,8 +299,8 @@ Rather than building a fragmented separate repo that duplicates auth and design 
 | **Stage 2.4: Universal Events, Competitions, Dynamic Forms, Judging, Results & Safe Public Contract** *(Implemented & Verified Locally)* | Event/Competition Builder (Simple + Advanced), 12-field Form Builder + immutable `form_versions`, individual/team registration + atomic `event_slots` capacity & waitlist, blind judging with opaque `uploadKey` & random `participantCode`, weighted rubrics, deterministic tie-breakers, controlled corrections, `published` `resultId`-gated `competition_award` credits, `public_events` non-PII contract (`publicRegistrationEnabled: false`), archived competition locks | `competitionEngine.ts`, `formEngine.ts`, `stage24Api.ts`, `EventCompetitionStudioTab.tsx`, `FormBuilderTab.tsx`, `JudgingResultsStudioTab.tsx`, `EventParticipationSection.tsx`, `JudgeEvaluationDesk.tsx` | **Yes (Spark Rules + Client App; see public/backend boundary)** |
 | **Stage 2.5: Website CMS, Visual Page Builder, Publications, Editorial Board, Media Library & Preview Renderer** *(Implemented & Verified Locally)* | Versioned atomic `website_releases` + `website_published` manifest (`website_drafts` + `website_pages` + immutable `website_page_versions`), 19 schema-validated components + 9 page templates, Publications Manager, Session-scoped Editorial Board + opt-in member import, Central Media Library (`/cms_media/draft/*` vs `/cms_media/public/*` + referenced delete lock), 6 granular CMS permissions separating editing from `cms.publish`, Appearance/Nav/SEO + Sitemap contract, isolated `/website-preview` renderer & safe portal projections | `websiteEngine.ts`, `websiteTemplates.ts`, `website.repo.ts`, `stage25Api.ts`, `WebsiteStudioWorkspace.tsx`, `WebsitePreviewRenderer.tsx`, `WebsitePreviewPage.tsx` | **Yes (Spark Rules + Client App; external URLs supported alongside Storage)** |
 | **Stage 2.6: Institutional Continuity, Backup, Recovery & Administrator Handbook** *(Implemented & Verified Locally)* | Centralized Backup Centre (10 paginated categories, JSON + formula-safe CSV, SHA-256 manifest, private-contact isolation), non-destructive Recovery Centre (checksum/schema validation, diff preview, conflict check, `recovery_logs` interrupt recovery), 10-point Institutional Health Overview, unified Annual Handover Centre, zero-secret Institutional Asset Register, searchable 17-topic Administrator Handbook + contextual Studio help links | `continuityEngine.ts`, `handbookData.ts`, `continuity.repo.ts`, `stage26Api.ts`, `SystemContinuityWorkspace.tsx` + 6 panels, `firestore.rules`, `BACKUP_AND_DISASTER_RECOVERY_GUIDE.md`, `INSTITUTIONAL_HANDOVER_GUIDE.md`, `ADMINISTRATOR_HANDBOOK.md` | **Yes (Spark Rules + Client App; CLI disaster recovery documented separately)** |
-| **Stage 2.6B (Pre-Stage 3): Institutional Source & Data Portability** *(Implemented Locally)* | 6-mode Institutional Export Centre under System & Recovery: offline static public website snapshot generator (HTML/CSS/JSON compiled strictly from published releases, zero continuous Firestore needed), Super-Admin-enforced `export_manifests`, available public media index & CORS-safe downloader, honest restriction of unprovisioned server source bundling without fake buttons, and `portal.sampriti.live` standalone readiness audit | `exportEngine.ts`, `InstitutionalExportPanel.tsx`, `firestore.rules` (`export_manifests` Super-Admin-only), `INSTITUTIONAL_PORTABILITY_SPEC.md`, `SOURCE_EXPORT_ARCHITECTURE.md`, `STANDALONE_PORTAL_DEPLOYMENT_PLAN.md` | **Yes (Client Offline Snapshot + Database Export; Automated CI/Git Source & Hosting Asset Pipeline Contracted)** |
-| **Stage 3 (Future): Standalone `portal.sampriti.live` Launch & Recovered `sampriti.live` Integration** | Launch standalone Management Portal & CMS under `portal.sampriti.live` while retaining original `sampriti.live`; inspect recovered `sampriti.live` source files before wiring CMS feeds (`website_published/sampriti`, `publications`, `editorial_boards`, `public_events`); deploy automated GitHub Actions Hosting asset publishing & optional Blaze App Check / server packagers | `portal.sampriti.live` hosting deploy, recovered `sampriti.live` source integration, Hosting static asset publishing pipeline, optional Blaze Functions | **Hybrid (Spark Core + Hosting Assets; Optional Blaze Functions)** |
+| **Stage 2.6B (Pre-Stage 3): Institutional Source & Data Portability** *(Implemented Locally)* | 6-mode Institutional Export Centre under System & Recovery: offline static public website snapshot generator (HTML/CSS/JSON compiled strictly from published releases, zero continuous Firestore needed), Super-Admin-enforced `export_manifests`, available public media index & CORS-safe downloader, honest restriction of unprovisioned server source bundling without fake buttons, and `[PUBLIC_SITE_DOMAIN]` standalone readiness audit | `exportEngine.ts`, `InstitutionalExportPanel.tsx`, `firestore.rules` (`export_manifests` Super-Admin-only), `INSTITUTIONAL_PORTABILITY_SPEC.md`, `SOURCE_EXPORT_ARCHITECTURE.md`, `STANDALONE_PORTAL_DEPLOYMENT_PLAN.md` | **Yes (Client Offline Snapshot + Database Export; Automated CI/Git Source & Hosting Asset Pipeline Contracted)** |
+| **Stage 3 (Future): Standalone `[PORTAL_DOMAIN]` Launch & Recovered `[PUBLIC_SITE_DOMAIN]` Integration** | Launch standalone Management Portal & CMS under `[PORTAL_DOMAIN]` while retaining original `[PUBLIC_SITE_DOMAIN]`; inspect recovered `[PUBLIC_SITE_DOMAIN]` source files before wiring CMS feeds (`website_published/sampriti`, `publications`, `editorial_boards`, `public_events`); deploy automated GitHub Actions Hosting asset publishing & optional Blaze App Check / server packagers | `[PUBLIC_SITE_DOMAIN]` hosting deploy, recovered `[PUBLIC_SITE_DOMAIN]` source integration, Hosting static asset publishing pipeline, optional Blaze Functions | **Hybrid (Spark Core + Hosting Assets; Optional Blaze Functions)** |
 
 > [!NOTE]
 > **Spark vs. Trusted Backend Boundary (Stages 2.3–2.4):**
@@ -308,7 +308,7 @@ Rather than building a fragmented separate repo that duplicates auth and design 
 > - **Executed in Spark Client (`stage24Api.ts`) / Recommended for Blaze Server Migration:** Client-calculated weighted totals (`JudgeEvaluationDesk`), deterministic ranking aggregation previews (`generateDraftCompetitionResult`), multi-stage workflow payload rules, and unauthenticated public registrations (`publicRegistrationEnabled: false` by default until Stage 2.5 App Check + Cloud Functions rate limiting / server-side validation are enabled).
 
 > [!IMPORTANT]
-> **Security Invariants for Stages 2.2–2.4:** Configuration documents are strictly declarative JSON schemas (`text`, `url`, `enum`, validated CSS hex, pre-defined component types). **Arbitrary executable code, custom JavaScript snippets, `<script>` injection, or unsanitized raw HTML (`dangerouslySetInnerHTML`) are strictly prohibited.** Multi-society expansion remains deferred until SAMPRITI's portal and `sampriti.live` workflows are proven stable.
+> **Security Invariants for Stages 2.2–2.4:** Configuration documents are strictly declarative JSON schemas (`text`, `url`, `enum`, validated CSS hex, pre-defined component types). **Arbitrary executable code, custom JavaScript snippets, `<script>` injection, or unsanitized raw HTML (`dangerouslySetInnerHTML`) are strictly prohibited.** Multi-society expansion remains deferred until SAMPRITI's portal and `[PUBLIC_SITE_DOMAIN]` workflows are proven stable.
 
 ---
 
@@ -316,7 +316,7 @@ Rather than building a fragmented separate repo that duplicates auth and design 
 
 - **Hosting & Database Cost on Spark (Stage 2.1–2.4):** **$0/month** within Spark quotas (Firestore: 50,000 reads/day, 20,000 writes/day, 1 GiB storage; Hosting: 10 GB/month).
   - Consolidated `config_published/sampriti` + `cms_published/sampriti` keep reads minimal (`~2` reads per portal load + active listeners).
-- **Storage Limitation Note:** Uploading PDF journal issues, high-res gallery images, and logos requires an active Firebase Storage bucket on `union-management-system-e455e` (or external/public HTTPS media links if Storage bucket provisioning requires Blaze on the project). The CMS will support **both direct Firebase Storage uploads and verified external asset URLs** (e.g., Google Drive/CDN/existing static assets) so SAMPRITI is never blocked even if Storage limits apply!
+- **Storage Limitation Note:** Uploading PDF journal issues, high-res gallery images, and logos requires an active Firebase Storage bucket on `[PRODUCTION_FIREBASE_PROJECT_ID]` (or external/public HTTPS media links if Storage bucket provisioning requires Blaze on the project). The CMS will support **both direct Firebase Storage uploads and verified external asset URLs** (e.g., Google Drive/CDN/existing static assets) so SAMPRITI is never blocked even if Storage limits apply!
 - **When Blaze Would Become Necessary:** Only if SAMPRITI later exceeds Spark storage/egress quotas, needs automated server-side confirmation emails on event registrations, or deploys scheduled Firebase Functions.
 
 ---

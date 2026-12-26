@@ -12,7 +12,6 @@ function runGuard(target: string, overrides: Record<string, string> = {}) {
   const dir = mkdtempSync(join(tmpdir(), 'sampriti-target-guard-'));
   tempDirs.push(dir);
   const env: NodeJS.ProcessEnv = {
-    ...process.env,
     GCLOUD_PROJECT: portalProject,
     SAMPRITI_RELEASE_PROJECT: portalProject,
     SAMPRITI_PRODUCTION_OPERATION: `deploy:${target}`,
@@ -58,6 +57,14 @@ describe('Firebase production deployment target guard', () => {
     const result = runGuard('storage', { GCLOUD_PROJECT: 'some-other-project' });
     expect(result.status).not.toBe(0);
     expect(result.stderr).toContain('Deployment refused');
+  });
+
+  it.each(['hosting', 'firestore', 'storage', 'functions'])('rejects %s without a release project or operation', (target) => {
+    for (const key of ['SAMPRITI_RELEASE_PROJECT', 'SAMPRITI_PRODUCTION_OPERATION']) {
+      const result = runGuard(target, { [key]: '' });
+      expect(result.status).not.toBe(0);
+      expect(result.stderr).toContain('Deployment refused');
+    }
   });
 
   it('rejects a hosting build with a different release SHA', () => {

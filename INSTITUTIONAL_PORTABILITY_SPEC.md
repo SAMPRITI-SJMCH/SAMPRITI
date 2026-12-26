@@ -1,18 +1,18 @@
 # SAMPRITI Revised Strategy & Institutional Source & Data Portability Specification
 
 **Baseline Checkpoint Preserved:** Commit `d32bb85` (`pre-stage-3`)  
-**Target Subdomain (Proposed):** `portal.sampriti.live` (standalone Management Portal & CMS hosted separately from existing `sampriti.live`)
+**Target Subdomain (Proposed):** `[PORTAL_DOMAIN]` (standalone Management Portal & CMS hosted separately from existing `[PUBLIC_SITE_DOMAIN]`)
 
 ---
 
 ## Part 1 — Revised Project Strategy (Permanent Architectural Decisions)
 
-Update [PROJECT_VISION.md](file:///d:/union/PROJECT_VISION.md), [AGENTS.md](file:///d:/union/AGENTS.md), and the project roadmap ([PHASE_2_CONFIGURATION_ENGINE_PLAN.md](file:///d:/union/PHASE_2_CONFIGURATION_ENGINE_PLAN.md)) to embed the following permanent decisions:
+Update [PROJECT_VISION.md](./PROJECT_VISION.md), [AGENTS.md](./AGENTS.md), and the project roadmap ([PHASE_2_CONFIGURATION_ENGINE_PLAN.md](./PHASE_2_CONFIGURATION_ENGINE_PLAN.md)) to embed the following permanent decisions:
 
-1. **Retain Original `sampriti.live`:** Preserve the existing `sampriti.live` website; do not replace or redesign it from scratch.
+1. **Retain Original `[PUBLIC_SITE_DOMAIN]`:** Preserve the existing `[PUBLIC_SITE_DOMAIN]` website; do not replace or redesign it from scratch.
 2. **Complete Management System & CMS Independently:** Finish and harden the management portal and CMS standalone first.
-3. **Proposed Subdomain `portal.sampriti.live`:** Host the independent SAMPRITI Management Portal and CMS under `portal.sampriti.live` (subject to authorized DNS/Hosting rollout).
-4. **Deferred Original Site Integration:** Integrate the original `sampriti.live` site only after recovering and inspecting its actual source repository in Stage 3+.
+3. **Proposed Subdomain `[PORTAL_DOMAIN]`:** Host the independent SAMPRITI Management Portal and CMS under `[PORTAL_DOMAIN]` (subject to authorized DNS/Hosting rollout).
+4. **Deferred Original Site Integration:** Integrate the original `[PUBLIC_SITE_DOMAIN]` site only after recovering and inspecting its actual source repository in Stage 3+.
 5. **Firebase Spark First:** Prefer Firebase Spark (`$0/month`) wherever security-critical rules can be enforced cleanly in `firestore.rules` / `storage.rules` / Hosting.
 6. **Automated Firebase Hosting Asset Publishing Exploration:** Evaluate automated static asset publishing workflows (e.g., repository-backed Firebase Hosting asset deploy / curated HTTPS CDN paths) for public photographs and PDFs instead of mandatory paid Cloud Storage / Blaze.
 7. **Preserve All Existing CMS Capabilities:** Retain the 9-section Website Studio, 19-block Page Builder, Publications, Editorial Board, Media Library, Appearance/Nav/SEO, and `/website-preview`.
@@ -26,7 +26,7 @@ Reuse and extend the Stage 2.6 Backup & Recovery architecture with **six export 
 
 | Mode | Scope | Security & Feasibility Rule |
 | :--- | :--- | :--- |
-| **1. Public website source code + latest published CMS content** | Original `sampriti.live` repository + compiled `website_published` / `website_releases` snapshot | Original source unavailable & no trusted server repo-packager in Spark -> **Restricted / Deferred** (contract + manifest preview only; **no misleading fake download button**). |
+| **1. Public website source code + latest published CMS content** | Original `[PUBLIC_SITE_DOMAIN]` repository + compiled `website_published` / `website_releases` snapshot | Original source unavailable & no trusted server repo-packager in Spark -> **Restricted / Deferred** (contract + manifest preview only; **no misleading fake download button**). |
 | **2. Standalone static public website snapshot** | Self-contained offline-capable HTML/CSS/asset-manifest static website bundle compiled strictly from **published** CMS content (`website_releases`, `website_published`, `publications`, `editorial_boards`, `public_*`) | **Feasible & Implemented Locally (Published-Only + Strict XSS Escaping)** — requires zero continuous Firestore connectivity to render offline. |
 | **3. Management system and CMS source code** | Authoritative management portal Git repository archive + dependency manifest + commit provenance | Client browser lacks trusted server Git tarball signer/packager in Spark -> **Restricted / Contract-Only** (verified Git repository provenance & manual/CI archive instructions; **no misleading fake download button**). |
 | **4. Authorized institutional database export** | Paginated Stage 2.6 structured JSON / CSV backups with SHA-256 integrity checks & manifests | **Implemented & Enforced** (extends Stage 2.6 `continuity.backup` + strict private-contact opt-in isolation). |
@@ -44,11 +44,11 @@ Required metadata across exports & manifests:
 
 Deliver:
 1. `INSTITUTIONAL_PORTABILITY_SPEC.md` (this file)
-2. Updated [PROJECT_VISION.md](file:///d:/union/PROJECT_VISION.md), [AGENTS.md](file:///d:/union/AGENTS.md), and roadmap ([PHASE_2_CONFIGURATION_ENGINE_PLAN.md](file:///d:/union/PHASE_2_CONFIGURATION_ENGINE_PLAN.md))
+2. Updated [PROJECT_VISION.md](./PROJECT_VISION.md), [AGENTS.md](./AGENTS.md), and roadmap ([PHASE_2_CONFIGURATION_ENGINE_PLAN.md](./PHASE_2_CONFIGURATION_ENGINE_PLAN.md))
 3. `SOURCE_EXPORT_ARCHITECTURE.md` (architecture + future integration contracts for source retrieval, static generator, media packaging, and automated Hosting asset publishing)
-4. `STANDALONE_PORTAL_DEPLOYMENT_PLAN.md` (production-readiness audit: Auth, Super Admin init, Firestore/Storage rules, Spark vs Blaze, institutional ownership, `portal.sampriti.live` plan)
+4. `STANDALONE_PORTAL_DEPLOYMENT_PLAN.md` (production-readiness audit: Auth, Super Admin init, Firestore/Storage rules, Spark vs Blaze, institutional ownership, `[PUBLIC_SITE_DOMAIN]` plan)
 5. Implementation & security verification report (`INSTITUTIONAL_PORTABILITY_IMPLEMENTATION_REPORT.md`) + automated unit & emulator rules tests for export authorization & data isolation.
 
 Non-negotiable prohibitions:
-- **Do not deploy**, activate Blaze billing, initialize production Firebase, change IAM or DNS, or modify `sampriti.live`.
+- **Do not deploy**, activate Blaze billing, initialize production Firebase, change IAM or DNS, or modify `[PUBLIC_SITE_DOMAIN]`.
 - Stop after implementation and verification of supported functionality and await approval.

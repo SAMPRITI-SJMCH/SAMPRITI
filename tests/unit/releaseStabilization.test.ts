@@ -1,17 +1,17 @@
 import { describe, expect, it } from 'vitest';
-import { assertFirebaseTarget, DEMO_PROJECT, PORTAL_PROJECT } from '@/config/firebaseTarget';
+import { assertFirebaseTarget, DEMO_PROJECT } from '@/config/firebaseTarget';
 import { submissionProfile } from '../../shared/submissionProfile';
 import { validateStagingFirebaseConfig } from '@/config/firebase.config';
 import { readActiveSessionIdentity } from '@/services/db/sessions.repo';
 
 describe('v1 release boundaries', () => {
-  it('keeps demo and production Firebase targets in separate origins', () => {
+  it('keeps demo targets separate and fails closed without production deployment config', () => {
     expect(() => assertFirebaseTarget(DEMO_PROJECT, true, false, 'http://127.0.0.1:5198')).not.toThrow();
-    expect(() => assertFirebaseTarget(PORTAL_PROJECT, false, true, 'https://portal.sampriti.live')).not.toThrow();
-    expect(() => assertFirebaseTarget(PORTAL_PROJECT, false, false, 'https://portal.sampriti.live')).toThrow();
-    expect(() => assertFirebaseTarget(PORTAL_PROJECT, false, true, 'http://localhost:5198')).toThrow();
-    expect(() => assertFirebaseTarget(PORTAL_PROJECT, false, true, 'https://sampriti.live')).toThrow();
-    expect(() => assertFirebaseTarget(PORTAL_PROJECT, true, false, 'http://127.0.0.1:5198')).toThrow();
+    expect(() => assertFirebaseTarget('synthetic-production-project', false, true, 'https://portal.example.test')).toThrow();
+    expect(() => assertFirebaseTarget('synthetic-production-project', false, false, 'https://portal.example.test')).toThrow();
+    expect(() => assertFirebaseTarget('synthetic-production-project', false, true, 'http://localhost:5198')).toThrow();
+    expect(() => assertFirebaseTarget('synthetic-production-project', false, true, 'https://unconfigured.example.test')).toThrow();
+    expect(() => assertFirebaseTarget(DEMO_PROJECT, false, true, 'https://portal.example.test')).toThrow();
   });
 
   it('reads the original live pointer and gives precedence to canonical fields', () => {
@@ -37,7 +37,7 @@ it('rejects production Firebase browser configuration and origins in staging', (
     messagingSenderId: '12345', appId: '1:12345:web:synthetic',
   };
   expect(validateStagingFirebaseConfig(project, config)).toMatchObject({ projectId: project, storageBucket: '' });
-  expect(() => validateStagingFirebaseConfig(project, { ...config, projectId: PORTAL_PROJECT })).toThrow();
-  expect(() => validateStagingFirebaseConfig(project, { ...config, authDomain: PORTAL_PROJECT + '.firebaseapp.com' })).toThrow();
-  expect(() => validateStagingFirebaseConfig(project, { ...config, storageBucket: PORTAL_PROJECT + '.appspot.com' })).toThrow();
+  expect(() => validateStagingFirebaseConfig(project, { ...config, projectId: 'production-project' })).toThrow();
+  expect(() => validateStagingFirebaseConfig(project, { ...config, authDomain: 'production-project.firebaseapp.com' })).toThrow();
+  expect(() => validateStagingFirebaseConfig(project, { ...config, storageBucket: 'production-project.appspot.com' })).toThrow();
 });

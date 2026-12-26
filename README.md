@@ -153,15 +153,11 @@ The browser runner uses an isolated Firebase emulator project and synthetic iden
 | Frontend and Functions builds | Passed (recorded local run) |
 | Deterministic rules verification | Passed (recorded local run) |
 | Targeted desktop and mobile browser tests | Passed (recorded local run) |
-| Post-merge hosted CI on main | Passed: CI, dependency audit and secret detection |
-| Firebase Rules Tests on merged main | Manual dispatch required; not yet verified |
-| Full Browser Acceptance on merged main | Manual dispatch required; not yet verified |
+These results describe a previous local run. Check [GitHub Actions](https://github.com/SAMPRITI-SJMCH/SAMPRITI/actions) for the commit under review.
 
-Local results are historical engineering records and are not substitutes for current hosted workflow results. Check the Actions run associated with the exact commit before treating a validation as current.
+### Automated checks
 
-## Continuous integration
-
-GitHub Actions workflows cover type checking, unit testing, application and Functions builds, security rules tests, browser acceptance, dependency auditing and Git history secret scanning. The standard CI and Security Checks workflows run on pushes and pull requests. Firebase Rules Tests and Browser Acceptance are manually dispatched workflows; run them against the intended commit when validating a release candidate. Dependabot assists with dependency maintenance.
+Pushes and pull requests trigger CI and security checks. Firebase Rules Tests run on pull requests that change the paths listed in [the workflow](.github/workflows/firebase-tests.yml). For a release candidate, manually run Firebase Rules Tests and Browser Acceptance on the selected revision and verify all three browser suites.
 
 ## Firebase deployment safeguards
 
@@ -188,7 +184,7 @@ Documentation, accessibility, testing, security and usability are potential area
 
 ## License
 
-The software is intended for release under the [Apache License 2.0](LICENSE), subject to final publication authorization. Institutional branding, confidential records, production credentials and member data are not included in the software license.
+The source code is licensed under the [Apache License 2.0](LICENSE). Institutional branding, confidential records, production credentials and member data are not included in the software license.
 
 ---
 
