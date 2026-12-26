@@ -1,7 +1,7 @@
 # Phase 5B Governance & Member Management Refinement Report
 
 **Verification Date:** 2026-12-17  
-**Preserved Production Baseline:** Checkpoint `932dd02` / `d81d65f` *(Production Hosting release `1796922124734000`, `union-management-system-e455e` Firestore custody, `billingEnabled: false`, DNS, IAM, and `sampriti.live` remain completely untouched)*  
+**Preserved Production Baseline:** Checkpoint `932dd02` / `d81d65f` *(Production Hosting release `1796922124734000`, `[PRODUCTION_FIREBASE_PROJECT_ID]` Firestore custody, `billingEnabled: false`, DNS, IAM, and `sampriti.live` remain completely untouched)*  
 **Target Scope:** Member & governance audit, designation/authority separation (**Designation: `Assistant Secretary`**, **Authority: `Super Admin`**, separate serving **`Secretary`**), designation-agnostic Super Admin succession, customizable designations, online role/permission designer & presets, task-specific reviewer and team leader enforcement, isolated emulator lifecycle verification, and safe non-custodial production designation correction runbook.
 
 ---
@@ -44,7 +44,7 @@
 
 ## 3. Production Super Admin Designation Correction Procedure (Safe Non-Bootstrap Runbook)
 
-To update the existing production Super Admin display designation on `union-management-system-e455e` to `Assistant Secretary` without re-running `bootstrap-super-admin.mjs`, touching `system_settings/bootstrap`, altering `role`, or changing custody:
+To update the existing production Super Admin display designation on `[PRODUCTION_FIREBASE_PROJECT_ID]` to `Assistant Secretary` without re-running `bootstrap-super-admin.mjs`, touching `system_settings/bootstrap`, altering `role`, or changing custody:
 
 - **Option A — Portal UI (No Terminal Required):**
   Sign in as the verified Super Admin → open **My Profile → Edit Profile** → set **Institutional Designation (Display Only)** to `Assistant Secretary` → click **Save Profile**. (`syncSelfMemberProfile` updates only display fields via `firestore.rules` without touching `role`, `status`, or `bootstrap`.)
@@ -82,4 +82,4 @@ Verified end-to-end against Firebase Auth + Firestore Emulators (`PHASE_5B_EMULA
 ## 5. Remaining Limitations & Approval Gate
 
 1. **Interactive Chrome DOM Inspection Pending Owner Browser Check:** Chrome remote debugging (`DevToolsActivePort`) was unavailable for the automated browser agent; isolated SDK & rules tests verified data/security flows, and the local emulator UI remains available at `http://127.0.0.1:5173`.
-2. **Production Unchanged:** Live `portal.sampriti.live` / `union-management-system-e455e` retains checkpoint `d81d65f` until future deployment approval; [update-member-designation.mjs](./scripts/update-member-designation.mjs) awaits owner execution or UI profile update if desired.
+2. **Production Unchanged:** Live `portal.sampriti.live` / `[PRODUCTION_FIREBASE_PROJECT_ID]` retains checkpoint `d81d65f` until future deployment approval; [update-member-designation.mjs](./scripts/update-member-designation.mjs) awaits owner execution or UI profile update if desired.
