@@ -174,6 +174,10 @@ it('refuses crossed profiles, hosts, origins and D1 bindings before provider acc
     expect((await worker.fetch(preflight(stagingOrigin), { ...stagingVars, ...secrets })).status).toBe(503);
     db.prepare('UPDATE staging_identity SET origin=?').run(stagingOrigin);
     const bindings = { ...stagingVars, ...secrets };
+    // A valid staging identity must still reject owners outside the allowed staging account pattern.
+    expect((await worker.fetch(preflight(stagingOrigin), {
+      ...bindings, STAGING_DRIVE_OWNER_EMAIL: 'staging-owner@example.test',
+    })).status).toBe(503);
     expect((await worker.fetch(preflight(stagingOrigin), bindings)).status).toBe(204);
     expect((await worker.fetch(preflight(stagingOrigin, 'https://portal.sampriti.live'), bindings)).status).toBe(403);
     expect((await worker.fetch(preflight(productionOrigin), { ...secrets, ...productionVars })).status).toBe(503);
