@@ -158,7 +158,7 @@ it('refuses crossed profiles, hosts, origins and D1 bindings before provider acc
   vi.stubGlobal('fetch', provider);
   const secrets: WorkerBindings = {
     STAGING_STORAGE_DB: adapter, STAGING_FIREBASE_WEB_API_KEY: 'test',
-    STAGING_DRIVE_KEY: 'test', STAGING_DRIVE_OWNER_EMAIL: 'staging-owner@example.test',
+    STAGING_DRIVE_KEY: 'test', STAGING_DRIVE_OWNER_EMAIL: 'sampritistage99@gmail.com',
     STAGING_GOOGLE_CLIENT_ID: 'test', STAGING_GOOGLE_CLIENT_SECRET: 'test',
   };
   const preflight = (origin: string, frontend = 'https://' + stagingProject + '.web.app') =>
@@ -174,6 +174,10 @@ it('refuses crossed profiles, hosts, origins and D1 bindings before provider acc
     expect((await worker.fetch(preflight(stagingOrigin), { ...stagingVars, ...secrets })).status).toBe(503);
     db.prepare('UPDATE staging_identity SET origin=?').run(stagingOrigin);
     const bindings = { ...stagingVars, ...secrets };
+    // A valid staging identity must still reject owners outside the allowed staging account pattern.
+    expect((await worker.fetch(preflight(stagingOrigin), {
+      ...bindings, STAGING_DRIVE_OWNER_EMAIL: 'staging-owner@example.test',
+    })).status).toBe(503);
     expect((await worker.fetch(preflight(stagingOrigin), bindings)).status).toBe(204);
     expect((await worker.fetch(preflight(stagingOrigin, 'https://portal.sampriti.live'), bindings)).status).toBe(403);
     expect((await worker.fetch(preflight(productionOrigin), { ...secrets, ...productionVars })).status).toBe(503);
@@ -225,7 +229,7 @@ it('uses the staging OAuth callback and creates a private staging root on the fi
   const db = new DatabaseSync(':memory:');
   db.exec(readFileSync('submission-storage/staging.sql', 'utf8'));
   db.prepare('INSERT INTO staging_identity (id, project, origin) VALUES (1, ?, ?)').run(stagingProject, stagingOrigin);
-  const owner = 'staging-owner@example.test';
+  const owner = 'sampritistage99@gmail.com';
   const code = 'synthetic-reconnect-code-only-for-testing';
   const bindings = {
     ...stagingVars, STAGING_STORAGE_DB: databaseAdapter(db),
