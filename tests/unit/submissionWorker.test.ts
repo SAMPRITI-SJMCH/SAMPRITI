@@ -158,7 +158,7 @@ it('refuses crossed profiles, hosts, origins and D1 bindings before provider acc
   vi.stubGlobal('fetch', provider);
   const secrets: WorkerBindings = {
     STAGING_STORAGE_DB: adapter, STAGING_FIREBASE_WEB_API_KEY: 'test',
-    STAGING_DRIVE_KEY: 'test', STAGING_DRIVE_OWNER_EMAIL: 'sampritistage99@gmail.com',
+    STAGING_DRIVE_KEY: 'test', STAGING_DRIVE_OWNER_EMAIL: 'staging-owner@example.test',
     STAGING_GOOGLE_CLIENT_ID: 'test', STAGING_GOOGLE_CLIENT_SECRET: 'test',
   };
   const preflight = (origin: string, frontend = 'https://' + stagingProject + '.web.app') =>
@@ -225,7 +225,7 @@ it('uses the staging OAuth callback and creates a private staging root on the fi
   const db = new DatabaseSync(':memory:');
   db.exec(readFileSync('submission-storage/staging.sql', 'utf8'));
   db.prepare('INSERT INTO staging_identity (id, project, origin) VALUES (1, ?, ?)').run(stagingProject, stagingOrigin);
-  const owner = 'sampritistage99@gmail.com';
+  const owner = 'staging-owner@example.test';
   const code = 'synthetic-reconnect-code-only-for-testing';
   const bindings = {
     ...stagingVars, STAGING_STORAGE_DB: databaseAdapter(db),
