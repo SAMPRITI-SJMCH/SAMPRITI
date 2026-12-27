@@ -289,3 +289,33 @@ it('uses the staging OAuth callback and creates a private staging root on the fi
     db.close();
   }
 });
+
+it('blocks storage and reconnect routes during lockdown while keeping privacy information available', async () => {
+  for (const flag of ['on', 'unexpected', '']) {
+    const bindings = { ...productionVars, STORAGE_LOCKDOWN: flag };
+    for (const [method, path] of [['GET', '/setup'], ['POST', '/start'], ['GET', '/oauth/callback'],
+      ['GET', '/v1/submissions/test'], ['PUT', '/v1/submissions/test'], ['OPTIONS', '/v1/submissions/test']]) {
+      const response = await worker.fetch(new Request(productionOrigin + path, { method }), bindings);
+      expect(response.status).toBe(503);
+      expect(response.headers.get('Cache-Control')).toBe('no-store');
+    }
+    expect((await worker.fetch(new Request(productionOrigin + '/privacy'), bindings)).status).toBe(200);
+  }
+  expect((await worker.fetch(new Request(productionOrigin + '/setup'),
+    { ...productionVars, STORAGE_LOCKDOWN: 'off' })).status).toBe(200);
+});
+
+it('rejects unsupported methods and untrusted origins before staging storage access', async () => {
+  for (const [path, method, allow] of [['/start', 'GET', 'POST'], ['/oauth/callback', 'POST', 'GET'],
+    ['/v1/submissions/test', 'DELETE', 'GET, PUT, OPTIONS']]) {
+    const response = await worker.fetch(new Request(stagingOrigin + path, { method }), stagingVars);
+    expect(response.status).toBe(405);
+    expect(response.headers.get('Allow')).toBe(allow);
+  }
+  for (const origin of ['null', '', 'https://untrusted.example.test']) {
+    const response = await worker.fetch(new Request(stagingOrigin + '/v1/submissions/test',
+      { headers: { Origin: origin } }), stagingVars);
+    expect(response.status).toBe(403);
+    expect(response.headers.has('Access-Control-Allow-Origin')).toBe(false);
+  }
+});
