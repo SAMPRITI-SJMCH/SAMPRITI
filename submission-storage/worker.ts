@@ -28,6 +28,10 @@ export default {
         headers.set('Allow', methods.join(', '));
         return new Response(null, { status: 405, headers });
       }
+      // Preserve configuration errors for production requests with missing bindings.
+      if (submission && profile.name === 'production' && !hasSubmissionBindings(bindings)) {
+        return new Response('Submission storage configuration unavailable.', { status: 503, headers });
+      }
       const origin = request.headers.get('Origin');
       if (submission && origin !== null && !profile.frontendOrigins.has(origin)) {
         return new Response('Origin denied.', { status: 403, headers });
