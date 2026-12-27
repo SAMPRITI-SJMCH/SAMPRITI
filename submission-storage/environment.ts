@@ -34,6 +34,7 @@ export interface StagingBindings {
 }
 
 export interface WorkerBindings extends Partial<StorageEnvironment>, StagingBindings {
+  STORAGE_LOCKDOWN?: string;
   STORAGE_PROFILE?: string;
   FIREBASE_PROJECT_ID?: string;
   WORKER_ORIGIN?: string;

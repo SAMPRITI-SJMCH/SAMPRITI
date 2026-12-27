@@ -17,6 +17,23 @@ export default {
     const submission = url.pathname.startsWith('/v1/submissions/');
     const oauth = url.pathname === '/start' || url.pathname === '/oauth/callback';
 
+    if (submission || oauth || url.pathname === '/setup') {
+      const headers = new Headers({ 'Cache-Control': 'no-store', 'X-Content-Type-Options': 'nosniff' });
+      // Only an absent flag or an explicit "off" permits normal operation.
+      if (bindings.STORAGE_LOCKDOWN !== undefined && bindings.STORAGE_LOCKDOWN !== 'off') {
+        return new Response('Storage temporarily unavailable.', { status: 503, headers });
+      }
+      const methods = submission ? ['GET', 'PUT', 'OPTIONS'] : url.pathname === '/start' ? ['POST'] : ['GET'];
+      if (!methods.includes(request.method)) {
+        headers.set('Allow', methods.join(', '));
+        return new Response(null, { status: 405, headers });
+      }
+      const origin = request.headers.get('Origin');
+      if (submission && origin !== null && !profile.frontendOrigins.has(origin)) {
+        return new Response('Origin denied.', { status: 403, headers });
+      }
+    }
+
     let environment: Partial<StorageEnvironment> = bindings;
     if (profile.name === 'staging') {
       if (submission || oauth) {
